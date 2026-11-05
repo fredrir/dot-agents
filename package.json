@@ -1,0 +1,32 @@
+{
+  "name": "dot-agents",
+  "version": "1.0.0",
+  "author": "fredrir",
+  "type": "module",
+  "main": "index.ts",
+  "private": true,
+  "scripts": {
+    "lint": "oxlint --type-aware index.ts src/*.ts && bun check",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "es-toolkit": "^1.53.1",
+    "p-queue": "^10.0.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "^1.5.0",
+    "@earendil-works/pi-ai": "^1.5.0",
+    "@earendil-works/pi-coding-agent": "^1.5.0",
+    "@earendil-works/pi-tui": "^1.5.0",
+    "@types/bun": "^1.4.4",
+    "@types/node": "26.6.6",
+    "oxlint": "^1.91.0",
+    "oxlint-tsgolint": "^7.0.2005",
+    "prettier": "^3.9.10",
+    "typebox": "^1.4.4",
+    "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  }
+}
