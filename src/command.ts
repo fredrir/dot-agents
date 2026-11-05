@@ -6,7 +6,7 @@ import type { Subagent } from "./child.ts";
 import { statsLine } from "./format.ts";
 import type { Registry } from "./registry.ts";
 
-const USAGE = "usage: /subagents [steer <id> <message> | abort <id|all>]";
+const USAGE = "usage: /dot-agents [steer <id> <message> | abort <id|all>]";
 
 function describe(child: Subagent): string {
   const { id, status, currentTool } = child.state;
@@ -41,7 +41,7 @@ async function pick(
   active: Subagent[],
 ): Promise<void> {
   const labels = active.map(describe);
-  const picked = await ctx.ui.select("subagents", labels);
+  const picked = await ctx.ui.select("dot-agents", labels);
   const child = picked ? active[labels.indexOf(picked)] : undefined;
   if (!child) return;
   const action = await ctx.ui.select(child.state.id, ["steer", "abort"]);
@@ -52,19 +52,19 @@ async function pick(
 }
 
 export function registerCommand(pi: ExtensionAPI, registry: Registry): void {
-  pi.registerCommand("subagents", {
-    description: "Steer or abort running subagents",
+  pi.registerCommand("dot-agents", {
+    description: "Steer or abort running dot-agents",
     handler: async (args, ctx) => {
       const [action, id, ...words] = args.trim().split(/\s+/).filter(Boolean);
       const active = registry.active();
       if (!action) {
         if (!active.length)
-          return ctx.ui.notify("no running subagents", "info");
+          return ctx.ui.notify("no running dot-agents", "info");
         return pick(ctx, active);
       }
       if (action === "abort" && id === "all") {
         if (!active.length)
-          return ctx.ui.notify("no running subagents", "info");
+          return ctx.ui.notify("no running dot-agents", "info");
         return abort(ctx, active);
       }
       const child = id ? registry.get(id) : undefined;
