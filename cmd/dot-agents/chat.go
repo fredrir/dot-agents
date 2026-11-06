@@ -63,8 +63,10 @@ func (c *chatCmd) Run(e env) (err error) {
 	}
 	catalog := models.New(file, nil)
 	// Resolve the default key before the TUI owns the terminal, since key commands may prompt.
-	if _, err := catalog.Resolve(c.Model); err != nil {
-		return err
+	if c.Model != "" || file.Model != "" {
+		if _, err := catalog.Resolve(c.Model); err != nil {
+			return err
+		}
 	}
 	return app.Run(e.ctx, app.Deps{
 		Store: db, Catalog: catalog, Layout: e.layout, Cwd: cwd, ConfigDir: filepath.Dir(path),

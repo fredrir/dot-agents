@@ -133,6 +133,10 @@ func (m *Model) Init() tea.Cmd {
 
 // open boots a session for team, or a new one, closing the current session first.
 func (m *Model) open(team, model, thinking string) tea.Cmd {
+	if model == "" && len(m.deps.Catalog.Refs()) == 0 {
+		m.opening = false
+		return nil
+	}
 	m.detach()
 	old := m.session
 	m.session, m.opening, m.child = nil, true, nil

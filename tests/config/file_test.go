@@ -42,9 +42,30 @@ func TestLoadResolvesModelIDsContainingSlashes(t *testing.T) {
 	require.JSONEq(t, `{"maxDepth": 2}`, string(file.Subagents))
 }
 
-func TestLoadReportsMissingFile(t *testing.T) {
-	_, err := config.Load(filepath.Join(t.TempDir(), "absent.json"))
-	require.ErrorContains(t, err, "config not found")
+func TestLoadUsesDefaultsWhenFileIsMissing(t *testing.T) {
+	for _, name := range []string{"settings.json", "missing/settings.json"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), name)
+			file, err := config.Load(path)
+			require.NoError(t, err)
+			settings, warnings := config.Parse(file.Subagents)
+			require.Empty(t, warnings)
+			require.Equal(t, config.Defaults(), settings)
+			_, err = os.Stat(path)
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+func TestLoadReportsReadErrors(t *testing.T) {
+	_, err := config.Load(t.TempDir())
+	require.ErrorContains(t, err, "read config")
+}
+
+func TestLoadRejectsMalformedJSON(t *testing.T) {
+	path := write(t, `{"model":`)
+	_, err := config.Load(path)
+	require.ErrorContains(t, err, path)
 }
 
 func TestLoadRejectsUnknownFields(t *testing.T) {

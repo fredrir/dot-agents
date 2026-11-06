@@ -67,7 +67,7 @@ func DefaultPath() (string, error) {
 func Load(path string) (File, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return File{}, fmt.Errorf("config not found: %s", path)
+		return File{}, nil
 	}
 	if err != nil {
 		return File{}, fmt.Errorf("read config: %w", err)

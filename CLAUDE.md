@@ -1,10 +1,10 @@
 ## Runtime
 
 - The Go kernel (`cmd/dot-agents`, `internal/`) owns all state, processes and concurrency
-- SQLite at `~/.pi/agent/dot-agents/state.db`. 
+- SQLite at `~/.pi/agent/dot-agents/state.db`.
 - `index.ts` and `bridge/` are a thin adapter that runs inside pi on Node.js
--  (loaded by jiti):
-   
+- (loaded by jiti):
+
 Keep logic in Go; the bridge only touches the pi API.
 
 Model-facing tool names, schemas and guidance in `internal/protocol` are copied verbatim from DeepSeek Harness (see `NOTICE`); do not reword them.

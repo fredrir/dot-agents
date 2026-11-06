@@ -36,15 +36,15 @@ Settings live in `~/.config/dot-agents/settings.json` (or `$XDG_CONFIG_HOME`, `D
 - `compat`: `reasoningContent` (replay DeepSeek `reasoning_content`), `encryptedReasoning` (OpenAI with `store: false`), `maxTokens` (send `max_tokens`)
 - `AGENTS.md` (or `CLAUDE.md`) from the settings directory and every ancestor of the working directory joins the system prompt
 
-| Key |  |
-| --- | --- |
-| `enter` / `shift+enter` | send / newline |
-| `esc` | interrupt; leave a subagent view |
-| `ctrl+t` / `ctrl+o` | thinking / tool output |
-| `shift+tab` | thinking level |
-| `ctrl+g` | subagents |
-| `/` | commands |
-| `ctrl+c` / `ctrl+d` | clear, interrupt or quit / quit |
+| Key                     |                                  |
+| ----------------------- | -------------------------------- |
+| `enter` / `shift+enter` | send / newline                   |
+| `esc`                   | interrupt; leave a subagent view |
+| `ctrl+t` / `ctrl+o`     | thinking / tool output           |
+| `shift+tab`             | thinking level                   |
+| `ctrl+g`                | subagents                        |
+| `/`                     | commands                         |
+| `ctrl+c` / `ctrl+d`     | clear, interrupt or quit / quit  |
 
 ## Install
 
