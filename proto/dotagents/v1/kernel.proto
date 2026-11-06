@@ -23,6 +23,7 @@ service KernelService {
 message Caller {
   string agent_id = 1;
   int64 lease_epoch = 2;
+  int64 dialog_id = 3;
 }
 
 message Launcher {

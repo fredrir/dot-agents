@@ -3,18 +3,20 @@ package runtime
 import "context"
 
 type Spec struct {
-	AgentID       string
-	Cwd           string
-	SessionDir    string
-	SessionFile   string
-	SessionID     string
-	Model         string
-	Thinking      string
-	Extensions    []string
-	HasExtensions bool
-	BridgeEntry   string
-	Env           []string
-	Prompt        string
+	AgentID        string
+	Cwd            string
+	SessionDir     string
+	SessionFile    string
+	ForkFrom       string
+	SessionID      string
+	ForwardDialogs bool
+	Model          string
+	Thinking       string
+	Extensions     []string
+	HasExtensions  bool
+	BridgeEntry    string
+	Env            []string
+	Prompt         string
 }
 
 type EventKind int
@@ -27,8 +29,26 @@ const (
 	EventAssistant
 	EventSettled
 	EventPromptRejected
+	EventDialog
 	EventExited
 )
+
+type Dialog struct {
+	RequestID   string   `json:"-"`
+	Method      string   `json:"method"`
+	Title       string   `json:"title,omitempty"`
+	Message     string   `json:"message,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Prefill     string   `json:"prefill,omitempty"`
+	TimeoutMS   int64    `json:"timeoutMs,omitempty"`
+}
+
+type Answer struct {
+	Value     *string `json:"value,omitempty"`
+	Confirmed *bool   `json:"confirmed,omitempty"`
+	Cancelled bool    `json:"cancelled,omitempty"`
+}
 
 type Event struct {
 	Kind         EventKind
@@ -41,6 +61,7 @@ type Event struct {
 	StopReason   string
 	ErrorMessage string
 	Aborted      bool
+	Dialog       *Dialog
 	Err          error
 	Stderr       string
 }
@@ -48,6 +69,7 @@ type Event struct {
 type Process interface {
 	Events() <-chan Event
 	Abort() error
+	AnswerDialog(requestID string, answer Answer) error
 	Stop(ctx context.Context) error
 }
 

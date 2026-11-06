@@ -42,7 +42,7 @@ export function activate(pi: ExtensionAPI, entry: string): void {
             ctx.shutdown();
           };
       registerTools(pi, current, session.tools, registered);
-      startDelivery(pi, session, showStatus);
+      if (!session.responder) startDelivery(pi, session, showStatus);
       for (const warning of session.warnings)
         session.ui?.notify(warning, "warning");
     } catch (error) {

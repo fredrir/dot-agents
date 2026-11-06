@@ -60,7 +60,7 @@ export function registerHooks(
 
   pi.on("before_provider_request", (event) => {
     const session = current();
-    if (!session || session.dead) return undefined;
+    if (!session || session.dead || session.responder) return undefined;
     background(
       session,
       session.client.recordRequest({
@@ -76,7 +76,8 @@ export function registerHooks(
   pi.on("message_end", (event, ctx) => {
     const session = current();
     const usage = usageOf(event.message);
-    if (!session || session.dead || !usage) return undefined;
+    if (!session || session.dead || session.responder || !usage)
+      return undefined;
     background(
       session,
       session.client.recordUsage({
@@ -107,7 +108,7 @@ export function registerHooks(
 
   pi.on("session_compact", async (event) => {
     const session = current();
-    if (!session || session.dead) return;
+    if (!session || session.dead || session.responder) return;
     const entry = event.compactionEntry;
     try {
       const { marker } = await session.client.recordCompaction({

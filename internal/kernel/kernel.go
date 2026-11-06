@@ -44,8 +44,9 @@ type Options struct {
 }
 
 type Caller struct {
-	AgentID string
-	Epoch   int64
+	AgentID  string
+	Epoch    int64
+	DialogID int64
 }
 
 type Kernel struct {
@@ -71,6 +72,8 @@ type Kernel struct {
 	live        map[string]*child
 	scheduled   map[string]bool
 	signals     map[string]chan struct{}
+	responders  map[int64]*responder
+	dialogTimer map[int64]*time.Timer
 	rootRunning bool
 	closed      bool
 
@@ -90,22 +93,24 @@ func New(opts Options) *Kernel {
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	return &Kernel{
-		team:       opts.Team,
-		cwd:        opts.Cwd,
-		socket:     opts.Socket,
-		store:      opts.Store,
-		layout:     opts.Layout,
-		newRuntime: opts.NewRuntime,
-		log:        logger,
-		now:        now,
-		bus:        bus.New[Event](busCapacity),
-		spill:      spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
-		settings:   config.Defaults(),
-		live:       map[string]*child{},
-		scheduled:  map[string]bool{},
-		signals:    map[string]chan struct{}{},
-		lifetime:   lifetime,
-		cancel:     cancel,
+		team:        opts.Team,
+		cwd:         opts.Cwd,
+		socket:      opts.Socket,
+		store:       opts.Store,
+		layout:      opts.Layout,
+		newRuntime:  opts.NewRuntime,
+		log:         logger,
+		now:         now,
+		bus:         bus.New[Event](busCapacity),
+		spill:       spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
+		settings:    config.Defaults(),
+		live:        map[string]*child{},
+		scheduled:   map[string]bool{},
+		signals:     map[string]chan struct{}{},
+		responders:  map[int64]*responder{},
+		dialogTimer: map[int64]*time.Timer{},
+		lifetime:    lifetime,
+		cancel:      cancel,
 	}
 }
 
@@ -128,6 +133,9 @@ func (k *Kernel) Start(ctx context.Context) error {
 		k.rootID = root
 		if err := q.StopLiveChildren(ctx, storedb.StopLiveChildrenParams{TeamID: k.team, Now: now}); err != nil {
 			return fmt.Errorf("stop stale children: %w", err)
+		}
+		if err := q.CancelTeamDialogs(ctx, storedb.CancelTeamDialogsParams{TeamID: k.team, Now: now}); err != nil {
+			return fmt.Errorf("cancel stale dialogs: %w", err)
 		}
 		return q.InterruptTeamWaits(ctx, storedb.InterruptTeamWaitsParams{TeamID: k.team, Now: now})
 	})
@@ -170,8 +178,19 @@ func (k *Kernel) Shutdown(ctx context.Context) {
 	for _, c := range k.live {
 		children = append(children, c)
 	}
+	timers := k.dialogTimer
+	k.dialogTimer = map[int64]*time.Timer{}
 	k.mu.Unlock()
 	k.cancel()
+	for _, timer := range timers {
+		timer.Stop()
+	}
+	if err := k.tx(ctx, func(q *storedb.Queries) error {
+		return q.CancelTeamDialogs(ctx, storedb.CancelTeamDialogsParams{TeamID: k.team, Now: k.nowMS()})
+	}); err != nil {
+		k.log.Warn("cancel dialogs", "err", err)
+	}
+	k.stopResponders(ctx)
 
 	stopCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
 	defer cancel()

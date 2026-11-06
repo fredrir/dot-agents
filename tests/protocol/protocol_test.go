@@ -24,7 +24,7 @@ func TestToolSchemasAreValidObjects(t *testing.T) {
 	}
 	for _, name := range []string{
 		"subagent", "subagent_fork", "send_message", "wait_agent", "list_agents", "interrupt_agent",
-		"team_task_create", "team_task_list", "team_task_get", "team_task_update", "pin", "unpin",
+		"team_task_create", "team_task_list", "team_task_get", "team_task_update", "pin", "unpin", "answer_dialog",
 	} {
 		require.True(t, seen[name], name)
 	}

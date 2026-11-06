@@ -25,6 +25,7 @@ type Caller struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AgentId       string                 `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	LeaseEpoch    int64                  `protobuf:"varint,2,opt,name=lease_epoch,json=leaseEpoch,proto3" json:"lease_epoch,omitempty"`
+	DialogId      int64                  `protobuf:"varint,3,opt,name=dialog_id,json=dialogId,proto3" json:"dialog_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -69,6 +70,13 @@ func (x *Caller) GetAgentId() string {
 func (x *Caller) GetLeaseEpoch() int64 {
 	if x != nil {
 		return x.LeaseEpoch
+	}
+	return 0
+}
+
+func (x *Caller) GetDialogId() int64 {
+	if x != nil {
+		return x.DialogId
 	}
 	return 0
 }
@@ -2171,11 +2179,12 @@ var File_dotagents_v1_kernel_proto protoreflect.FileDescriptor
 
 const file_dotagents_v1_kernel_proto_rawDesc = "" +
 	"\n" +
-	"\x19dotagents/v1/kernel.proto\x12\fdotagents.v1\"D\n" +
+	"\x19dotagents/v1/kernel.proto\x12\fdotagents.v1\"a\n" +
 	"\x06Caller\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1f\n" +
 	"\vlease_epoch\x18\x02 \x01(\x03R\n" +
-	"leaseEpoch\"8\n" +
+	"leaseEpoch\x12\x1b\n" +
+	"\tdialog_id\x18\x03 \x01(\x03R\bdialogId\"8\n" +
 	"\bLauncher\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\"\x88\x01\n" +

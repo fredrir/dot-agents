@@ -39,6 +39,24 @@ type Agent struct {
 	UpdatedAt      int64
 }
 
+type Dialog struct {
+	ID             int64
+	TeamID         string
+	AgentID        string
+	AgentEpoch     int64
+	RequestID      string
+	Method         string
+	Request        string
+	Stage          string
+	Status         string
+	ResponderEpoch int64
+	AnsweredBy     string
+	Answer         string
+	Deadline       int64
+	CreatedAt      int64
+	ResolvedAt     sql.NullInt64
+}
+
 type Inbox struct {
 	Seq         int64
 	TeamID      string

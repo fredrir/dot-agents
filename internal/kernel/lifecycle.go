@@ -189,15 +189,16 @@ func (k *Kernel) spec(row storedb.Agent, epoch int64) runtime.Spec {
 	settings, bridge := k.settings, k.bridgeEntry
 	k.mu.Unlock()
 	spec := runtime.Spec{
-		AgentID:       row.ID,
-		Cwd:           row.Cwd,
-		SessionDir:    k.layout.Sessions(k.team),
-		SessionFile:   row.SessionFile,
-		Model:         row.Model,
-		Thinking:      row.Thinking,
-		Extensions:    settings.DefaultExtensions,
-		HasExtensions: settings.HasExtensions,
-		BridgeEntry:   bridge,
+		AgentID:        row.ID,
+		Cwd:            row.Cwd,
+		SessionDir:     k.layout.Sessions(k.team),
+		SessionFile:    row.SessionFile,
+		Model:          row.Model,
+		Thinking:       row.Thinking,
+		Extensions:     settings.DefaultExtensions,
+		HasExtensions:  settings.HasExtensions,
+		BridgeEntry:    bridge,
+		ForwardDialogs: true,
 		Env: []string{
 			EnvSocket + "=" + k.socket,
 			EnvAgent + "=" + row.ID,
@@ -266,6 +267,8 @@ func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 		c.stopReason, c.errorMessage = "error", event.ErrorMessage
 		c.mu.Unlock()
 		k.settle(ctx, c, false)
+	case runtime.EventDialog:
+		k.onDialog(ctx, c, event.Dialog)
 	case runtime.EventSettled:
 		k.settle(ctx, c, event.Aborted)
 	case runtime.EventExited:
@@ -336,6 +339,7 @@ func (k *Kernel) settle(ctx context.Context, c *child, aborted bool) {
 	if err != nil {
 		k.log.Warn("record settle", "agent", c.id, "err", err)
 	}
+	k.cancelDialogs(ctx, c.id, false)
 	k.journal(ctx, c.id, "settled", map[string]any{"reason": reason})
 	k.publishAgent(ctx, c.id)
 	if row, err := k.agent(ctx, c.id); err == nil {
@@ -435,6 +439,7 @@ func (k *Kernel) onExit(ctx context.Context, c *child, event runtime.Event) {
 	if err != nil && domain.CodeOf(err) != domain.CodeFenced {
 		k.log.Warn("record exit", "agent", c.id, "err", err)
 	}
+	k.cancelDialogs(ctx, c.id, false)
 	k.journal(ctx, c.id, "process_exited", map[string]any{"intentional": intentional, "crashed": crashed, "detail": detail})
 	k.publishAgent(ctx, c.id)
 	close(c.exited)

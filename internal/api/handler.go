@@ -40,7 +40,7 @@ func jsonText(value any) (string, error) {
 }
 
 func caller(c *v1.Caller) kernel.Caller {
-	return kernel.Caller{AgentID: c.GetAgentId(), Epoch: c.GetLeaseEpoch()}
+	return kernel.Caller{AgentID: c.GetAgentId(), Epoch: c.GetLeaseEpoch(), DialogID: c.GetDialogId()}
 }
 
 func toConnect(err error) error {
@@ -94,7 +94,7 @@ func (h *Handler) Attach(ctx context.Context, req *connect.Request[v1.AttachRequ
 		})
 	}
 	return connect.NewResponse(&v1.AttachResponse{
-		Caller:       &v1.Caller{AgentId: result.Caller.AgentID, LeaseEpoch: result.Caller.Epoch},
+		Caller:       &v1.Caller{AgentId: result.Caller.AgentID, LeaseEpoch: result.Caller.Epoch, DialogId: result.Caller.DialogID},
 		Name:         result.Name,
 		Tools:        tools,
 		SystemPrompt: result.SystemPrompt,

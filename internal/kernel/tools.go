@@ -42,11 +42,15 @@ func (k *Kernel) handlers() map[string]handler {
 		protocol.ToolTaskUpdate:     k.taskUpdate,
 		protocol.ToolPin:            k.pin,
 		protocol.ToolUnpin:          k.unpin,
+		protocol.ToolAnswerDialog:   k.answerDialog,
 	}
 }
 
 // CallTool returns model-facing failures as error results and infrastructure failures as errors.
 func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error) {
+	if call.Caller.DialogID != 0 {
+		return modelFacing(k.callAsResponder(ctx, call))
+	}
 	if err := k.checkLease(ctx, call.Caller); err != nil {
 		return ToolResult{}, err
 	}
@@ -59,8 +63,15 @@ func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error
 		return ToolResult{}, err
 	}
 	result, err := run(ctx, caller, call)
+	if err != nil {
+		return modelFacing(result, err)
+	}
+	return k.capResult(caller.ID, call.Name, result), nil
+}
+
+func modelFacing(result ToolResult, err error) (ToolResult, error) {
 	if err == nil {
-		return k.capResult(caller.ID, call.Name, result), nil
+		return result, nil
 	}
 	switch domain.CodeOf(err) {
 	case "", domain.CodeStaleLease, domain.CodeFenced:

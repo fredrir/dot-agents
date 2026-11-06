@@ -14,6 +14,7 @@ import { resolveLauncher } from "./launcher.ts";
 export const ENV_SOCKET = "DOT_AGENTS_SOCKET";
 export const ENV_AGENT = "DOT_AGENTS_AGENT_ID";
 export const ENV_EPOCH = "DOT_AGENTS_LEASE_EPOCH";
+export const ENV_DIALOG = "DOT_AGENTS_DIALOG_ID";
 
 export interface PromptInputs {
   contextFiles: { path: string; chars: bigint }[];
@@ -24,6 +25,7 @@ export interface Session {
   client: KernelClient;
   caller: Caller;
   root: boolean;
+  responder: boolean;
   name: string;
   tools: ToolDefinition[];
   systemPrompt: string;
@@ -64,16 +66,18 @@ export async function openSession(
     model: modelId(ctx),
     thinking: ctx.thinkingLevel ?? "",
   };
-  const memberId = process.env[ENV_AGENT];
+  const memberId = process.env[ENV_AGENT] ?? "";
+  const dialogId = process.env[ENV_DIALOG] ?? "";
   const socket = process.env[ENV_SOCKET];
-  if (memberId && socket) {
+  if ((memberId || dialogId) && socket) {
     const client = connect(socket);
     const caller = {
       agentId: memberId,
       leaseEpoch: BigInt(process.env[ENV_EPOCH] ?? "0"),
+      dialogId: BigInt(dialogId || "0"),
     };
     const attached = await client.attach({ caller, ...base });
-    return build(client, attached, false, ctx);
+    return { ...build(client, attached, false, ctx), responder: !!dialogId };
   }
 
   const raw = (pi.getSettings() as { subagents?: unknown }).subagents;
@@ -111,8 +115,10 @@ function build(
     caller: {
       agentId: attached.caller?.agentId ?? "",
       leaseEpoch: attached.caller?.leaseEpoch ?? 0n,
+      dialogId: attached.caller?.dialogId ?? 0n,
     },
     root,
+    responder: false,
     name: attached.name,
     tools: attached.tools,
     systemPrompt: attached.systemPrompt,

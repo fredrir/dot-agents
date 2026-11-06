@@ -112,3 +112,50 @@ func RenderAgents(rows []AgentRow) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+type Dialog struct {
+	ID          int64
+	Method      string
+	Title       string
+	Message     string
+	Options     []string
+	Placeholder string
+	Prefill     string
+	TimeoutMS   int64
+}
+
+func dialogDetails(d Dialog) string {
+	lines := []string{}
+	if d.Title != "" {
+		lines = append(lines, "Title: "+d.Title)
+	}
+	if d.Message != "" {
+		lines = append(lines, "Message: "+d.Message)
+	}
+	if len(d.Options) > 0 {
+		lines = append(lines, "Options:")
+		for _, option := range d.Options {
+			lines = append(lines, "- "+option)
+		}
+	}
+	if d.Placeholder != "" {
+		lines = append(lines, "Placeholder: "+d.Placeholder)
+	}
+	if d.Prefill != "" {
+		lines = append(lines, "Prefilled text:", d.Prefill)
+	}
+	if d.TimeoutMS > 0 {
+		lines = append(lines, fmt.Sprintf("Expires in %d seconds.", (d.TimeoutMS+999)/1000))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func ResponderPrompt(d Dialog, parentAddress string) string {
+	return fmt.Sprintf(responderFormat, d.Method, d.ID, parentAddress) + "\n\n" + dialogDetails(d)
+}
+
+func EscalatedDialog(childAddress string, d Dialog) []string {
+	return []string{fmt.Sprintf(escalatedFormat, childAddress, d.Method, childAddress, d.ID) + "\n\n" + dialogDetails(d)}
+}
+
+func RenderAnswered(id int64) string { return fmt.Sprintf("answered dialog %d", id) }

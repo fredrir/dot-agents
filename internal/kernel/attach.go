@@ -38,10 +38,14 @@ type AttachResult struct {
 }
 
 func (k *Kernel) Attach(ctx context.Context, request AttachRequest) (AttachResult, error) {
-	if request.Root != nil {
+	switch {
+	case request.Root != nil:
 		return k.attachRoot(ctx, request)
+	case request.Caller.DialogID != 0:
+		return k.attachResponder(ctx, request)
+	default:
+		return k.attachMember(ctx, request)
 	}
-	return k.attachMember(ctx, request)
 }
 
 func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachResult, error) {

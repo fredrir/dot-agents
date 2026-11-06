@@ -22,7 +22,7 @@ const (
 	waitMax     = time.Hour
 )
 
-var revivingKinds = map[string]bool{kindMessage: true, kindUser: true, kindSystem: true}
+var revivingKinds = map[string]bool{kindMessage: true, kindUser: true, kindSystem: true, kindDialog: true}
 
 type InboxMessage struct {
 	Seq    int64

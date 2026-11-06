@@ -15,6 +15,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/runtime"
 	"github.com/fredrir/dot-agents/internal/store"
+	"github.com/fredrir/dot-agents/tests/fakes"
 )
 
 const (
@@ -28,7 +29,7 @@ type harness struct {
 	t      *testing.T
 	dir    string
 	db     *store.Store
-	fake   *fakeRuntime
+	fake   *fakes.Runtime
 	kernel *kernel.Kernel
 	root   kernel.Caller
 }
@@ -46,7 +47,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) boot() {
 	h.t.Helper()
-	h.fake = newFakeRuntime()
+	h.fake = fakes.NewRuntime()
 	h.kernel = kernel.New(kernel.Options{
 		Team: team, Cwd: h.dir, Socket: filepath.Join(h.dir, "k.sock"), Store: h.db,
 		Layout:     paths.Layout{Home: h.dir},
@@ -74,12 +75,12 @@ func (h *harness) call(caller kernel.Caller, tool string, args any) kernel.ToolR
 	return result
 }
 
-func (h *harness) spawn(name string) *fakeProcess {
+func (h *harness) spawn(name string) *fakes.Process {
 	h.t.Helper()
 	result := h.call(h.root, "subagent", map[string]string{"name": name, "description": "do work", "prompt": "Investigate X"})
 	require.False(h.t, result.IsError, result.Text)
 	require.Equal(h.t, "started subagent "+name, result.Text)
-	return h.fake.next(h.t)
+	return h.fake.Next(h.t)
 }
 
 func (h *harness) inbox(caller kernel.Caller) []kernel.InboxMessage {
@@ -89,12 +90,12 @@ func (h *harness) inbox(caller kernel.Caller) []kernel.InboxMessage {
 	return messages
 }
 
-func (h *harness) eventuallyInbox(caller kernel.Caller, want int) []kernel.InboxMessage {
+func (h *harness) eventuallyInbox(caller kernel.Caller) []kernel.InboxMessage {
 	h.t.Helper()
 	var messages []kernel.InboxMessage
 	require.Eventually(h.t, func() bool {
 		messages = h.inbox(caller)
-		return len(messages) >= want
+		return len(messages) > 0
 	}, waitFor, tick)
 	return messages
 }
@@ -115,21 +116,22 @@ func (h *harness) status(name string) domain.Status {
 func TestSpawnSendsIdentityPromptAndInheritsRoute(t *testing.T) {
 	h := newHarness(t)
 	process := h.spawn("scout")
-	require.True(t, strings.HasPrefix(process.spec.Prompt, `You are a subagent delegated by agent "lead".`))
-	require.Contains(t, process.spec.Prompt, "Investigate X")
-	require.Contains(t, process.spec.Prompt, "Your final answer is delivered automatically")
-	require.Contains(t, process.spec.Prompt, "remaining levels 0")
-	require.Equal(t, "ntnu/model", process.spec.Model)
-	require.Equal(t, "max", process.spec.Thinking)
-	require.Equal(t, "/bridge/index.ts", process.spec.BridgeEntry)
-	require.Equal(t, process.env(kernel.EnvAgent), process.spec.SessionID)
+	require.True(t, strings.HasPrefix(process.Spec.Prompt, `You are a subagent delegated by agent "lead".`))
+	require.Contains(t, process.Spec.Prompt, "Investigate X")
+	require.Contains(t, process.Spec.Prompt, "Your final answer is delivered automatically")
+	require.Contains(t, process.Spec.Prompt, "remaining levels 0")
+	require.Equal(t, "ntnu/model", process.Spec.Model)
+	require.Equal(t, "max", process.Spec.Thinking)
+	require.Equal(t, "/bridge/index.ts", process.Spec.BridgeEntry)
+	require.True(t, process.Spec.ForwardDialogs)
+	require.Equal(t, process.Env(kernel.EnvAgent), process.Spec.SessionID)
 }
 
 func TestSettlementNotifiesParent(t *testing.T) {
 	h := newHarness(t)
 	process := h.spawn("scout")
-	process.finish("found it")
-	messages := h.eventuallyInbox(h.root, 1)
+	process.Finish("found it")
+	messages := h.eventuallyInbox(h.root)
 	require.Equal(t, "notice", messages[0].Kind)
 	require.Equal(t, "scout", messages[0].Sender)
 	require.Equal(t, []string{
@@ -145,20 +147,20 @@ func TestSettlementNotifiesParent(t *testing.T) {
 func TestMessageToStoppedChildRevivesItWithNewLease(t *testing.T) {
 	h := newHarness(t)
 	first := h.spawn("scout")
-	first.emit(runtime.Event{Kind: runtime.EventSession, SessionFile: "/sessions/scout.jsonl"})
-	first.finish("done")
-	h.eventuallyInbox(h.root, 1)
-	stale := first.caller(t)
-	first.exit()
+	first.Emit(runtime.Event{Kind: runtime.EventSession, SessionFile: "/sessions/scout.jsonl"})
+	first.Finish("done")
+	h.eventuallyInbox(h.root)
+	stale := first.Caller(t)
+	first.Exit()
 	require.Eventually(t, func() bool { return h.status("scout") == domain.StatusStopped }, waitFor, tick)
 
 	result := h.call(h.root, "send_message", map[string]string{"agent": "scout", "message": "one more thing"})
 	require.Equal(t, "message delivered to agent scout", result.Text)
-	revived := h.fake.next(t)
-	require.Equal(t, "/sessions/scout.jsonl", revived.spec.SessionFile)
-	require.Empty(t, revived.spec.Prompt)
+	revived := h.fake.Next(t)
+	require.Equal(t, "/sessions/scout.jsonl", revived.Spec.SessionFile)
+	require.Empty(t, revived.Spec.Prompt)
 
-	fresh := revived.caller(t)
+	fresh := revived.Caller(t)
 	require.Equal(t, stale.Epoch+1, fresh.Epoch)
 	_, err := h.kernel.PullInbox(context.Background(), stale)
 	require.Equal(t, domain.CodeStaleLease, domain.CodeOf(err))
@@ -169,7 +171,7 @@ func TestMessageToStoppedChildRevivesItWithNewLease(t *testing.T) {
 
 func TestDepthLimitRejectsGrandchildren(t *testing.T) {
 	h := newHarness(t)
-	child := h.spawn("scout").caller(t)
+	child := h.spawn("scout").Caller(t)
 	result := h.call(child, "subagent", map[string]string{"description": "x", "prompt": "y"})
 	require.True(t, result.IsError)
 	require.Contains(t, result.Text, "delegation depth limit reached")
@@ -190,7 +192,7 @@ func TestWaitAgentReturnsWhenInputArrives(t *testing.T) {
 		done <- h.call(h.root, "wait_agent", map[string]int{"timeout_ms": 60_000})
 	}()
 	time.Sleep(50 * time.Millisecond)
-	process.finish("result")
+	process.Finish("result")
 	select {
 	case result := <-done:
 		require.JSONEq(t, `{"timedOut":false}`, result.Text)
@@ -210,19 +212,19 @@ func TestInterruptRequiresAncestry(t *testing.T) {
 	h := newHarness(t)
 	first := h.spawn("one")
 	second := h.spawn("two")
-	first.emit(runtime.Event{Kind: runtime.EventRunStarted})
+	first.Emit(runtime.Event{Kind: runtime.EventRunStarted})
 	require.Eventually(t, func() bool { return h.status("one") == domain.StatusRunning }, waitFor, tick)
 
-	denied := h.call(second.caller(t), "interrupt_agent", map[string]string{"agent": "one"})
+	denied := h.call(second.Caller(t), "interrupt_agent", map[string]string{"agent": "one"})
 	require.True(t, denied.IsError)
 	accepted := h.call(h.root, "interrupt_agent", map[string]string{"agent": "one"})
 	require.Equal(t, "interrupt requested for agent one", accepted.Text)
-	require.True(t, first.wasAborted())
+	require.True(t, first.WasAborted())
 }
 
 func TestListAgentsShowsTree(t *testing.T) {
 	h := newHarness(t)
-	h.spawn("scout").emit(runtime.Event{Kind: runtime.EventRunStarted})
+	h.spawn("scout").Emit(runtime.Event{Kind: runtime.EventRunStarted})
 	require.Eventually(t, func() bool { return h.status("scout") == domain.StatusRunning }, waitFor, tick)
 	result := h.call(h.root, "list_agents", map[string]any{})
 	require.Equal(t, "lead [inactive] — root agent\nscout [running] — do work", result.Text)
@@ -233,7 +235,7 @@ func TestSecondKernelFencesTheFirst(t *testing.T) {
 	h.spawn("scout")
 	takeover := kernel.New(kernel.Options{
 		Team: team, Cwd: h.dir, Socket: filepath.Join(h.dir, "k2.sock"), Store: h.db, Layout: paths.Layout{Home: h.dir},
-		NewRuntime: func(kernel.Launcher) runtime.Runtime { return newFakeRuntime() },
+		NewRuntime: func(kernel.Launcher) runtime.Runtime { return fakes.NewRuntime() },
 	})
 	require.NoError(t, takeover.Start(context.Background()))
 	t.Cleanup(func() { takeover.Shutdown(context.Background()) })
@@ -247,7 +249,7 @@ func TestSecondKernelFencesTheFirst(t *testing.T) {
 func TestResumeRevivesWorkingChildrenWithRestartNotice(t *testing.T) {
 	h := newHarness(t)
 	process := h.spawn("scout")
-	process.emit(
+	process.Emit(
 		runtime.Event{Kind: runtime.EventSession, SessionFile: "/sessions/scout.jsonl"},
 		runtime.Event{Kind: runtime.EventRunStarted},
 	)
@@ -255,9 +257,9 @@ func TestResumeRevivesWorkingChildrenWithRestartNotice(t *testing.T) {
 	h.kernel.Shutdown(context.Background())
 
 	h.boot()
-	revived := h.fake.next(t)
-	require.Equal(t, "/sessions/scout.jsonl", revived.spec.SessionFile)
-	messages := h.inbox(revived.caller(t))
+	revived := h.fake.Next(t)
+	require.Equal(t, "/sessions/scout.jsonl", revived.Spec.SessionFile)
+	messages := h.inbox(revived.Caller(t))
 	require.Len(t, messages, 1)
 	require.Equal(t, "system", messages[0].Kind)
 	require.Equal(t, []string{"Your process was restarted after an interruption. Your previous turn did not finish."}, messages[0].Parts)
@@ -269,13 +271,13 @@ func TestQueuedChildStartsAfterRestartWithItsTask(t *testing.T) {
 	h.kernel.Shutdown(context.Background())
 
 	h.boot()
-	revived := h.fake.next(t)
-	require.Contains(t, revived.spec.Prompt, "Investigate X")
+	revived := h.fake.Next(t)
+	require.Contains(t, revived.Spec.Prompt, "Investigate X")
 }
 
 func TestTaskBoardThroughTools(t *testing.T) {
 	h := newHarness(t)
-	worker := h.spawn("worker").caller(t)
+	worker := h.spawn("worker").Caller(t)
 	created := h.call(h.root, "team_task_create", map[string]any{
 		"subject": "Parse config", "description": "Add parser", "write_scopes": []string{"./internal/config/"},
 	})
@@ -318,4 +320,8 @@ func TestRecordRequestStoresReceipt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(len(payload)), row.PayloadBytes)
 	require.FileExists(t, row.PayloadPath)
+}
+
+func toolCall(caller kernel.Caller, name, args string) kernel.ToolCall {
+	return kernel.ToolCall{Caller: caller, CallID: "call", Name: name, Arguments: []byte(args)}
 }

@@ -45,8 +45,9 @@ type Runtime struct {
 }
 
 type process struct {
-	cmd    *exec.Cmd
-	events chan runtime.Event
+	cmd            *exec.Cmd
+	events         chan runtime.Event
+	forwardDialogs bool
 
 	writeMu sync.Mutex
 	stdin   io.WriteCloser
@@ -84,7 +85,10 @@ func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process,
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", r.Launcher.Command, err)
 	}
-	p := &process{cmd: cmd, stdin: stdin, events: make(chan runtime.Event, eventBuffer), exited: make(chan struct{})}
+	p := &process{
+		cmd: cmd, stdin: stdin, events: make(chan runtime.Event, eventBuffer), exited: make(chan struct{}),
+		forwardDialogs: spec.ForwardDialogs,
+	}
 	var readers sync.WaitGroup
 	readers.Go(func() { p.readStdout(stdout) })
 	readers.Go(func() { p.readStderr(stderr) })
@@ -103,6 +107,21 @@ func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process,
 func (p *process) Events() <-chan runtime.Event { return p.events }
 
 func (p *process) Abort() error { return p.send(map[string]any{"type": "abort"}) }
+
+func (p *process) AnswerDialog(requestID string, answer runtime.Answer) error {
+	record := map[string]any{"type": "extension_ui_response", "id": requestID}
+	switch {
+	case answer.Cancelled:
+		record["cancelled"] = true
+	case answer.Confirmed != nil:
+		record["confirmed"] = *answer.Confirmed
+	case answer.Value != nil:
+		record["value"] = *answer.Value
+	default:
+		record["cancelled"] = true
+	}
+	return p.send(record)
+}
 
 func (p *process) Stop(ctx context.Context) error {
 	p.writeMu.Lock()
@@ -208,8 +227,6 @@ type record struct {
 	Success    bool            `json:"success"`
 	Error      string          `json:"error"`
 	Data       json.RawMessage `json:"data"`
-	ID         string          `json:"id"`
-	Method     string          `json:"method"`
 	ToolCallID string          `json:"toolCallId"`
 	ToolName   string          `json:"toolName"`
 	Args       map[string]any  `json:"args"`
@@ -230,7 +247,12 @@ type content struct {
 }
 
 func (p *process) handle(line []byte) {
-	if kind, ok := peekType(line); ok && !relevantTypes[kind] {
+	kind, ok := peekType(line)
+	if ok && !relevantTypes[kind] {
+		return
+	}
+	if kind == "extension_ui_request" {
+		p.onDialog(line)
 		return
 	}
 	var rec record
@@ -240,10 +262,6 @@ func (p *process) handle(line []byte) {
 	switch rec.Type {
 	case "response":
 		p.onResponse(rec)
-	case "extension_ui_request":
-		if dialogMethods[rec.Method] {
-			_ = p.send(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
-		}
 	case "agent_start":
 		p.events <- runtime.Event{Kind: runtime.EventRunStarted}
 	case "tool_execution_start":
@@ -263,6 +281,33 @@ func (p *process) handle(line []byte) {
 	case "agent_settled":
 		p.events <- runtime.Event{Kind: runtime.EventSettled, Aborted: rec.Aborted}
 	}
+}
+
+type dialogRequest struct {
+	ID          string   `json:"id"`
+	Method      string   `json:"method"`
+	Title       string   `json:"title"`
+	Message     string   `json:"message"`
+	Options     []string `json:"options"`
+	Placeholder string   `json:"placeholder"`
+	Prefill     string   `json:"prefill"`
+	Timeout     int64    `json:"timeout"`
+}
+
+// onDialog forwards blocking dialogs to the kernel, or cancels them when this process must not ask anyone.
+func (p *process) onDialog(line []byte) {
+	var request dialogRequest
+	if json.Unmarshal(line, &request) != nil || !dialogMethods[request.Method] {
+		return
+	}
+	if !p.forwardDialogs {
+		_ = p.AnswerDialog(request.ID, runtime.Answer{Cancelled: true})
+		return
+	}
+	p.events <- runtime.Event{Kind: runtime.EventDialog, Dialog: &runtime.Dialog{
+		RequestID: request.ID, Method: request.Method, Title: request.Title, Message: request.Message,
+		Options: request.Options, Placeholder: request.Placeholder, Prefill: request.Prefill, TimeoutMS: request.Timeout,
+	}}
 }
 
 func (p *process) onResponse(rec record) {

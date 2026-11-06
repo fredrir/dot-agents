@@ -12,6 +12,7 @@ export type KernelClient = Client<typeof KernelService>;
 export interface Caller {
   agentId: string;
   leaseEpoch: bigint;
+  dialogId: bigint;
 }
 
 export function connect(socketPath: string): KernelClient {

@@ -206,6 +206,7 @@ func (k *Kernel) abort(ctx context.Context, id string) {
 	if c == nil || !c.currentStatus().Working() {
 		return
 	}
+	k.cancelDialogs(ctx, id, true)
 	if err := c.proc.Abort(); err != nil {
 		k.log.Warn("abort agent", "agent", id, "err", err)
 	}

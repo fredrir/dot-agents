@@ -20,7 +20,10 @@ const (
 	ToolTaskUpdate     = "team_task_update"
 	ToolPin            = "pin"
 	ToolUnpin          = "unpin"
+	ToolAnswerDialog   = "answer_dialog"
 )
+
+const ResponderOnly = responderOnly
 
 type Tool struct {
 	Name         string
@@ -206,6 +209,16 @@ func Tools() []Tool {
 				str("owner", taskOwner),
 			),
 			Output: mustJSON(taskViewSchema),
+		},
+		{
+			Name: ToolAnswerDialog, Label: "Answer dialog", Description: answerDialogText,
+			Parameters: object(
+				integer("dialog_id", answerDialogID).req(),
+				str("value", answerDialogValue),
+				boolean("confirmed", answerDialogConfirmed),
+				boolean("cancel", answerDialogCancel),
+			),
+			Output: outputObject([]string{"answered"}, map[string]any{"answered": map[string]any{"type": "boolean"}}),
 		},
 		{
 			Name: ToolPin, Label: "Pin", Description: pinText,

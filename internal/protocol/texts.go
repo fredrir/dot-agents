@@ -102,12 +102,20 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 // Text below is dot-agents' own and kept factual.
 
 const (
-	pinText          = "Pin text to your context. Pinned text is re-inserted after every compaction of your context. Returns the pin id."
-	pinBody          = "The exact text to keep."
-	unpinText        = "Remove pinned text by its pin id."
-	unpinID          = "Pin id returned by pin."
-	restartedNotice  = "Your process was restarted after an interruption. Your previous turn did not finish."
-	restartedWait    = "Your wait_agent call was interrupted by the restart."
-	compactionFormat = "Your context was compacted (%d tokens summarized). The full transcript is kept at %s."
-	pinnedHeader     = "Pinned context:"
+	answerDialogText      = "Answer a pending extension dialog. The agent whose extension opened it resumes with your answer. For select, value must be one of the options; for confirm, set confirmed; for input and editor, set value. Set cancel to dismiss it instead."
+	answerDialogID        = "Dialog id from the dialog message."
+	answerDialogValue     = "Chosen option for select, or the text for input and editor."
+	answerDialogConfirmed = "Answer for confirm."
+	answerDialogCancel    = "Dismiss the dialog without an answer."
+	responderFormat       = "An extension in your session opened a %s dialog while your last tool call was running. That turn is paused until the dialog is answered. Answer it with answer_dialog using dialog_id %d. Only answer_dialog is available here; if you do not answer, the dialog goes to agent %q."
+	escalatedFormat       = "An extension in agent %q opened a %s dialog that it did not answer. %q is paused until the dialog is answered. Answer it with answer_dialog using dialog_id %d."
+	responderOnly         = "only answer_dialog is available while answering a dialog"
+	pinText               = "Pin text to your context. Pinned text is re-inserted after every compaction of your context. Returns the pin id."
+	pinBody               = "The exact text to keep."
+	unpinText             = "Remove pinned text by its pin id."
+	unpinID               = "Pin id returned by pin."
+	restartedNotice       = "Your process was restarted after an interruption. Your previous turn did not finish."
+	restartedWait         = "Your wait_agent call was interrupted by the restart."
+	compactionFormat      = "Your context was compacted (%d tokens summarized). The full transcript is kept at %s."
+	pinnedHeader          = "Pinned context:"
 )

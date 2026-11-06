@@ -14,9 +14,15 @@ type Launcher struct {
 
 func childArgs(spec runtime.Spec) []string {
 	args := []string{"--mode", "rpc", "--session-dir", spec.SessionDir}
-	if spec.SessionFile != "" {
+	switch {
+	case spec.SessionFile != "":
 		args = append(args, "--session", spec.SessionFile)
-	} else if spec.SessionID != "" {
+	case spec.ForkFrom != "":
+		args = append(args, "--fork", spec.ForkFrom)
+		if spec.SessionID != "" {
+			args = append(args, "--session-id", spec.SessionID)
+		}
+	case spec.SessionID != "":
 		args = append(args, "--session-id", spec.SessionID)
 	}
 	if spec.Model != "" {
