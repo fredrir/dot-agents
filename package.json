@@ -6,14 +6,21 @@
   "main": "index.ts",
   "private": true,
   "scripts": {
-    "lint": "oxlint --type-aware index.ts src/*.ts && bun check",
-    "format": "prettier --write ."
+    "gen": "buf generate && go tool -modfile=tools.mod sqlc generate",
+    "build": "go build -o bin/dot-agents ./cmd/dot-agents",
+    "lint": "oxlint --type-aware index.ts bridge/*.ts && bun check && go tool -modfile=tools.mod golangci-lint run ./...",
+    "test": "go test ./tests/...",
+    "format": "prettier --write . && go tool -modfile=tools.mod golangci-lint fmt"
   },
   "dependencies": {
-    "es-toolkit": "^1.53.1",
-    "p-queue": "^10.0.0"
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.3.0",
+    "@connectrpc/connect-node": "^2.3.0",
+    "es-toolkit": "^1.53.1"
   },
   "devDependencies": {
+    "@bufbuild/buf": "^1.75.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0",
     "@earendil-works/pi-agent-core": "^1.5.0",
     "@earendil-works/pi-ai": "^1.5.0",
     "@earendil-works/pi-coding-agent": "^1.5.0",

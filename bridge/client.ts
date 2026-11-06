@@ -1,0 +1,45 @@
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Client,
+} from "@connectrpc/connect";
+import { createConnectTransport } from "@connectrpc/connect-node";
+import { KernelService } from "./gen/dotagents/v1/kernel_pb.ts";
+
+export type KernelClient = Client<typeof KernelService>;
+
+export interface Caller {
+  agentId: string;
+  leaseEpoch: bigint;
+}
+
+export function connect(socketPath: string): KernelClient {
+  const transport = createConnectTransport({
+    baseUrl: "http://dot-agents",
+    httpVersion: "1.1",
+    nodeOptions: { socketPath },
+  });
+  return createClient(KernelService, transport);
+}
+
+// Another process now holds this agent's lease or the team's kernel lease.
+export function isFenced(error: unknown): boolean {
+  return ConnectError.from(error).code === Code.FailedPrecondition;
+}
+
+export function isUnavailable(error: unknown): boolean {
+  return ConnectError.from(error).code === Code.Unavailable;
+}
+
+export function isCanceled(error: unknown): boolean {
+  return ConnectError.from(error).code === Code.Canceled;
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof ConnectError
+    ? error.rawMessage
+    : error instanceof Error
+      ? error.message
+      : String(error);
+}

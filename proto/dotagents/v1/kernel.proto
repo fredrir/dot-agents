@@ -1,0 +1,223 @@
+syntax = "proto3";
+
+package dotagents.v1;
+
+option go_package = "github.com/fredrir/dot-agents/internal/gen/dotagents/v1;dotagentsv1";
+
+service KernelService {
+  rpc Attach(AttachRequest) returns (AttachResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+  rpc PullInbox(PullInboxRequest) returns (PullInboxResponse);
+  rpc AckInbox(AckInboxRequest) returns (AckInboxResponse);
+  rpc CallTool(CallToolRequest) returns (CallToolResponse);
+  rpc RecordRequest(RecordRequestRequest) returns (RecordRequestResponse);
+  rpc RecordUsage(RecordUsageRequest) returns (RecordUsageResponse);
+  rpc RecordCompaction(RecordCompactionRequest) returns (RecordCompactionResponse);
+  rpc ReportActivity(ReportActivityRequest) returns (ReportActivityResponse);
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  rpc SendUserMessage(SendUserMessageRequest) returns (SendUserMessageResponse);
+  rpc Interrupt(InterruptRequest) returns (InterruptResponse);
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+}
+
+message Caller {
+  string agent_id = 1;
+  int64 lease_epoch = 2;
+}
+
+message Launcher {
+  string command = 1;
+  repeated string args = 2;
+}
+
+message RootAttach {
+  string settings_json = 1;
+  string bridge_entry = 2;
+  Launcher launcher = 3;
+}
+
+message AttachRequest {
+  Caller caller = 1;
+  string session_file = 2;
+  string session_id = 3;
+  string cwd = 4;
+  string model = 5;
+  string thinking = 6;
+  RootAttach root = 7;
+}
+
+message ToolDefinition {
+  string name = 1;
+  string label = 2;
+  string description = 3;
+  string parameters_json = 4;
+  string output_schema_json = 5;
+  bool fork_snapshot = 6;
+}
+
+message AttachResponse {
+  Caller caller = 1;
+  string name = 2;
+  repeated ToolDefinition tools = 3;
+  string system_prompt = 4;
+  string identity = 5;
+  repeated string warnings = 6;
+  string session_dir = 7;
+}
+
+message SubscribeRequest {
+  Caller caller = 1;
+  bool team = 2;
+}
+
+message Usage {
+  int64 input = 1;
+  int64 output = 2;
+  int64 cache_read = 3;
+  int64 cache_write = 4;
+  int64 total = 5;
+}
+
+message AgentView {
+  string id = 1;
+  string name = 2;
+  string parent = 3;
+  string status = 4;
+  string description = 5;
+  string current_tool = 6;
+  int64 turns = 7;
+  int64 tool_calls = 8;
+  Usage usage = 9;
+  int64 context_tokens = 10;
+  int64 started_at_ms = 11;
+  int64 updated_at_ms = 12;
+  string last_error = 13;
+  string last_stop_reason = 14;
+  int32 depth = 15;
+  string session_file = 16;
+}
+
+message InboxReady {}
+
+message AgentChanged {
+  AgentView agent = 1;
+}
+
+message Resync {
+  repeated AgentView agents = 1;
+}
+
+message SubscribeResponse {
+  oneof kind {
+    InboxReady inbox_ready = 1;
+    AgentChanged agent_changed = 2;
+    Resync resync = 3;
+  }
+}
+
+message InboxMessage {
+  int64 seq = 1;
+  string kind = 2;
+  string sender = 3;
+  repeated string parts = 4;
+}
+
+message PullInboxRequest {
+  Caller caller = 1;
+}
+
+message PullInboxResponse {
+  repeated InboxMessage messages = 1;
+}
+
+message AckInboxRequest {
+  Caller caller = 1;
+  repeated int64 seqs = 2;
+}
+
+message AckInboxResponse {}
+
+message CallToolRequest {
+  Caller caller = 1;
+  string tool_call_id = 2;
+  string name = 3;
+  string arguments_json = 4;
+  string fork_session_file = 5;
+  string model = 6;
+  string thinking = 7;
+}
+
+message CallToolResponse {
+  string text = 1;
+  string structured_json = 2;
+  bool is_error = 3;
+}
+
+message ContextFile {
+  string path = 1;
+  int64 chars = 2;
+}
+
+message RecordRequestRequest {
+  Caller caller = 1;
+  string payload_json = 2;
+  repeated ContextFile context_files = 3;
+  repeated string skills = 4;
+}
+
+message RecordRequestResponse {}
+
+message RecordUsageRequest {
+  Caller caller = 1;
+  Usage usage = 2;
+  int64 context_tokens = 3;
+}
+
+message RecordUsageResponse {}
+
+message RecordCompactionRequest {
+  Caller caller = 1;
+  int64 tokens_before = 2;
+  string summary = 3;
+  string first_kept_entry_id = 4;
+}
+
+message RecordCompactionResponse {
+  string marker = 1;
+}
+
+message SnapshotRequest {
+  Caller caller = 1;
+}
+
+message SnapshotResponse {
+  repeated AgentView agents = 1;
+}
+
+message SendUserMessageRequest {
+  Caller caller = 1;
+  string agent = 2;
+  string text = 3;
+}
+
+message SendUserMessageResponse {}
+
+message InterruptRequest {
+  Caller caller = 1;
+  string agent = 2;
+}
+
+message InterruptResponse {}
+
+message ShutdownRequest {
+  Caller caller = 1;
+}
+
+message ShutdownResponse {}
+
+message ReportActivityRequest {
+  Caller caller = 1;
+  bool running = 2;
+}
+
+message ReportActivityResponse {}

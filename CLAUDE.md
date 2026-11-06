@@ -1,11 +1,21 @@
 ## Runtime
 
-`index.ts` and `src/` run inside pi on Node.js (loaded by jiti): use `node:` APIs there, never `Bun.*`. Bun is for tooling only.
+- The Go kernel (`cmd/dot-agents`, `internal/`) owns all state, processes and concurrency
+- SQLite at `~/.pi/agent/dot-agents/state.db`. 
+- `index.ts` and `bridge/` are a thin adapter that runs inside pi on Node.js
+-  (loaded by jiti):
+   
+Keep logic in Go; the bridge only touches the pi API.
 
-Config lives in pi's `settings.json` under `subagents` (`SettingsSchema` in `src/settings.ts`), read through `pi.getSettings()`, so project settings override global ones. Children run as `pi --mode rpc` processes (`src/child.ts`).
+Model-facing tool names, schemas and guidance in `internal/protocol` are copied verbatim from DeepSeek Harness (see `NOTICE`); do not reword them.
 
-- `bun run lint`: oxlint (type-aware) + `bun check`. The parent `.gitignore` ignores everything, so oxlint only sees explicitly listed files
-- `bun run format`: prettier
+Config lives in pi's `settings.json` under `subagents`, read through `pi.getSettings()` and validated in `internal/config`.
+
+- `proto/` is the bridge/kernel contract; `bun run gen` regenerates `internal/gen`, `bridge/gen` and sqlc's `internal/store/storedb`
+- `bun run build`: builds `bin/dot-agents`, which the bridge spawns
+- `bun run test`: Go tests in `tests/`, mirroring `internal/`
+- `bun run lint`: oxlint (type-aware) + `bun check` + golangci-lint. The parent `.gitignore` ignores everything, so oxlint only sees explicitly listed files
+- `bun run format`: prettier + golangci-lint fmt
 
 ## Tooling
 
