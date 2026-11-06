@@ -11,6 +11,13 @@ Model-facing tool names, schemas and guidance in `internal/protocol` are copied 
 
 Config lives in pi's `settings.json` under `subagents`, read through `pi.getSettings()` and validated in `internal/config`.
 
+## Standalone
+
+- `dot-agents` (`cmd/dot-agents/chat.go`) runs the kernel in-process (`internal/session`) and a native root agent (`internal/agent`) behind the Bubble Tea v2 TUI (`internal/tui`)
+- Native children are `dot-agents agent` processes (`internal/runtime/native`); the agent loop reaches the kernel only through `agent.Host`, implemented over the socket by `internal/client`
+- Providers live in `internal/llm` (`openai` adapters), resolved from `~/.config/dot-agents/settings.json` by `internal/models`; native transcripts are kernel-owned rows in `transcripts`
+- TUI layers: `ui` composites windows on a cell canvas, `transcript` is a virtualized block list, `app` owns state and wiring
+
 - `proto/` is the bridge/kernel contract; `bun run gen` regenerates `internal/gen`, `bridge/gen` and sqlc's `internal/store/storedb`
 - `bun run build`: builds `bin/dot-agents`, which the bridge spawns
 - `bun run test`: Go tests in `tests/`, mirroring `internal/`

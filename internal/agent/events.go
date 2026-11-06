@@ -1,0 +1,38 @@
+package agent
+
+import "github.com/fredrir/dot-agents/internal/llm"
+
+type EventKind int
+
+const (
+	EventRunStarted EventKind = iota + 1
+	EventMessage
+	EventTextDelta
+	EventThinkingDelta
+	EventToolCallDelta
+	EventToolStarted
+	EventToolEnded
+	EventSettled
+	EventRestored
+	EventLost
+)
+
+// Event reports agent progress. EventMessage carries every message committed to the transcript.
+type Event struct {
+	Kind    EventKind
+	Message llm.Message
+	Index   int
+	Delta   string
+	Part    llm.Part
+	Aborted bool
+	Texts   []string
+	Err     error
+}
+
+type Status struct {
+	Running  bool
+	Model    llm.Model
+	Thinking string
+	Usage    llm.Usage
+	Queued   int
+}

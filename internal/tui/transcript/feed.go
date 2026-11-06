@@ -1,0 +1,206 @@
+package transcript
+
+import (
+	"strings"
+	"time"
+
+	"github.com/fredrir/dot-agents/internal/llm"
+	"github.com/fredrir/dot-agents/internal/protocol"
+)
+
+// Feed turns committed messages and live stream deltas into display blocks.
+type Feed struct {
+	blocks  []Block
+	tools   map[string]*Tool
+	live    map[int]Block
+	pending []*User
+}
+
+func NewFeed() *Feed { return &Feed{tools: map[string]*Tool{}, live: map[int]Block{}} }
+
+// Blocks lists committed and live blocks, then queued input, which always renders last.
+func (f *Feed) Blocks() []Block {
+	if len(f.pending) == 0 {
+		return f.blocks
+	}
+	all := make([]Block, 0, len(f.blocks)+len(f.pending))
+	all = append(all, f.blocks...)
+	for _, user := range f.pending {
+		all = append(all, user)
+	}
+	return all
+}
+
+func (f *Feed) Empty() bool { return len(f.blocks) == 0 && len(f.pending) == 0 }
+
+func (f *Feed) Reset(messages []llm.Message) {
+	f.blocks, f.tools, f.live, f.pending = nil, map[string]*Tool{}, map[int]Block{}, nil
+	for _, message := range messages {
+		f.Commit(message)
+	}
+}
+
+func (f *Feed) Commit(message llm.Message) {
+	switch message.Role {
+	case llm.RoleUser:
+		f.commitUser(message)
+	case llm.RoleAssistant:
+		f.commitAssistant(message, f.dropLive())
+	case llm.RoleTool:
+		for _, part := range message.Parts {
+			if tool, ok := f.tools[part.ID]; ok {
+				tool.Finish(part.Text, part.Summary, part.IsError)
+			}
+		}
+	}
+}
+
+func (f *Feed) commitUser(message llm.Message) {
+	text := message.Text()
+	switch message.Origin {
+	case llm.OriginIdentity:
+	case llm.OriginTyped, llm.OriginUser:
+		f.unqueue(text)
+		f.blocks = append(f.blocks, &User{Text: text})
+	case llm.OriginTask:
+		f.blocks = append(f.blocks, &User{Text: protocol.TaskBody(text)})
+	case llm.OriginSystem:
+		f.blocks = append(f.blocks, &Notice{Text: text, Quiet: true})
+	default:
+		f.blocks = append(f.blocks, &Notice{Sender: senderOf(message), Text: text})
+	}
+}
+
+func senderOf(message llm.Message) string {
+	if message.Sender != "" {
+		return message.Sender
+	}
+	return string(message.Origin)
+}
+
+func (f *Feed) commitAssistant(message llm.Message, took []time.Duration) {
+	for _, part := range message.Parts {
+		switch part.Kind {
+		case llm.PartText:
+			if strings.TrimSpace(part.Text) != "" {
+				f.blocks = append(f.blocks, &Prose{Text: part.Text})
+			}
+		case llm.PartThinking:
+			if strings.TrimSpace(part.Text) == "" {
+				continue
+			}
+			thinking := &Thinking{Text: part.Text}
+			if len(took) > 0 {
+				thinking.Took, took = took[0], took[1:]
+			}
+			f.blocks = append(f.blocks, thinking)
+		case llm.PartToolCall:
+			tool := &Tool{ID: part.ID, Name: part.Name, Label: part.Label, Running: true, Started: time.Now()}
+			f.tools[part.ID] = tool
+			f.blocks = append(f.blocks, tool)
+		case llm.PartToolResult:
+		}
+	}
+	switch message.StopReason {
+	case llm.StopError:
+		f.blocks = append(f.blocks, &Failure{Text: message.Error})
+	case llm.StopAborted:
+		f.blocks = append(f.blocks, &Marker{Text: "interrupted"})
+	case llm.StopLength:
+		f.blocks = append(f.blocks, &Marker{Text: "reply cut off at the output limit"})
+	case llm.StopEnd, llm.StopToolUse:
+	}
+}
+
+// Settle stops spinners left behind by an interrupted turn.
+func (f *Feed) Settle() {
+	f.dropLive()
+	for _, tool := range f.tools {
+		if tool.Running {
+			tool.Finish(tool.Output, "aborted", true)
+		}
+	}
+}
+
+func (f *Feed) Text(index int, delta string) {
+	if prose, ok := f.live[index].(*Prose); ok {
+		prose.Append(delta)
+		return
+	}
+	prose := &Prose{Text: delta, Streaming: true}
+	f.addLive(index, prose)
+}
+
+func (f *Feed) Thinking(index int, delta string) {
+	if thinking, ok := f.live[index].(*Thinking); ok {
+		thinking.Append(delta)
+		return
+	}
+	f.addLive(index, &Thinking{Text: delta, Streaming: true, Started: time.Now()})
+}
+
+func (f *Feed) ToolCall(index int, part llm.Part) {
+	if _, ok := f.live[index]; ok {
+		return
+	}
+	f.addLive(index, &Tool{Name: part.Name, Running: true, Started: time.Now()})
+}
+
+func (f *Feed) addLive(index int, block Block) {
+	for _, existing := range f.live {
+		if thinking, ok := existing.(*Thinking); ok && thinking.Streaming {
+			thinking.Streaming, thinking.Took = false, time.Since(thinking.Started)
+			thinking.bump()
+		}
+	}
+	f.live[index] = block
+	f.blocks = append(f.blocks, block)
+}
+
+// dropLive removes streamed blocks before their committed message replaces them, keeping thinking durations in order.
+func (f *Feed) dropLive() []time.Duration {
+	if len(f.live) == 0 {
+		return nil
+	}
+	var took []time.Duration
+	kept := f.blocks[:0]
+	for _, block := range f.blocks {
+		if !f.isLive(block) {
+			kept = append(kept, block)
+			continue
+		}
+		if thinking, ok := block.(*Thinking); ok {
+			took = append(took, thinking.duration(time.Now()))
+		}
+	}
+	f.blocks = kept
+	f.live = map[int]Block{}
+	return took
+}
+
+func (f *Feed) isLive(block Block) bool {
+	for _, live := range f.live {
+		if live == block {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Feed) Queue(text string) { f.pending = append(f.pending, &User{Text: text, Pending: true}) }
+
+func (f *Feed) unqueue(text string) {
+	for i, user := range f.pending {
+		if user.Text == text {
+			f.pending = append(f.pending[:i], f.pending[i+1:]...)
+			return
+		}
+	}
+}
+
+// Unqueue drops pending input that the agent handed back, such as after an abort.
+func (f *Feed) Unqueue(texts []string) {
+	for _, text := range texts {
+		f.unqueue(text)
+	}
+}

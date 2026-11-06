@@ -13,6 +13,8 @@ import (
 )
 
 type cli struct {
+	Chat    chatCmd    `cmd:"" default:"withargs" help:"Open dot-agents."`
+	Agent   agentCmd   `cmd:"" hidden:"" help:"Run one native subagent for the kernel."`
 	Kernel  kernelCmd  `cmd:"" hidden:"" help:"Run the kernel for one root pi session."`
 	Ls      lsCmd      `cmd:"" help:"List teams and agents."`
 	Context contextCmd `cmd:"" help:"Show what an agent's model receives."`

@@ -159,3 +159,16 @@ func EscalatedDialog(childAddress string, d Dialog) []string {
 }
 
 func RenderAnswered(id int64) string { return fmt.Sprintf("answered dialog %d", id) }
+
+// TaskBody recovers the delegated prompt from a task that ChildPrompt wrapped in identity and delivery guidance.
+func TaskBody(task string) string {
+	body := strings.TrimSuffix(strings.TrimSpace(task), resultDeliveryGuidance)
+	if _, rest, ok := strings.Cut(body, messagingGuidance); ok {
+		body = rest
+	}
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	for len(lines) > 0 && strings.HasPrefix(lines[0], "Delegation depth for") {
+		lines = lines[1:]
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}

@@ -18,6 +18,8 @@ service KernelService {
   rpc SendUserMessage(SendUserMessageRequest) returns (SendUserMessageResponse);
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+  rpc AppendTranscript(AppendTranscriptRequest) returns (AppendTranscriptResponse);
+  rpc ReadTranscript(ReadTranscriptRequest) returns (ReadTranscriptResponse);
 }
 
 message Caller {
@@ -222,3 +224,28 @@ message ReportActivityRequest {
 }
 
 message ReportActivityResponse {}
+
+message TranscriptEntry {
+  int64 seq = 1;
+  string message_json = 2;
+}
+
+message AppendTranscriptRequest {
+  Caller caller = 1;
+  string session = 2;
+  repeated string messages_json = 3;
+}
+
+message AppendTranscriptResponse {
+  int64 last_seq = 1;
+}
+
+message ReadTranscriptRequest {
+  Caller caller = 1;
+  string session = 2;
+  int64 after_seq = 3;
+}
+
+message ReadTranscriptResponse {
+  repeated TranscriptEntry entries = 1;
+}

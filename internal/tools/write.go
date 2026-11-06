@@ -1,0 +1,45 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/fredrir/dot-agents/internal/llm"
+)
+
+type write struct{ ws Workspace }
+
+type writeArgs struct {
+	Path    string `json:"path" jsonschema:"File path, absolute or relative to the working directory"`
+	Content string `json:"content" jsonschema:"Full file content"`
+}
+
+func (write) Spec() llm.ToolSpec {
+	return spec[writeArgs]("write", "Write content to a file, replacing it if it exists. "+
+		"Missing parent directories are created. Prefer edit for changes to existing files.")
+}
+
+func (write) Label(raw json.RawMessage) string {
+	return label(raw, func(args writeArgs) string { return args.Path })
+}
+
+func (t write) Run(_ context.Context, raw json.RawMessage) Result {
+	args, err := decode[writeArgs](raw)
+	if err != nil {
+		return Failure("%v", err)
+	}
+	if args.Path == "" {
+		return Failure("path required")
+	}
+	path := t.ws.resolve(args.Path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return pathFailure(err, "directory", filepath.Dir(args.Path))
+	}
+	if err := os.WriteFile(path, []byte(args.Content), 0o644); err != nil {
+		return pathFailure(err, "file", args.Path)
+	}
+	lines := plural(lineCount(args.Content), "line", "lines")
+	return Result{Text: "wrote " + args.Path + " (" + lines + ")", Summary: lines}
+}

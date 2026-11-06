@@ -64,6 +64,12 @@ const (
 	KernelServiceInterruptProcedure = "/dotagents.v1.KernelService/Interrupt"
 	// KernelServiceShutdownProcedure is the fully-qualified name of the KernelService's Shutdown RPC.
 	KernelServiceShutdownProcedure = "/dotagents.v1.KernelService/Shutdown"
+	// KernelServiceAppendTranscriptProcedure is the fully-qualified name of the KernelService's
+	// AppendTranscript RPC.
+	KernelServiceAppendTranscriptProcedure = "/dotagents.v1.KernelService/AppendTranscript"
+	// KernelServiceReadTranscriptProcedure is the fully-qualified name of the KernelService's
+	// ReadTranscript RPC.
+	KernelServiceReadTranscriptProcedure = "/dotagents.v1.KernelService/ReadTranscript"
 )
 
 // KernelServiceClient is a client for the dotagents.v1.KernelService service.
@@ -81,6 +87,8 @@ type KernelServiceClient interface {
 	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
 	Interrupt(context.Context, *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error)
 	Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error)
+	AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error)
+	ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error)
 }
 
 // NewKernelServiceClient constructs a client for the dotagents.v1.KernelService service. By
@@ -172,6 +180,18 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(kernelServiceMethods.ByName("Shutdown")),
 			connect.WithClientOptions(opts...),
 		),
+		appendTranscript: connect.NewClient[v1.AppendTranscriptRequest, v1.AppendTranscriptResponse](
+			httpClient,
+			baseURL+KernelServiceAppendTranscriptProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("AppendTranscript")),
+			connect.WithClientOptions(opts...),
+		),
+		readTranscript: connect.NewClient[v1.ReadTranscriptRequest, v1.ReadTranscriptResponse](
+			httpClient,
+			baseURL+KernelServiceReadTranscriptProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("ReadTranscript")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -190,6 +210,8 @@ type kernelServiceClient struct {
 	sendUserMessage  *connect.Client[v1.SendUserMessageRequest, v1.SendUserMessageResponse]
 	interrupt        *connect.Client[v1.InterruptRequest, v1.InterruptResponse]
 	shutdown         *connect.Client[v1.ShutdownRequest, v1.ShutdownResponse]
+	appendTranscript *connect.Client[v1.AppendTranscriptRequest, v1.AppendTranscriptResponse]
+	readTranscript   *connect.Client[v1.ReadTranscriptRequest, v1.ReadTranscriptResponse]
 }
 
 // Attach calls dotagents.v1.KernelService.Attach.
@@ -257,6 +279,16 @@ func (c *kernelServiceClient) Shutdown(ctx context.Context, req *connect.Request
 	return c.shutdown.CallUnary(ctx, req)
 }
 
+// AppendTranscript calls dotagents.v1.KernelService.AppendTranscript.
+func (c *kernelServiceClient) AppendTranscript(ctx context.Context, req *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error) {
+	return c.appendTranscript.CallUnary(ctx, req)
+}
+
+// ReadTranscript calls dotagents.v1.KernelService.ReadTranscript.
+func (c *kernelServiceClient) ReadTranscript(ctx context.Context, req *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error) {
+	return c.readTranscript.CallUnary(ctx, req)
+}
+
 // KernelServiceHandler is an implementation of the dotagents.v1.KernelService service.
 type KernelServiceHandler interface {
 	Attach(context.Context, *connect.Request[v1.AttachRequest]) (*connect.Response[v1.AttachResponse], error)
@@ -272,6 +304,8 @@ type KernelServiceHandler interface {
 	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
 	Interrupt(context.Context, *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error)
 	Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error)
+	AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error)
+	ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error)
 }
 
 // NewKernelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -359,6 +393,18 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(kernelServiceMethods.ByName("Shutdown")),
 		connect.WithHandlerOptions(opts...),
 	)
+	kernelServiceAppendTranscriptHandler := connect.NewUnaryHandler(
+		KernelServiceAppendTranscriptProcedure,
+		svc.AppendTranscript,
+		connect.WithSchema(kernelServiceMethods.ByName("AppendTranscript")),
+		connect.WithHandlerOptions(opts...),
+	)
+	kernelServiceReadTranscriptHandler := connect.NewUnaryHandler(
+		KernelServiceReadTranscriptProcedure,
+		svc.ReadTranscript,
+		connect.WithSchema(kernelServiceMethods.ByName("ReadTranscript")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dotagents.v1.KernelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KernelServiceAttachProcedure:
@@ -387,6 +433,10 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 			kernelServiceInterruptHandler.ServeHTTP(w, r)
 		case KernelServiceShutdownProcedure:
 			kernelServiceShutdownHandler.ServeHTTP(w, r)
+		case KernelServiceAppendTranscriptProcedure:
+			kernelServiceAppendTranscriptHandler.ServeHTTP(w, r)
+		case KernelServiceReadTranscriptProcedure:
+			kernelServiceReadTranscriptHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -446,4 +496,12 @@ func (UnimplementedKernelServiceHandler) Interrupt(context.Context, *connect.Req
 
 func (UnimplementedKernelServiceHandler) Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Shutdown is not implemented"))
+}
+
+func (UnimplementedKernelServiceHandler) AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.AppendTranscript is not implemented"))
+}
+
+func (UnimplementedKernelServiceHandler) ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.ReadTranscript is not implemented"))
 }

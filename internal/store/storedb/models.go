@@ -124,6 +124,17 @@ type Team struct {
 	UpdatedAt   int64
 }
 
+type Transcript struct {
+	SessionID string
+	Seq       int64
+	TeamID    string
+	AgentID   string
+	Role      string
+	Origin    string
+	Body      string
+	CreatedAt int64
+}
+
 type Wait struct {
 	ID         int64
 	AgentID    string

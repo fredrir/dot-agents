@@ -1,29 +1,22 @@
 package pirpc
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
-	"syscall"
-	"time"
 
 	"github.com/fredrir/dot-agents/internal/runtime"
+	"github.com/fredrir/dot-agents/internal/runtime/subprocess"
 )
 
 const (
-	stdoutBuffer   = 1 << 20
 	eventBuffer    = 1024
-	stderrTail     = 4000
 	toolLabelChars = 60
-	killGrace      = 3 * time.Second
 )
 
 var relevantTypes = map[string]bool{
@@ -45,17 +38,9 @@ type Runtime struct {
 }
 
 type process struct {
-	cmd            *exec.Cmd
+	proc           *subprocess.Proc
 	events         chan runtime.Event
 	forwardDialogs bool
-
-	writeMu sync.Mutex
-	stdin   io.WriteCloser
-
-	stderrMu sync.Mutex
-	stderr   []byte
-
-	exited chan struct{}
 }
 
 func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process, error) {
@@ -69,30 +54,13 @@ func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process,
 	cmd := exec.Command(r.Launcher.Command, args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = append(os.Environ(), spec.Env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	stdin, err := cmd.StdinPipe()
+	p := &process{events: make(chan runtime.Event, eventBuffer), forwardDialogs: spec.ForwardDialogs}
+	proc, err := subprocess.Start(cmd, p.handle)
 	if err != nil {
-		return nil, fmt.Errorf("stdin: %w", err)
+		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("stdout: %w", err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("stderr: %w", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", r.Launcher.Command, err)
-	}
-	p := &process{
-		cmd: cmd, stdin: stdin, events: make(chan runtime.Event, eventBuffer), exited: make(chan struct{}),
-		forwardDialogs: spec.ForwardDialogs,
-	}
-	var readers sync.WaitGroup
-	readers.Go(func() { p.readStdout(stdout) })
-	readers.Go(func() { p.readStderr(stderr) })
-	go p.wait(&readers)
+	p.proc = proc
+	go p.wait()
 	if spec.Prompt != "" {
 		if err := p.send(map[string]any{"type": "prompt", "message": spec.Prompt}); err != nil {
 			return nil, errors.Join(err, p.Stop(context.WithoutCancel(ctx)))
@@ -123,88 +91,15 @@ func (p *process) AnswerDialog(requestID string, answer runtime.Answer) error {
 	return p.send(record)
 }
 
-func (p *process) Stop(ctx context.Context) error {
-	p.writeMu.Lock()
-	closeErr := p.stdin.Close()
-	p.writeMu.Unlock()
-	select {
-	case <-p.exited:
-		return nil
-	case <-ctx.Done():
-	}
-	p.signal(syscall.SIGTERM)
-	select {
-	case <-p.exited:
-	case <-time.After(killGrace):
-		p.signal(syscall.SIGKILL)
-		<-p.exited
-	}
-	if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
-		return fmt.Errorf("close stdin: %w", closeErr)
-	}
-	return nil
-}
+func (p *process) Stop(ctx context.Context) error { return p.proc.Stop(ctx) }
 
-func (p *process) signal(sig syscall.Signal) {
-	if p.cmd.Process == nil {
-		return
-	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, sig)
-}
+func (p *process) send(record map[string]any) error { return p.proc.Send(record) }
 
-func (p *process) send(record map[string]any) error {
-	line, err := json.Marshal(record)
-	if err != nil {
-		return fmt.Errorf("encode rpc command: %w", err)
-	}
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	if _, err := p.stdin.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("write rpc command: %w", err)
-	}
-	return nil
-}
-
-func (p *process) wait(readers *sync.WaitGroup) {
-	readers.Wait()
-	err := p.cmd.Wait()
-	p.stderrMu.Lock()
-	tail := strings.TrimSpace(string(p.stderr))
-	p.stderrMu.Unlock()
-	p.events <- runtime.Event{Kind: runtime.EventExited, Err: err, Stderr: tail}
+func (p *process) wait() {
+	<-p.proc.Exited()
+	stderr, err := p.proc.Result()
+	p.events <- runtime.Event{Kind: runtime.EventExited, Err: err, Stderr: stderr}
 	close(p.events)
-	close(p.exited)
-}
-
-func (p *process) readStderr(stderr io.Reader) {
-	buf := make([]byte, 4096)
-	for {
-		n, err := stderr.Read(buf)
-		if n > 0 {
-			p.stderrMu.Lock()
-			p.stderr = append(p.stderr, buf[:n]...)
-			if len(p.stderr) > stderrTail {
-				p.stderr = p.stderr[len(p.stderr)-stderrTail:]
-			}
-			p.stderrMu.Unlock()
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
-func (p *process) readStdout(stdout io.Reader) {
-	reader := bufio.NewReaderSize(stdout, stdoutBuffer)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			p.handle(bytes.TrimRight(line, "\r\n"))
-		}
-		if err != nil {
-			return
-		}
-	}
 }
 
 // peekType reads the leading "type" field without decoding, skipping the streaming deltas that dominate stdout.
