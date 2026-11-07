@@ -127,6 +127,9 @@ func httpFailure(res *http.Response) error {
 }
 
 func failure(data []byte) string {
+	if len(data) > maxErrorBodyBytes {
+		data = data[:maxErrorBodyBytes]
+	}
 	for _, path := range []string{"error.message", "error", "message", "detail"} {
 		if value := gjson.GetBytes(data, path); value.Type == gjson.String && value.Str != "" {
 			return errorText(value.Str)

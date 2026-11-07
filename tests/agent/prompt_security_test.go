@@ -96,9 +96,6 @@ func TestBuildPromptStopsAtHomeWithoutGit(t *testing.T) {
 }
 
 func TestBuildPromptSkipsWorldWritableAncestors(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

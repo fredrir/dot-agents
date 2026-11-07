@@ -290,9 +290,12 @@ func writeInit(path string, data []byte) (err error) {
 type configExampleCmd struct{}
 
 func (c *configExampleCmd) Run(env) error {
-	fmt.Print(luaconfig.Example)
+	if _, err := fmt.Print(luaconfig.Example); err != nil {
+		return err
+	}
 	if !strings.HasSuffix(luaconfig.Example, "\n") {
-		fmt.Println()
+		_, err := fmt.Println()
+		return err
 	}
 	return nil
 }
