@@ -9,6 +9,7 @@ import (
 
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/fredrir/dot-agents/internal/atomicfile"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
@@ -58,7 +59,7 @@ func (t edit) Run(_ context.Context, raw json.RawMessage) Result {
 		return Failure("old_string matches %d times in %s", count, args.Path)
 	}
 	after := strings.Replace(before, args.OldString, args.NewString, count)
-	if err := os.WriteFile(path, []byte(after), 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(after)); err != nil {
 		return pathFailure(err, "file", args.Path)
 	}
 	header := "edited " + args.Path

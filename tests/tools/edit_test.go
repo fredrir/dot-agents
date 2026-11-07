@@ -67,6 +67,41 @@ func TestEditRejectsAmbiguousMissingAndNoop(t *testing.T) {
 	}
 }
 
+func TestEditPreservesFileMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.txt")
+	require.NoError(t, os.WriteFile(path, []byte("token = old\n"), 0o600))
+	result := run(t, tools.Workspace{Cwd: dir}, "edit", map[string]any{
+		"path": path, "old_string": "old", "new_string": "new",
+	})
+	require.False(t, result.IsError)
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "token = new\n", string(saved))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	temps, err := filepath.Glob(filepath.Join(dir, ".*.tmp"))
+	require.NoError(t, err)
+	require.Empty(t, temps)
+}
+
+func TestEditReadOnlyFileFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "locked.txt")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o400))
+	result := run(t, tools.Workspace{Cwd: dir}, "edit", map[string]any{
+		"path": path, "old_string": "old", "new_string": "new",
+	})
+	require.Equal(t, tools.Result{Text: "permission denied: " + path, IsError: true}, result)
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(saved))
+}
+
 func TestEditMissingFile(t *testing.T) {
 	result := run(t, tools.Workspace{Cwd: t.TempDir()}, "edit", map[string]any{"path": "nope.go", "old_string": "a", "new_string": "b"})
 	require.Equal(t, tools.Result{Text: "file not found: nope.go", IsError: true}, result)

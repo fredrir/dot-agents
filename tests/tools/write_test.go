@@ -3,6 +3,7 @@ package tools_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,22 @@ func TestWriteOverwritesAndKeepsMode(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+}
+
+func TestWriteLargeContentIsComplete(t *testing.T) {
+	dir := t.TempDir()
+	content := strings.Repeat("0123456789abcdef\n", 1<<16)
+	result := run(t, tools.Workspace{Cwd: dir}, "write", map[string]any{"path": "large.txt", "content": content})
+	require.False(t, result.IsError)
+	saved, err := os.ReadFile(filepath.Join(dir, "large.txt"))
+	require.NoError(t, err)
+	require.Equal(t, content, string(saved))
+	info, err := os.Stat(filepath.Join(dir, "large.txt"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	temps, err := filepath.Glob(filepath.Join(dir, ".*.tmp"))
+	require.NoError(t, err)
+	require.Empty(t, temps)
 }
 
 func TestWriteEmptyContent(t *testing.T) {

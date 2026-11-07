@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/fredrir/dot-agents/internal/atomicfile"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
@@ -37,7 +38,7 @@ func (t write) Run(_ context.Context, raw json.RawMessage) Result {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return pathFailure(err, "directory", filepath.Dir(args.Path))
 	}
-	if err := os.WriteFile(path, []byte(args.Content), 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(args.Content)); err != nil {
 		return pathFailure(err, "file", args.Path)
 	}
 	lines := plural(lineCount(args.Content), "line", "lines")

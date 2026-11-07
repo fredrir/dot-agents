@@ -25,7 +25,7 @@ func TestB1HelpListsKeybindingsCommandsModesAndTips(t *testing.T) {
 	wants := []string{
 		"Keybindings", "Composer", "Navigation", "Inspect", "Agents & sessions", "Display",
 		"Slash commands", "/search", "/history", "/copy", "/help", "Modes", "normal", "plan", "auto",
-		"ctrl+f", "ctrl+r", "ctrl+x", "ctrl+shift+c",
+		"ctrl+f", "ctrl+r", "ctrl+x", "alt+c",
 	}
 	seen := map[string]bool{}
 	collect := func() {

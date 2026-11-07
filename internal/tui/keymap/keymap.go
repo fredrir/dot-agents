@@ -25,11 +25,11 @@
 //	output            ctrl+x
 //	agents            ctrl+g
 //	timeline          ctrl+y
-//	mode              ctrl+m       (normal/plan/auto)
-//	plan              ctrl+p
-//	rewind            ctrl+shift+r
-//	sessions          ctrl+s
-//	export            ctrl+shift+e
+//	mode              alt+m, ctrl+m  (normal/plan/auto)
+//	plan              alt+p
+//	rewind            alt+w
+//	sessions          alt+s
+//	export            alt+e
 //	preferences       ctrl+,
 //	scroll-up         ctrl+up
 //	scroll-down       ctrl+down
@@ -41,19 +41,25 @@
 //	retry             alt+r        (ctrl+r is history)
 //	attach            alt+a        (ctrl+a would move the composer caret)
 //	shell             !            (prefix hint, handled by the app)
-//	editor            ctrl+_
+//	editor            alt+v
 //	complete          tab
-//	copy              ctrl+shift+c
-//	interrupt         ctrl+shift+i
+//	copy              alt+c
+//	interrupt         alt+i
+//
+// No default uses a ctrl+shift+letter chord. Without the Kitty keyboard protocol most
+// terminals report those chords as the unshifted ctrl key (ctrl+shift+c arrives as ctrl+c,
+// which clears or quits), so the defaults use alt+letter where a plain ctrl chord is already
+// taken or would collide with prompt editing. The alt defaults avoid the common readline and
+// textarea editing keys alt+b, alt+f, alt+d, alt+backspace and alt+delete.
+//
+// Mode has two bindings: alt+m is the default hint and works everywhere; ctrl+m is a
+// secondary alias for terminals that support the Kitty keyboard protocol. Plain terminals
+// send enter for ctrl+m, so [Map.Hint] deliberately reports alt+m.
 //
 // Two defaults share esc: cancel and back. [Map.Action] resolves shared keys to the action
 // that comes first in the binding order, so esc reports cancel; the app should consult its own
 // state (or [Map.Keys]) when the distinction matters. "commands" and "shell" are prefix
 // characters rather than stand-alone actions: the app checks them while composing a prompt.
-//
-// Some terminals do not report Ctrl+M separately from Enter (both send carriage return)
-// without the Kitty keyboard protocol, so mode may be unreachable there even though the
-// default is ctrl+m.
 package keymap
 
 import (
@@ -141,11 +147,11 @@ var defaultBindings = map[Action][]string{
 	Output:         {"ctrl+x"},
 	Agents:         {"ctrl+g"},
 	Timeline:       {"ctrl+y"},
-	Mode:           {"ctrl+m"},
-	Plan:           {"ctrl+p"},
-	Rewind:         {"ctrl+shift+r"},
-	Sessions:       {"ctrl+s"},
-	Export:         {"ctrl+shift+e"},
+	Mode:           {"alt+m", "ctrl+m"},
+	Plan:           {"alt+p"},
+	Rewind:         {"alt+w"},
+	Sessions:       {"alt+s"},
+	Export:         {"alt+e"},
 	Preferences:    {"ctrl+,"},
 	ScrollUp:       {"ctrl+up"},
 	ScrollDown:     {"ctrl+down"},
@@ -157,10 +163,10 @@ var defaultBindings = map[Action][]string{
 	Retry:          {"alt+r"},
 	Attach:         {"alt+a"},
 	Shell:          {"!"},
-	Editor:         {"ctrl+_"},
+	Editor:         {"alt+v"},
 	Complete:       {"tab"},
-	Copy:           {"ctrl+shift+c"},
-	Interrupt:      {"ctrl+shift+i"},
+	Copy:           {"alt+c"},
+	Interrupt:      {"alt+i"},
 }
 
 var actionSet = func() map[string]Action {

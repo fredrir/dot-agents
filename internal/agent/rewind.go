@@ -25,7 +25,9 @@ type RewindResult struct {
 	// Index is the checkpoint the agent was rewound to; -1 means before all of
 	// them or that RewindConversation was used instead.
 	Index int
-	// Checkpoints is the number of checkpoints undone.
+	// Checkpoints is the number of checkpoints undone. For a checkpoint that
+	// belongs to a reply with several mutating calls it includes the selected
+	// call and its earlier siblings, because that whole reply rewinds as a unit.
 	Checkpoints int
 	// Messages is the number of in-memory messages kept.
 	Messages int
@@ -45,10 +47,17 @@ type RewindResult struct {
 	TranscriptSeq int64
 }
 
-// Rewind undoes every checkpoint after index, restoring files in reverse order
-// and truncating the in-memory transcript to the message count captured for the
-// first undone checkpoint. index -1 rewinds before all checkpoints; index
-// len(Checkpoints())-1 is a no-op.
+// Rewind rewinds to the checkpoint at index. A checkpoint that belongs to an
+// assistant reply with several mutating calls rewinds that reply as a unit: the
+// selected call, its earlier siblings and every later checkpoint are undone. A
+// checkpoint from a reply with one mutating call is kept; only later checkpoints
+// are undone. Files are restored in reverse order in both cases.
+//
+// The transcript keeps only the messages before the assistant reply of the
+// earliest undone call, so no tool call is left without its result. index -1
+// rewinds before all checkpoints. Selecting the newest checkpoint of a
+// single-action reply is a no-op; selecting any checkpoint of a reply with
+// several actions undoes the whole reply.
 //
 // It refuses to run while a turn is active. RewindContext should be preferred
 // when the caller can be cancelled, such as from a TUI.
@@ -111,13 +120,14 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	if index < -1 || index >= total {
 		return RewindResult{}, fmt.Errorf("checkpoint %d out of range (-1..%d)", index, total-1)
 	}
-	if index == total-1 {
+	start, keep, noop := a.rewindPlanLocked(index)
+	if noop {
 		return RewindResult{Index: index, Messages: len(a.messages)}, nil
 	}
-	undone := slices.Clone(a.checkpoints[index+1:])
-	a.checkpoints = a.checkpoints[:index+1]
+	undone := slices.Clone(a.checkpoints[start:])
+	a.checkpoints = a.checkpoints[:start]
 	a.recountSnapshotsLocked()
-	keep := a.truncateMessagesLocked(undone[0].MessageIndex)
+	keep = a.truncateMessagesLocked(keep)
 
 	result := RewindResult{Index: index, Checkpoints: len(undone), Messages: keep}
 	var failures []error
@@ -147,6 +157,53 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 		result.TranscriptSeq = seq
 	}
 	return result, errors.Join(failures...)
+}
+
+// rewindPlanLocked maps a checkpoint index to the first checkpoint that must be
+// undone and the transcript boundary to keep. Checkpoints from one assistant
+// reply share a MessageIndex. When that reply has several mutating calls they
+// cannot be separated in the transcript, so the undo starts at the first of them
+// and includes the selected checkpoint. A checkpoint from a single-action reply
+// remains as the rewind point and only later checkpoints are undone.
+//
+// It must be called with a.mu held.
+func (a *Agent) rewindPlanLocked(index int) (start, keep int, noop bool) {
+	total := len(a.checkpoints)
+	if total == 0 {
+		return 0, len(a.messages), true
+	}
+	if index < 0 {
+		keep = a.checkpoints[0].MessageIndex
+		for _, cp := range a.checkpoints[1:] {
+			keep = min(keep, cp.MessageIndex)
+		}
+		return 0, keep, false
+	}
+
+	boundary := a.checkpoints[index].MessageIndex
+	groupStart, groupEnd := index, index+1
+	for groupStart > 0 && a.checkpoints[groupStart-1].MessageIndex == boundary {
+		groupStart--
+	}
+	for groupEnd < total && a.checkpoints[groupEnd].MessageIndex == boundary {
+		groupEnd++
+	}
+
+	if groupEnd-groupStart > 1 {
+		start = groupStart
+	} else {
+		// A lone action is a safe rewind point: keep it and undo what follows.
+		if index == total-1 {
+			return index, len(a.messages), true
+		}
+		start = index + 1
+	}
+
+	keep = a.checkpoints[start].MessageIndex
+	for _, cp := range a.checkpoints[start+1:] {
+		keep = min(keep, cp.MessageIndex)
+	}
+	return start, keep, false
 }
 
 // truncateMessagesLocked clamps keep, drops the messages after it and recomputes

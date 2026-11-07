@@ -24,8 +24,13 @@ const (
 )
 
 // Checkpoint describes one mutating tool call and, when possible, the file it
-// touched before the change. Index is its position in Agent.Checkpoints;
-// MessageIndex is the transcript message count to keep when rewinding to it.
+// touched before the change. Index is its position in Agent.Checkpoints.
+//
+// MessageIndex is the index of the assistant reply that issued the call. A
+// rewind that removes this checkpoint truncates the transcript before that
+// reply. One reply can contain several mutating calls; their checkpoints share
+// MessageIndex and rewind as a unit, so selecting any of them undoes the whole
+// reply.
 //
 // Unreversible is set for bash (which can change anything) and for files that
 // could not be snapshotted because they are too large or the memory cap was hit;
@@ -131,8 +136,9 @@ func (a *Agent) recountSnapshotsLocked() {
 	}
 }
 
-// messageIndexLocked finds the assistant message that made the call; rewinding
-// keeps everything before it so no tool call is left without a result.
+// messageIndexLocked finds the assistant message that made the call. Rewinding
+// keeps everything before that message, so the reply and every result it caused
+// are removed together and no tool call is left without a result.
 func (a *Agent) messageIndexLocked(callID string) int {
 	if callID != "" {
 		for i, message := range a.messages {

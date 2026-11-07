@@ -2,6 +2,7 @@ package keymap_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,11 +64,12 @@ func TestDefaultsResolveExpectedKeys(t *testing.T) {
 		{"ctrl+x", keymap.Output},
 		{"ctrl+g", keymap.Agents},
 		{"ctrl+y", keymap.Timeline},
+		{"alt+m", keymap.Mode},
 		{"ctrl+m", keymap.Mode},
-		{"ctrl+p", keymap.Plan},
-		{"ctrl+shift+r", keymap.Rewind},
-		{"ctrl+s", keymap.Sessions},
-		{"ctrl+shift+e", keymap.Export},
+		{"alt+p", keymap.Plan},
+		{"alt+w", keymap.Rewind},
+		{"alt+s", keymap.Sessions},
+		{"alt+e", keymap.Export},
 		{"ctrl+,", keymap.Preferences},
 		{"ctrl+up", keymap.ScrollUp},
 		{"ctrl+down", keymap.ScrollDown},
@@ -78,10 +80,10 @@ func TestDefaultsResolveExpectedKeys(t *testing.T) {
 		{"alt+r", keymap.Retry},
 		{"alt+a", keymap.Attach},
 		{"!", keymap.Shell},
-		{"ctrl+_", keymap.Editor},
+		{"alt+v", keymap.Editor},
 		{"tab", keymap.Complete},
-		{"ctrl+shift+c", keymap.Copy},
-		{"ctrl+shift+i", keymap.Interrupt},
+		{"alt+c", keymap.Copy},
+		{"alt+i", keymap.Interrupt},
 	}
 	for _, tc := range cases {
 		action, ok := m.Action(tc.key)
@@ -98,6 +100,14 @@ func TestDefaultsResolveExpectedKeys(t *testing.T) {
 	require.Equal(t, "shift+enter", m.Hint(keymap.Newline))
 	require.Equal(t, "N", m.Hint(keymap.SearchPrev))
 	require.Equal(t, "ctrl+,", m.Hint(keymap.Preferences))
+	require.Equal(t, "alt+m", m.Hint(keymap.Mode), "ctrl+m is only a Kitty-protocol alias")
+	require.Equal(t, []string{"alt+m", "ctrl+m"}, m.Keys(keymap.Mode))
+
+	// The old unreachable defaults are gone rather than left as aliases.
+	for _, key := range []string{"ctrl+p", "ctrl+s", "ctrl+_", "ctrl+shift+c", "ctrl+shift+r", "ctrl+shift+e", "ctrl+shift+i"} {
+		_, ok := m.Action(key)
+		require.False(t, ok, "key %q must not be a default", key)
+	}
 
 	_, ok := m.Action("not-a-key")
 	require.False(t, ok)
@@ -119,6 +129,37 @@ func TestDefaultKeysAreOnlySharedWhereDocumented(t *testing.T) {
 			continue
 		}
 		require.Len(t, actions, 1, "key %q is bound to %v", key, actions)
+	}
+}
+
+// TestDefaultsAvoidCtrlShiftChords guards the plain-xterm/tmux case: terminals
+// without the Kitty keyboard protocol report ctrl+shift+letter as the unshifted
+// ctrl chord, so ctrl+shift+c would clear or quit instead of copying.
+func TestDefaultsAvoidCtrlShiftChords(t *testing.T) {
+	m := keymap.Default()
+	for _, action := range m.Actions() {
+		for _, key := range m.Keys(action) {
+			require.False(t, strings.HasPrefix(key, "ctrl+shift+"),
+				"default %s uses %q, which collapses on a plain terminal", action, key)
+		}
+	}
+}
+
+// TestDefaultChordsDoNotCollapseWithoutKitty is the fallback invariant if the
+// policy above is ever relaxed: a ctrl+shift default must not shadow the chord
+// the terminal actually sends.
+func TestDefaultChordsDoNotCollapseWithoutKitty(t *testing.T) {
+	m := keymap.Default()
+	for _, action := range m.Actions() {
+		for _, key := range m.Keys(action) {
+			base, shifted := strings.CutPrefix(key, "ctrl+shift+")
+			if !shifted {
+				continue
+			}
+			collapsed := "ctrl+" + base
+			other, bound := m.Action(collapsed)
+			require.False(t, bound, "default %s %q collapses to %q (%s)", action, key, collapsed, other)
+		}
 	}
 }
 
