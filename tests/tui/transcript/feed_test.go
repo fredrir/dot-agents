@@ -169,3 +169,156 @@ func TestThinkingOverrideWithoutCommittedCounterpartIsDiscarded(t *testing.T) {
 	require.Len(t, blocks, 1)
 	require.Equal(t, "done", blocks[0].(*transcript.Prose).Text)
 }
+
+func feedToolPart(id, name, label string) llm.Part {
+	return llm.Part{Kind: llm.PartToolCall, ID: id, Name: name, Label: label}
+}
+
+func TestExpandedToolStaysOpenWhenCommitted(t *testing.T) {
+	feed := transcript.NewFeed()
+	call := feedToolPart("c1", "bash", "go test ./...")
+	feed.ToolCall(0, call)
+	live := feed.Blocks()[0].(*transcript.Tool)
+	live.Toggle(transcript.Context{})
+	require.NotNil(t, live.Open)
+	require.True(t, *live.Open)
+
+	feed.Commit(reply(call))
+	blocks := feed.Blocks()
+	require.Len(t, blocks, 1)
+	committed := blocks[0].(*transcript.Tool)
+	require.Equal(t, "c1", committed.ID)
+	require.NotNil(t, committed.Open)
+	require.True(t, *committed.Open)
+}
+
+func TestCollapsedToolStaysClosedWhenCommitted(t *testing.T) {
+	feed := transcript.NewFeed()
+	call := feedToolPart("c1", "bash", "go test ./...")
+	feed.ToolCall(0, call)
+	live := feed.Blocks()[0].(*transcript.Tool)
+	live.Toggle(transcript.Context{}) // expand
+	live.Toggle(transcript.Context{}) // collapse again, now an explicit override
+	require.NotNil(t, live.Open)
+	require.False(t, *live.Open)
+
+	feed.Commit(reply(call))
+	committed := feed.Blocks()[0].(*transcript.Tool)
+	require.NotNil(t, committed.Open)
+	require.False(t, *committed.Open)
+}
+
+func TestToolWithoutOverrideKeepsNilAfterCommit(t *testing.T) {
+	feed := transcript.NewFeed()
+	feed.ToolCall(0, feedToolPart("c1", "bash", "go test ./..."))
+	require.Nil(t, feed.Blocks()[0].(*transcript.Tool).Open)
+
+	feed.Commit(reply(feedToolPart("c1", "bash", "go test ./...")))
+	require.Nil(t, feed.Blocks()[0].(*transcript.Tool).Open)
+}
+
+func TestToolOverridesFollowTheirCallsThroughCommit(t *testing.T) {
+	feed := transcript.NewFeed()
+	feed.Thinking(0, "plan")
+	firstCall := feedToolPart("c1", "read", "a.go")
+	feed.ToolCall(1, firstCall)
+	feed.Blocks()[1].(*transcript.Tool).Open = boolp(true)
+	feed.Text(2, "between")
+	secondCall := feedToolPart("c2", "bash", "go test ./...")
+	feed.ToolCall(3, secondCall)
+	feed.Blocks()[3].(*transcript.Tool).Open = boolp(false)
+	feed.Text(4, "done")
+
+	feed.Commit(reply(
+		thinkingPart("plan"),
+		firstCall,
+		llm.Part{Kind: llm.PartText, Text: "between"},
+		secondCall,
+		llm.Part{Kind: llm.PartText, Text: "done"},
+	))
+	blocks := feed.Blocks()
+	require.Len(t, blocks, 5)
+
+	one, ok := blocks[1].(*transcript.Tool)
+	require.True(t, ok)
+	require.Equal(t, "c1", one.ID)
+	require.NotNil(t, one.Open)
+	require.True(t, *one.Open)
+
+	two, ok := blocks[3].(*transcript.Tool)
+	require.True(t, ok)
+	require.Equal(t, "c2", two.ID)
+	require.NotNil(t, two.Open)
+	require.False(t, *two.Open)
+}
+
+func TestToolOverrideSurvivesToolResult(t *testing.T) {
+	feed := transcript.NewFeed()
+	call := feedToolPart("c1", "read", "main.go")
+	feed.ToolCall(0, call)
+	feed.Blocks()[0].(*transcript.Tool).Open = boolp(true)
+	feed.Commit(reply(call))
+	committed := feed.Blocks()[0].(*transcript.Tool)
+
+	feed.Commit(llm.ToolResult(call, "1\tpackage main", "1 lines", false))
+	require.False(t, committed.Running)
+	require.Equal(t, "1 lines", committed.Summary)
+	require.Same(t, committed, feed.Blocks()[0].(*transcript.Tool))
+	require.NotNil(t, committed.Open)
+	require.True(t, *committed.Open)
+}
+
+func TestToolOverrideWithoutCommittedCounterpartIsDiscarded(t *testing.T) {
+	feed := transcript.NewFeed()
+	feed.ToolCall(0, feedToolPart("stale", "bash", "old"))
+	feed.Blocks()[0].(*transcript.Tool).Open = boolp(true)
+
+	feed.Commit(reply(llm.Part{Kind: llm.PartText, Text: "done"}))
+	blocks := feed.Blocks()
+	require.Len(t, blocks, 1)
+	require.Equal(t, "done", blocks[0].(*transcript.Prose).Text)
+
+	feed.Commit(reply(feedToolPart("fresh", "read", "new.go")))
+	fresh := feed.Blocks()[1].(*transcript.Tool)
+	require.Nil(t, fresh.Open)
+}
+
+func TestCommittedToolWithoutLiveBlockKeepsNilOverride(t *testing.T) {
+	feed := transcript.NewFeed()
+	feed.Commit(reply(feedToolPart("c1", "bash", "go test ./...")))
+	require.Nil(t, feed.Blocks()[0].(*transcript.Tool).Open)
+}
+
+func TestDuplicateLiveToolIDsLastOverrideWins(t *testing.T) {
+	feed := transcript.NewFeed()
+	call := feedToolPart("c1", "bash", "go test ./...")
+	feed.ToolCall(0, call)
+	feed.Blocks()[0].(*transcript.Tool).Open = boolp(true)
+	feed.ToolCall(1, call)
+	feed.Blocks()[1].(*transcript.Tool).Open = boolp(false)
+
+	feed.Commit(reply(call))
+	blocks := feed.Blocks()
+	require.Len(t, blocks, 1)
+	committed := blocks[0].(*transcript.Tool)
+	require.NotNil(t, committed.Open)
+	require.False(t, *committed.Open)
+}
+
+func TestStreamOrderCarriesToolOverridesWithoutCallIDs(t *testing.T) {
+	feed := transcript.NewFeed()
+	feed.ToolCall(0, llm.Part{Kind: llm.PartToolCall, Name: "read"})
+	feed.Blocks()[0].(*transcript.Tool).Open = boolp(true)
+	feed.ToolCall(1, llm.Part{Kind: llm.PartToolCall, Name: "bash"})
+	feed.Blocks()[1].(*transcript.Tool).Open = boolp(false)
+
+	feed.Commit(reply(feedToolPart("c1", "read", ""), feedToolPart("c2", "bash", "")))
+	blocks := feed.Blocks()
+	require.Len(t, blocks, 2)
+	one := blocks[0].(*transcript.Tool)
+	two := blocks[1].(*transcript.Tool)
+	require.NotNil(t, one.Open)
+	require.True(t, *one.Open)
+	require.NotNil(t, two.Open)
+	require.False(t, *two.Open)
+}

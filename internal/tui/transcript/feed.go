@@ -136,7 +136,7 @@ func senderOf(message llm.Message) string {
 	return string(message.Origin)
 }
 
-func (f *Feed) commitAssistant(message llm.Message, live []liveThinking) {
+func (f *Feed) commitAssistant(message llm.Message, live liveState) {
 	for _, part := range message.Parts {
 		switch part.Kind {
 		case llm.PartText:
@@ -148,18 +148,18 @@ func (f *Feed) commitAssistant(message llm.Message, live []liveThinking) {
 				continue
 			}
 			thinking := &Thinking{Text: part.Text}
-			if len(live) > 0 {
-				streamed := live[0]
-				live = live[1:]
+			if len(live.thinking) > 0 {
+				streamed := live.thinking[0]
+				live.thinking = live.thinking[1:]
 				thinking.Took = streamed.took
-				if streamed.open != nil {
-					open := *streamed.open
-					thinking.Open = &open
-				}
+				thinking.Open = copyOpen(streamed.open)
 			}
 			f.blocks = append(f.blocks, thinking)
 		case llm.PartToolCall:
-			tool := &Tool{ID: part.ID, Name: part.Name, Label: part.Label, Running: true, Started: time.Now()}
+			tool := &Tool{
+				ID: part.ID, Name: part.Name, Label: part.Label, Running: true,
+				Started: time.Now(), Open: live.toolOpen(part.ID),
+			}
 			f.tools[part.ID] = tool
 			f.blocks = append(f.blocks, tool)
 		case llm.PartToolResult:
@@ -209,7 +209,7 @@ func (f *Feed) ToolCall(index int, part llm.Part) {
 	if _, ok := f.live[index]; ok {
 		return
 	}
-	f.addLive(index, &Tool{Name: part.Name, Running: true, Started: time.Now()})
+	f.addLive(index, &Tool{ID: part.ID, Name: part.Name, Running: true, Started: time.Now()})
 }
 
 func (f *Feed) addLive(index int, block Block) {
@@ -231,28 +231,71 @@ type liveThinking struct {
 	open *bool
 }
 
+// liveState is the per-block state streamed blocks hand over to their committed
+// counterparts.
+type liveState struct {
+	thinking  []liveThinking
+	tools     map[string]*bool
+	anonymous []*bool
+}
+
+// toolOpen returns the expand override streamed for the tool call with id. A
+// call ID match wins; streamed calls without an ID fall back to stream order.
+// The override is copied so the committed block does not alias the discarded
+// live block. A live tool with no committed counterpart is simply left behind.
+func (l *liveState) toolOpen(id string) *bool {
+	if id != "" {
+		if open, ok := l.tools[id]; ok {
+			return copyOpen(open)
+		}
+	}
+	if len(l.anonymous) > 0 {
+		open := l.anonymous[0]
+		l.anonymous = l.anonymous[1:]
+		return copyOpen(open)
+	}
+	return nil
+}
+
+func copyOpen(open *bool) *bool {
+	if open == nil {
+		return nil
+	}
+	copied := *open
+	return &copied
+}
+
 // dropLive removes streamed blocks before their committed message replaces
 // them. It returns the streamed thinking blocks in display order (the same
 // order their committed counterparts appear in), keeping durations and expand
-// overrides aligned with the blocks that replace them.
-func (f *Feed) dropLive() []liveThinking {
+// overrides aligned with the blocks that replace them, plus the expand
+// overrides of streamed tool calls by call ID (or stream order when unnamed).
+func (f *Feed) dropLive() liveState {
 	if len(f.live) == 0 {
-		return nil
+		return liveState{}
 	}
-	var live []liveThinking
+	state := liveState{tools: map[string]*bool{}}
 	kept := f.blocks[:0]
 	for _, block := range f.blocks {
 		if !f.isLive(block) {
 			kept = append(kept, block)
 			continue
 		}
-		if thinking, ok := block.(*Thinking); ok {
-			live = append(live, liveThinking{took: thinking.duration(time.Now()), open: thinking.Open})
+		switch streamed := block.(type) {
+		case *Thinking:
+			state.thinking = append(state.thinking, liveThinking{took: streamed.duration(time.Now()), open: streamed.Open})
+		case *Tool:
+			if streamed.ID == "" {
+				state.anonymous = append(state.anonymous, streamed.Open)
+			} else {
+				// Duplicate IDs should not happen; last one wins, matching f.tools.
+				state.tools[streamed.ID] = streamed.Open
+			}
 		}
 	}
 	f.blocks = kept
 	f.live = map[int]Block{}
-	return live
+	return state
 }
 
 func (f *Feed) isLive(block Block) bool {
