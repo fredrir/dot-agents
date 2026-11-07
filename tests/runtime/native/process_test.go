@@ -35,6 +35,11 @@ done
 
 func start(t *testing.T) (runtime.Process, string) {
 	t.Helper()
+	return startSpec(t, runtime.Spec{SessionID: "agent-1", Model: "p/m", Thinking: "high", Prompt: "do it"})
+}
+
+func startSpec(t *testing.T, spec runtime.Spec) (runtime.Process, string) {
+	t.Helper()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "agent.sh")
 	require.NoError(t, os.WriteFile(script, []byte(fakeAgent), 0o600))
@@ -45,9 +50,8 @@ func start(t *testing.T) (runtime.Process, string) {
 			return json.RawMessage(`{"keys":{"p":"secret"}}`), nil
 		},
 	}
-	proc, err := rt.Start(context.Background(), runtime.Spec{
-		Cwd: dir, SessionID: "agent-1", Model: "p/m", Thinking: "high", Prompt: "do it",
-	})
+	spec.Cwd = dir
+	proc, err := rt.Start(context.Background(), spec)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = proc.Stop(context.Background()) })
 	return proc, out
@@ -99,4 +103,20 @@ func TestAbortAndStop(t *testing.T) {
 	require.True(t, settled.Aborted)
 	require.NoError(t, proc.Stop(context.Background()))
 	require.Equal(t, runtime.EventExited, next(t, proc).Kind)
+}
+
+func TestModeFlagAtSpawnAndModeCommandOnChange(t *testing.T) {
+	proc, out := startSpec(t, runtime.Spec{SessionID: "agent-1", Mode: "plan", Prompt: "do it"})
+	require.Eventually(t, func() bool {
+		args, err := os.ReadFile(out + ".args")
+		return err == nil && strings.TrimSpace(string(args)) == "--session-id agent-1 --mode plan"
+	}, 5*time.Second, 10*time.Millisecond)
+
+	setter, ok := proc.(runtime.ModeSetter)
+	require.True(t, ok, "native processes accept live mode changes")
+	require.NoError(t, setter.SetMode("auto"))
+	require.Eventually(t, func() bool {
+		stdin, err := os.ReadFile(out + ".stdin")
+		return err == nil && strings.Contains(string(stdin), `{"type":"mode","mode":"auto"}`)
+	}, 5*time.Second, 10*time.Millisecond)
 }

@@ -12,6 +12,7 @@ type Spec struct {
 	ForwardDialogs bool
 	Model          string
 	Thinking       string
+	Mode           string
 	Extensions     []string
 	HasExtensions  bool
 	BridgeEntry    string
@@ -71,6 +72,13 @@ type Process interface {
 	Abort() error
 	AnswerDialog(requestID string, answer Answer) error
 	Stop(ctx context.Context) error
+}
+
+// ModeSetter is implemented by processes that can apply a live execution-mode
+// change. Runtimes that enforce their own mode may omit it; the kernel then only
+// applies the mode to processes started later.
+type ModeSetter interface {
+	SetMode(mode string) error
 }
 
 type Runtime interface {

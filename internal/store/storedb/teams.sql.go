@@ -25,6 +25,29 @@ func (q *Queries) BumpKernelEpoch(ctx context.Context, arg BumpKernelEpochParams
 	return kernel_epoch, err
 }
 
+const firstHumanMessage = `-- name: FirstHumanMessage :one
+SELECT body FROM transcripts
+WHERE session_id = ?1 AND team_id = ?2
+  AND role = 'user' AND origin IN ('', 'user')
+ORDER BY seq
+LIMIT 1
+`
+
+type FirstHumanMessageParams struct {
+	SessionID string
+	TeamID    string
+}
+
+// FirstHumanMessage returns the raw body of the first user message the human
+// wrote in a session. Automatic naming ignores identity, task, notice and
+// other machine-generated user messages.
+func (q *Queries) FirstHumanMessage(ctx context.Context, arg FirstHumanMessageParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, firstHumanMessage, arg.SessionID, arg.TeamID)
+	var body string
+	err := row.Scan(&body)
+	return body, err
+}
+
 const getKernelEpoch = `-- name: GetKernelEpoch :one
 SELECT kernel_epoch FROM teams WHERE id = ?1
 `
@@ -92,6 +115,24 @@ func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
 	return items, nil
 }
 
+const promoteTeamSummary = `-- name: PromoteTeamSummary :exec
+UPDATE teams SET summary = ?1 WHERE id = ?2 AND summary = ?3
+`
+
+type PromoteTeamSummaryParams struct {
+	Summary  string
+	ID       string
+	Previous string
+}
+
+// PromoteTeamSummary replaces an automatically derived opener preview with the
+// first assistant reply. A summary changed by a user no longer matches
+// @previous, so promotion leaves it alone.
+func (q *Queries) PromoteTeamSummary(ctx context.Context, arg PromoteTeamSummaryParams) error {
+	_, err := q.db.ExecContext(ctx, promoteTeamSummary, arg.Summary, arg.ID, arg.Previous)
+	return err
+}
+
 const renameTeam = `-- name: RenameTeam :exec
 UPDATE teams SET name = ?1 WHERE id = ?2
 `
@@ -108,6 +149,39 @@ func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
 	return err
 }
 
+const setTeamCwd = `-- name: SetTeamCwd :exec
+UPDATE teams SET cwd = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetTeamCwdParams struct {
+	Cwd string
+	Now int64
+	ID  string
+}
+
+// SetTeamCwd moves an existing conversation to another project. Normal kernel
+// startup uses UpsertTeam, which leaves cwd alone.
+func (q *Queries) SetTeamCwd(ctx context.Context, arg SetTeamCwdParams) error {
+	_, err := q.db.ExecContext(ctx, setTeamCwd, arg.Cwd, arg.Now, arg.ID)
+	return err
+}
+
+const setTeamNameIfEmpty = `-- name: SetTeamNameIfEmpty :exec
+UPDATE teams SET name = ?1 WHERE id = ?2 AND name = ''
+`
+
+type SetTeamNameIfEmptyParams struct {
+	Name string
+	ID   string
+}
+
+// SetTeamNameIfEmpty names a conversation only while nobody has named it, so
+// an automatic name never replaces a user's rename.
+func (q *Queries) SetTeamNameIfEmpty(ctx context.Context, arg SetTeamNameIfEmptyParams) error {
+	_, err := q.db.ExecContext(ctx, setTeamNameIfEmpty, arg.Name, arg.ID)
+	return err
+}
+
 const setTeamSummary = `-- name: SetTeamSummary :exec
 UPDATE teams SET summary = ?1 WHERE id = ?2
 `
@@ -120,6 +194,21 @@ type SetTeamSummaryParams struct {
 // SetTeamSummary stores a short preview of the first assistant reply.
 func (q *Queries) SetTeamSummary(ctx context.Context, arg SetTeamSummaryParams) error {
 	_, err := q.db.ExecContext(ctx, setTeamSummary, arg.Summary, arg.ID)
+	return err
+}
+
+const setTeamSummaryIfEmpty = `-- name: SetTeamSummaryIfEmpty :exec
+UPDATE teams SET summary = ?1 WHERE id = ?2 AND summary = ''
+`
+
+type SetTeamSummaryIfEmptyParams struct {
+	Summary string
+	ID      string
+}
+
+// SetTeamSummaryIfEmpty stores a preview only while none exists.
+func (q *Queries) SetTeamSummaryIfEmpty(ctx context.Context, arg SetTeamSummaryIfEmptyParams) error {
+	_, err := q.db.ExecContext(ctx, setTeamSummaryIfEmpty, arg.Summary, arg.ID)
 	return err
 }
 
@@ -151,7 +240,7 @@ func (q *Queries) TouchTeam(ctx context.Context, arg TouchTeamParams) error {
 const upsertTeam = `-- name: UpsertTeam :exec
 INSERT INTO teams (id, cwd, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?3)
-ON CONFLICT (id) DO UPDATE SET cwd = excluded.cwd, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at
 `
 
 type UpsertTeamParams struct {
@@ -160,6 +249,10 @@ type UpsertTeamParams struct {
 	Now int64
 }
 
+// UpsertTeam creates a conversation on first use and only refreshes its
+// activity timestamp afterwards. A conversation keeps the project it was
+// created in, so resuming it from another directory never moves it; use
+// SetTeamCwd for an intentional move.
 func (q *Queries) UpsertTeam(ctx context.Context, arg UpsertTeamParams) error {
 	_, err := q.db.ExecContext(ctx, upsertTeam, arg.ID, arg.Cwd, arg.Now)
 	return err

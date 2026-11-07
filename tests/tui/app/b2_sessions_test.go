@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
@@ -62,7 +63,7 @@ func b2SeedMany(t *testing.T, db *store.Store, count int) {
 
 func b2OpenSessions(t *testing.T, model *app.Model) {
 	t.Helper()
-	cmd := b2Send(t, model, "ctrl+s")
+	cmd := b2Send(t, model, "alt+s")
 	require.NotNil(t, cmd)
 	b2RunPrefs(t, model, cmd)
 	require.Equal(t, 1, model.ModalDepth())
@@ -166,6 +167,24 @@ func TestB2SessionOpenResumesConversation(t *testing.T) {
 	require.Equal(t, 0, model.ModalDepth(), "the browser closes on open")
 	require.Equal(t, "c1", model.Snapshot().Welcome.Session)
 	require.True(t, model.WelcomeStatus().Configured)
+}
+
+func TestB2SessionResumeRunsInStoredProject(t *testing.T) {
+	db := b2OpenStore(t)
+	stored, launch := t.TempDir(), t.TempDir()
+	b2SeedConversation(t, db, "c1", stored, "Only chat", "hello", 100)
+	model := b2NewModel(t, app.Deps{
+		Store: db, Catalog: modelCatalog(), Cwd: launch,
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	b2Size(t, model, 110, 30)
+	b2OpenSessions(t, model)
+
+	_, cmd := model.Update(b2KeyPress("enter"))
+	require.NotNil(t, cmd, "opening a conversation returns the session command")
+	_, _ = model.Update(cmd())
+	require.Equal(t, stored, model.WelcomeStatus().Cwd,
+		"a resumed session runs in its stored project, not the launch directory")
 }
 
 func TestB2SessionBrowserShowsLoadErrors(t *testing.T) {

@@ -6,6 +6,7 @@ const (
 	CommandInit   = "init"
 	CommandPrompt = "prompt"
 	CommandAbort  = "abort"
+	CommandMode   = "mode"
 )
 
 const (
@@ -23,12 +24,14 @@ const (
 	FlagSessionID = "--session-id"
 	FlagModel     = "--model"
 	FlagThinking  = "--thinking"
+	FlagMode      = "--mode"
 )
 
 // Command is one stdin record from the kernel to a native agent process.
 type Command struct {
 	Type string          `json:"type"`
 	Text string          `json:"text,omitempty"`
+	Mode string          `json:"mode,omitempty"`
 	Init json.RawMessage `json:"init,omitempty"`
 }
 

@@ -76,12 +76,20 @@ func Args(spec runtime.Spec) []string {
 	if spec.Thinking != "" {
 		args = append(args, FlagThinking, spec.Thinking)
 	}
+	if spec.Mode != "" {
+		args = append(args, FlagMode, spec.Mode)
+	}
 	return args
 }
 
 func (p *process) Events() <-chan runtime.Event { return p.events }
 
 func (p *process) Abort() error { return p.proc.Send(Command{Type: CommandAbort}) }
+
+// SetMode changes the child's execution mode before its next tool call.
+func (p *process) SetMode(mode string) error {
+	return p.proc.Send(Command{Type: CommandMode, Mode: mode})
+}
 
 // AnswerDialog is a no-op: native agents never open extension dialogs.
 func (p *process) AnswerDialog(string, runtime.Answer) error { return nil }

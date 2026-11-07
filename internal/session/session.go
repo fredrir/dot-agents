@@ -140,6 +140,27 @@ func (s *Session) Close(ctx context.Context) {
 	})
 }
 
+// SetMode sets the execution mode for the root agent and the whole team. New
+// children start in that mode and live native children receive the change, so
+// plan mode blocks mutations and delegation team-wide. Invalid modes are
+// rejected without changing either side.
+func (s *Session) SetMode(mode string) error {
+	parsed, valid := agent.ParseMode(mode)
+	if !valid {
+		return fmt.Errorf("unknown execution mode %q", mode)
+	}
+	if err := s.kernel.SetMode(string(parsed)); err != nil {
+		return err
+	}
+	if s.Agent != nil {
+		s.Agent.SetMode(parsed)
+	}
+	return nil
+}
+
+// Mode reports the team's current execution mode.
+func (s *Session) Mode() string { return s.kernel.Mode() }
+
 // transcriptHost gives the root agent's kernel host the optional transcript
 // truncation hook, so Agent.Rewind also deletes persisted rows. Root transcripts
 // start at seq 1 and stay contiguous, which is exactly the afterSeq that

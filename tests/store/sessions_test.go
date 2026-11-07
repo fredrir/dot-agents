@@ -96,6 +96,119 @@ func TestConversationNameSummaryAndTouch(t *testing.T) {
 	require.Equal(t, int64(20), team.UpdatedAt)
 }
 
+func TestTeamMetadataIfEmptyAndPromotion(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	seed(t, db)
+	q := db.Q()
+
+	require.NoError(t, q.SetTeamNameIfEmpty(ctx, storedb.SetTeamNameIfEmptyParams{ID: "team", Name: "Automatic"}))
+	require.NoError(t, q.SetTeamNameIfEmpty(ctx, storedb.SetTeamNameIfEmptyParams{ID: "team", Name: "Ignored"}))
+	team, err := q.GetTeam(ctx, "team")
+	require.NoError(t, err)
+	require.Equal(t, "Automatic", team.Name)
+
+	require.NoError(t, q.RenameTeam(ctx, storedb.RenameTeamParams{ID: "team", Name: "Manual"}))
+	require.NoError(t, q.SetTeamNameIfEmpty(ctx, storedb.SetTeamNameIfEmptyParams{ID: "team", Name: "Ignored again"}))
+	team, err = q.GetTeam(ctx, "team")
+	require.NoError(t, err)
+	require.Equal(t, "Manual", team.Name, "manual rename wins over automatic naming")
+
+	require.NoError(t, q.SetTeamSummaryIfEmpty(ctx, storedb.SetTeamSummaryIfEmptyParams{ID: "team", Summary: "Opener preview"}))
+	require.NoError(t, q.SetTeamSummaryIfEmpty(ctx, storedb.SetTeamSummaryIfEmptyParams{ID: "team", Summary: "Ignored"}))
+	team, err = q.GetTeam(ctx, "team")
+	require.NoError(t, err)
+	require.Equal(t, "Opener preview", team.Summary)
+
+	require.NoError(t, q.PromoteTeamSummary(ctx, storedb.PromoteTeamSummaryParams{
+		ID: "team", Summary: "Assistant preview", Previous: "Opener preview",
+	}))
+	team, err = q.GetTeam(ctx, "team")
+	require.NoError(t, err)
+	require.Equal(t, "Assistant preview", team.Summary)
+
+	// Once promoted, the opener no longer matches, so later replies cannot replace it.
+	require.NoError(t, q.PromoteTeamSummary(ctx, storedb.PromoteTeamSummaryParams{
+		ID: "team", Summary: "Stale", Previous: "Opener preview",
+	}))
+	team, err = q.GetTeam(ctx, "team")
+	require.NoError(t, err)
+	require.Equal(t, "Assistant preview", team.Summary)
+	require.Equal(t, int64(1), team.UpdatedAt, "metadata does not reorder conversations")
+}
+
+func TestFirstHumanMessageSkipsMachineMessages(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	seed(t, db)
+	addConversation(t, db, conversation{
+		id: "c1", cwd: "/work/alpha", updated: 10,
+		messages: []message{
+			{role: "user", origin: "identity", body: userBody("identity prompt")},
+			{role: "user", origin: "task", body: userBody("machine task")},
+			{role: "user", origin: "notice", body: userBody("machine notice")},
+			{role: "user", origin: "user", body: userBody("attached opener")},
+			{role: "user", origin: "", body: userBody("typed later")},
+			{role: "assistant", body: assistantBody("reply")},
+		},
+	})
+	addConversation(t, db, conversation{
+		id: "c2", cwd: "/work/alpha", updated: 20,
+		messages: []message{
+			{role: "user", origin: "task", body: userBody("only a task")},
+			{role: "user", origin: "notice", body: userBody("only a notice")},
+		},
+	})
+
+	body, err := db.Q().FirstHumanMessage(ctx, storedb.FirstHumanMessageParams{SessionID: "c1", TeamID: "c1"})
+	require.NoError(t, err)
+	require.Contains(t, body, "attached opener")
+
+	_, err = db.Q().FirstHumanMessage(ctx, storedb.FirstHumanMessageParams{SessionID: "c2", TeamID: "c2"})
+	require.True(t, store.NotFound(err))
+
+	_, err = db.Q().FirstHumanMessage(ctx, storedb.FirstHumanMessageParams{SessionID: "c1", TeamID: "c2"})
+	require.True(t, store.NotFound(err), "the team filter keeps sessions of other teams apart")
+}
+
+func TestConversationProjectSurvivesResumeUntilExplicitMove(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	seed(t, db)
+	addConversation(t, db, conversation{
+		id: "c1", cwd: "/work/alpha", updated: 10,
+		messages: []message{{role: "user", body: userBody("hello")}},
+	})
+
+	// Resuming from another directory refreshes activity but keeps the project.
+	require.NoError(t, db.Q().UpsertTeam(ctx, storedb.UpsertTeamParams{ID: "c1", Cwd: "/work/beta", Now: 20}))
+	team, err := db.Q().GetTeam(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, "/work/alpha", team.Cwd)
+	require.Equal(t, int64(20), team.UpdatedAt)
+
+	alpha, err := db.Q().ListConversationsPage(ctx, storedb.ListConversationsPageParams{Cwd: "/work/alpha", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, alpha, 1)
+	beta, err := db.Q().ListConversationsPage(ctx, storedb.ListConversationsPageParams{Cwd: "/work/beta", Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, beta)
+
+	// Moving a conversation is a separate, explicit operation.
+	require.NoError(t, db.Q().SetTeamCwd(ctx, storedb.SetTeamCwdParams{ID: "c1", Cwd: "/work/beta", Now: 30}))
+	team, err = db.Q().GetTeam(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, "/work/beta", team.Cwd)
+	require.Equal(t, int64(30), team.UpdatedAt)
+
+	alpha, err = db.Q().ListConversationsPage(ctx, storedb.ListConversationsPageParams{Cwd: "/work/alpha", Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, alpha)
+	beta, err = db.Q().ListConversationsPage(ctx, storedb.ListConversationsPageParams{Cwd: "/work/beta", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, beta, 1)
+}
+
 func TestListConversationsPageFields(t *testing.T) {
 	db := open(t)
 	ctx := context.Background()

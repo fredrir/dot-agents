@@ -24,7 +24,7 @@ func NewRuntime() *Runtime {
 }
 
 func (f *Runtime) Start(_ context.Context, spec runtime.Spec) (runtime.Process, error) {
-	process := &Process{Spec: spec, events: make(chan runtime.Event, 64), answers: make(chan DialogAnswer, 8)}
+	process := &Process{Spec: spec, mode: spec.Mode, events: make(chan runtime.Event, 64), answers: make(chan DialogAnswer, 8)}
 	f.Started <- process
 	return process, nil
 }
@@ -48,6 +48,8 @@ type Process struct {
 	mu      sync.Mutex
 	aborted bool
 	stopped bool
+	mode    string
+	modes   []string
 }
 
 type DialogAnswer struct {
@@ -62,6 +64,28 @@ func (p *Process) Abort() error {
 	p.aborted = true
 	p.mu.Unlock()
 	return nil
+}
+
+func (p *Process) SetMode(mode string) error {
+	p.mu.Lock()
+	p.mode = mode
+	p.modes = append(p.modes, mode)
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Process) Mode() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.mode
+}
+
+// Modes reports every live mode command in order, so tests can assert that the
+// kernel propagated a change to an existing child.
+func (p *Process) Modes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.modes...)
 }
 
 func (p *Process) WasAborted() bool {

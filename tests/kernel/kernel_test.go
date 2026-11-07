@@ -15,6 +15,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/runtime"
 	"github.com/fredrir/dot-agents/internal/store"
+	"github.com/fredrir/dot-agents/internal/store/storedb"
 	"github.com/fredrir/dot-agents/tests/fakes"
 )
 
@@ -124,7 +125,38 @@ func TestSpawnSendsIdentityPromptAndInheritsRoute(t *testing.T) {
 	require.Equal(t, "max", process.Spec.Thinking)
 	require.Equal(t, "/bridge/index.ts", process.Spec.BridgeEntry)
 	require.True(t, process.Spec.ForwardDialogs)
+	require.Equal(t, kernel.ModeNormal, process.Spec.Mode)
 	require.Equal(t, process.Env(kernel.EnvAgent), process.Spec.SessionID)
+}
+
+func TestSpawnInheritsTeamMode(t *testing.T) {
+	h := newHarness(t)
+	require.NoError(t, h.kernel.SetMode(kernel.ModePlan))
+	process := h.spawn("scout")
+	require.Equal(t, kernel.ModePlan, process.Spec.Mode, "a child starts in the team's current mode")
+}
+
+func TestModeChangeReachesLiveChildren(t *testing.T) {
+	h := newHarness(t)
+	process := h.spawn("scout")
+	require.Equal(t, kernel.ModeNormal, process.Spec.Mode)
+
+	require.NoError(t, h.kernel.SetMode(kernel.ModePlan))
+	require.Eventually(t, func() bool {
+		return len(process.Modes()) == 1 && process.Modes()[0] == kernel.ModePlan
+	}, waitFor, tick)
+	require.Equal(t, kernel.ModePlan, process.Mode())
+	require.Equal(t, kernel.ModePlan, h.kernel.Mode())
+	require.False(t, process.WasAborted(), "changing mode must not interrupt the child")
+}
+
+func TestInvalidModeIsRejectedWithoutChangingTeam(t *testing.T) {
+	h := newHarness(t)
+	process := h.spawn("scout")
+
+	require.Error(t, h.kernel.SetMode("bogus"))
+	require.Equal(t, kernel.ModeNormal, h.kernel.Mode())
+	require.Empty(t, process.Modes())
 }
 
 func TestSettlementNotifiesParent(t *testing.T) {
@@ -244,6 +276,54 @@ func TestSecondKernelFencesTheFirst(t *testing.T) {
 		Caller: h.root, Name: "send_message", Arguments: []byte(`{"agent":"scout","message":"hi"}`),
 	})
 	require.Equal(t, domain.CodeFenced, domain.CodeOf(err))
+}
+
+func TestNewTeamUsesLaunchCwd(t *testing.T) {
+	h := newHarness(t)
+	teamRow, err := h.db.Q().GetTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Equal(t, h.dir, teamRow.Cwd)
+	root, err := h.db.Q().GetAgentByPath(context.Background(), storedb.GetAgentByPathParams{TeamID: team, Path: ""})
+	require.NoError(t, err)
+	require.Equal(t, h.dir, root.Cwd)
+}
+
+func TestResumeUsesStoredTeamCwd(t *testing.T) {
+	h := newHarness(t)
+	original := h.dir
+	h.kernel.Shutdown(context.Background())
+
+	launch := t.TempDir()
+	fake := fakes.NewRuntime()
+	resumed := kernel.New(kernel.Options{
+		Team: team, Cwd: launch, Socket: filepath.Join(launch, "k2.sock"), Store: h.db,
+		Layout:     paths.Layout{Home: original},
+		NewRuntime: func(kernel.Launcher) runtime.Runtime { return fake },
+	})
+	require.NoError(t, resumed.Start(context.Background()))
+	t.Cleanup(func() { resumed.Shutdown(context.Background()) })
+
+	attached, err := resumed.Attach(context.Background(), kernel.AttachRequest{
+		Cwd: launch, Model: "ntnu/model", Thinking: "max",
+		Root: &kernel.RootAttach{SettingsJSON: []byte(settings), BridgeEntry: "/bridge/index.ts"},
+	})
+	require.NoError(t, err)
+
+	teamRow, err := h.db.Q().GetTeam(context.Background(), team)
+	require.NoError(t, err)
+	require.Equal(t, original, teamRow.Cwd, "resume must not move the conversation")
+	root, err := h.db.Q().GetAgentByPath(context.Background(), storedb.GetAgentByPathParams{TeamID: team, Path: ""})
+	require.NoError(t, err)
+	require.Equal(t, original, root.Cwd, "the root route runs in the stored project")
+
+	result, err := resumed.CallTool(context.Background(), kernel.ToolCall{
+		Caller: attached.Caller, CallID: "call", Name: "subagent",
+		Arguments: []byte(`{"name":"scout","description":"do work","prompt":"Investigate X"}`),
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.Text)
+	process := fake.Next(t)
+	require.Equal(t, original, process.Spec.Cwd, "new children inherit the stored project")
 }
 
 func TestResumeRevivesWorkingChildrenWithRestartNotice(t *testing.T) {

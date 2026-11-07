@@ -168,6 +168,9 @@ func (k *Kernel) startProcess(ctx context.Context, id string) error {
 	}
 	k.mu.Lock()
 	k.live[id] = c
+	if k.mode != spec.Mode {
+		k.applyModeLocked(c, k.mode)
+	}
 	closed := k.closed
 	k.mu.Unlock()
 	k.journal(ctx, id, "process_started", map[string]any{"epoch": epoch, "resumed": row.SessionFile != ""})
@@ -181,7 +184,7 @@ func (k *Kernel) startProcess(ctx context.Context, id string) error {
 
 func (k *Kernel) spec(row storedb.Agent, epoch int64) runtime.Spec {
 	k.mu.Lock()
-	settings, bridge := k.settings, k.bridgeEntry
+	settings, bridge, mode := k.settings, k.bridgeEntry, k.mode
 	k.mu.Unlock()
 	spec := runtime.Spec{
 		AgentID:        row.ID,
@@ -190,6 +193,7 @@ func (k *Kernel) spec(row storedb.Agent, epoch int64) runtime.Spec {
 		SessionFile:    row.SessionFile,
 		Model:          row.Model,
 		Thinking:       row.Thinking,
+		Mode:           mode,
 		Extensions:     settings.DefaultExtensions,
 		HasExtensions:  settings.HasExtensions,
 		BridgeEntry:    bridge,

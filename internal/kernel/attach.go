@@ -61,6 +61,12 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 
 	var epoch int64
 	now := k.nowMS()
+	// The team's cwd is the conversation's project. Start resolves it from the
+	// store for existing teams, so attaching the root from another launch
+	// directory must not relabel the session or its future children.
+	if k.cwd != "" {
+		request.Cwd = k.cwd
+	}
 	err := k.tx(ctx, func(q *storedb.Queries) error {
 		var err error
 		if epoch, err = q.BumpAgentEpoch(ctx, storedb.BumpAgentEpochParams{ID: k.rootID, Now: now}); err != nil {

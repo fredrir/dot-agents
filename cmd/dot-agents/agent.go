@@ -28,12 +28,17 @@ type agentCmd struct {
 	SessionID string `name:"session-id" help:"Session to start."`
 	Model     string `help:"Model reference."`
 	Thinking  string `help:"Thinking level."`
+	Mode      string `help:"Execution mode: normal, plan or auto."`
 }
 
 func (c *agentCmd) Run(e env) error {
 	ctx, cancel := context.WithCancel(e.ctx)
 	defer cancel()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	mode, valid := agent.ParseMode(c.Mode)
+	if c.Mode != "" && !valid {
+		logger.Warn("invalid execution mode, using normal", "mode", c.Mode)
+	}
 	commands := bufio.NewReaderSize(os.Stdin, 1<<20)
 	catalog, err := readInit(commands)
 	if err != nil {
@@ -68,7 +73,7 @@ func (c *agentCmd) Run(e env) error {
 	}
 	child, err := agent.New(ctx, agent.Options{
 		Host: member, Attachment: attachment, Models: catalog, Model: c.Model, Thinking: c.Thinking,
-		Session: session, Cwd: cwd, ConfigDir: configDir, Logger: logger,
+		Session: session, Cwd: cwd, ConfigDir: configDir, Logger: logger, Mode: mode,
 		Tools:    tools.Core(tools.Workspace{Cwd: cwd, Spill: e.layout.Spill(caller.AgentID)}),
 		Observer: out.relay,
 	})
@@ -76,7 +81,7 @@ func (c *agentCmd) Run(e env) error {
 		return err
 	}
 	go func() {
-		readCommands(commands, child)
+		readCommands(commands, child, logger)
 		cancel()
 	}()
 	err = child.Run(ctx)
@@ -99,7 +104,7 @@ func readInit(commands *bufio.Reader) (*models.Catalog, error) {
 }
 
 // readCommands applies kernel commands until stdin closes, which is the kernel's stop signal.
-func readCommands(commands *bufio.Reader, child *agent.Agent) {
+func readCommands(commands *bufio.Reader, child *agent.Agent, logger *slog.Logger) {
 	for {
 		line, err := commands.ReadBytes('\n')
 		var command native.Command
@@ -109,6 +114,12 @@ func readCommands(commands *bufio.Reader, child *agent.Agent) {
 				child.Submit(llm.UserText(llm.OriginTask, "", command.Text))
 			case native.CommandAbort:
 				child.Abort()
+			case native.CommandMode:
+				mode, ok := agent.ParseMode(command.Mode)
+				if !ok {
+					logger.Warn("invalid execution mode, using normal", "mode", command.Mode)
+				}
+				child.SetMode(mode)
 			}
 		}
 		if err != nil {

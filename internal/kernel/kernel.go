@@ -27,13 +27,33 @@ const (
 	rootDescription = "root agent"
 )
 
+// Execution modes for the whole team. They match agent.Mode's wire values.
+const (
+	ModeNormal = "normal"
+	ModePlan   = "plan"
+	ModeAuto   = "auto"
+)
+
+func normalizeMode(mode string) (string, bool) {
+	switch mode {
+	case "", ModeNormal:
+		return ModeNormal, true
+	case ModePlan, ModeAuto:
+		return mode, true
+	default:
+		return ModeNormal, false
+	}
+}
+
 type Launcher struct {
 	Command string
 	Args    []string
 }
 
 type Options struct {
-	Team       string
+	Team string
+	// Cwd is the launch directory for a new conversation. When Team already
+	// exists, Start uses the project stored with it instead.
 	Cwd        string
 	Socket     string
 	Store      *store.Store
@@ -41,6 +61,8 @@ type Options struct {
 	NewRuntime func(Launcher) runtime.Runtime
 	Logger     *slog.Logger
 	Now        func() time.Time
+	// Mode is the team's initial execution mode; empty means normal.
+	Mode string
 }
 
 type Caller struct {
@@ -68,6 +90,7 @@ type Kernel struct {
 	settings    config.Settings
 	rt          runtime.Runtime
 	bridgeEntry string
+	mode        string
 	slots       chan struct{}
 	live        map[string]*child
 	scheduled   map[string]bool
@@ -91,6 +114,10 @@ func New(opts Options) *Kernel {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	mode, valid := normalizeMode(opts.Mode)
+	if !valid {
+		logger.Warn("invalid team mode, using normal", "mode", opts.Mode)
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	return &Kernel{
 		team:        opts.Team,
@@ -104,6 +131,7 @@ func New(opts Options) *Kernel {
 		bus:         bus.New[Event](busCapacity),
 		spill:       spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
 		settings:    config.Defaults(),
+		mode:        mode,
 		live:        map[string]*child{},
 		scheduled:   map[string]bool{},
 		signals:     map[string]chan struct{}{},
@@ -120,6 +148,25 @@ func (k *Kernel) Start(ctx context.Context) error {
 	err := k.store.Tx(ctx, func(q *storedb.Queries) error {
 		if err := q.UpsertTeam(ctx, storedb.UpsertTeamParams{ID: k.team, Cwd: k.cwd, Now: now}); err != nil {
 			return fmt.Errorf("upsert team: %w", err)
+		}
+		// UpsertTeam preserves the project of an existing conversation. Use
+		// that stored project for the resumed session, even when the kernel
+		// was launched from another directory.
+		team, err := q.GetTeam(ctx, k.team)
+		if err != nil {
+			return fmt.Errorf("read team: %w", err)
+		}
+		switch {
+		case team.Cwd != "":
+			k.cwd = team.Cwd
+		case k.cwd != "":
+			// Heal conversations created before cwd was always recorded.
+			if err := q.SetTeamCwd(ctx, storedb.SetTeamCwdParams{ID: k.team, Cwd: k.cwd, Now: now}); err != nil {
+				return fmt.Errorf("set team cwd: %w", err)
+			}
+		}
+		if err := k.backfillTranscriptMetadata(ctx, q); err != nil {
+			return err
 		}
 		epoch, err := q.BumpKernelEpoch(ctx, storedb.BumpKernelEpochParams{ID: k.team, Now: now})
 		if err != nil {
@@ -163,6 +210,49 @@ func (k *Kernel) ensureRoot(ctx context.Context, q *storedb.Queries, now int64) 
 		return "", fmt.Errorf("insert root agent: %w", err)
 	}
 	return id, nil
+}
+
+// Mode reports the team's current execution mode.
+func (k *Kernel) Mode() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.mode
+}
+
+// SetMode changes the team's execution mode. New children start in it and every
+// live process that implements runtime.ModeSetter is told before its next tool
+// call. An invalid mode is rejected without changing state. Mode is in-memory
+// team state: after a kernel restart it starts over as normal.
+func (k *Kernel) SetMode(mode string) error {
+	normalized, valid := normalizeMode(mode)
+	if !valid {
+		return fmt.Errorf("unknown execution mode %q", mode)
+	}
+	k.mu.Lock()
+	changed := k.mode != normalized
+	k.mode = normalized
+	if changed {
+		for _, c := range k.live {
+			k.applyModeLocked(c, normalized)
+		}
+	}
+	k.mu.Unlock()
+	if changed {
+		k.journal(context.Background(), "", "mode_changed", map[string]any{"mode": normalized})
+	}
+	return nil
+}
+
+// applyModeLocked asks one process to change mode; non-native runtimes may not
+// implement ModeSetter, in which case only future children see the new mode.
+func (k *Kernel) applyModeLocked(c *child, mode string) {
+	setter, ok := c.proc.(runtime.ModeSetter)
+	if !ok {
+		return
+	}
+	if err := setter.SetMode(mode); err != nil {
+		k.log.Warn("set agent mode", "agent", c.id, "mode", mode, "err", err)
+	}
 }
 
 func (k *Kernel) Done() <-chan struct{} { return k.lifetime.Done() }
