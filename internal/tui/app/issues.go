@@ -6,15 +6,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// IssueKind classifies a persistent failure or warning.
 type IssueKind int
 
 const (
-	// IssueInfo is informational and normally short lived.
 	IssueInfo IssueKind = iota
-	// IssueWarn is a recoverable problem, such as invalid preferences.
 	IssueWarn
-	// IssueError is a broken connection or failed session.
 	IssueError
 )
 
@@ -29,8 +25,6 @@ func (k IssueKind) String() string {
 	}
 }
 
-// issue is a persistent message shown above the activity line until it is
-// retried successfully or dismissed.
 type issue struct {
 	id          int
 	kind        IssueKind
@@ -40,7 +34,6 @@ type issue struct {
 	dismissible bool
 }
 
-// IssueView is a read-only copy of an issue for snapshots and feature code.
 type IssueView struct {
 	ID          int
 	Kind        IssueKind
@@ -50,7 +43,6 @@ type IssueView struct {
 	Dismissible bool
 }
 
-// addIssue appends an issue, merging exact duplicates, and returns its id.
 func (m *Model) addIssue(kind IssueKind, text, detail string, dismissible bool, retry func() tea.Cmd) int {
 	text = strings.TrimSpace(text)
 	detail = strings.TrimSpace(detail)
@@ -70,13 +62,10 @@ func (m *Model) addIssue(kind IssueKind, text, detail string, dismissible bool, 
 	return id
 }
 
-// AddIssue is the feature facing issue API. Phase B and C features use it for
-// asynchronous failures; retry may be nil.
 func (m *Model) AddIssue(kind IssueKind, text, detail string, dismissible bool, retry func() tea.Cmd) int {
 	return m.addIssue(kind, text, detail, dismissible, retry)
 }
 
-// resolveIssue removes an issue because its cause is gone.
 func (m *Model) resolveIssue(id int) {
 	for i, existing := range m.issues {
 		if existing.id == id {
@@ -86,8 +75,6 @@ func (m *Model) resolveIssue(id int) {
 	}
 }
 
-// resolveIssueText removes issues with the given text, used when a retry
-// succeeds.
 func (m *Model) resolveIssueText(text string) {
 	kept := m.issues[:0]
 	for _, existing := range m.issues {
@@ -99,13 +86,10 @@ func (m *Model) resolveIssueText(text string) {
 	m.issues = kept
 }
 
-// dismissIssue removes an issue because the user dismissed it.
 func (m *Model) dismissIssue(id int) { m.resolveIssue(id) }
 
-// DismissIssue dismisses an issue by id.
 func (m *Model) DismissIssue(id int) { m.dismissIssue(id) }
 
-// Issues returns a copy of the current issues for snapshots and tests.
 func (m *Model) Issues() []IssueView {
 	views := make([]IssueView, 0, len(m.issues))
 	for _, existing := range m.issues {
@@ -117,7 +101,6 @@ func (m *Model) Issues() []IssueView {
 	return views
 }
 
-// latestIssue finds the newest issue matching keep.
 func (m *Model) latestIssue(keep func(*issue) bool) *issue {
 	for i := len(m.issues) - 1; i >= 0; i-- {
 		if keep(m.issues[i]) {
@@ -127,7 +110,6 @@ func (m *Model) latestIssue(keep func(*issue) bool) *issue {
 	return nil
 }
 
-// retryLatestIssue runs the newest retryable issue.
 func (m *Model) retryLatestIssue() tea.Cmd {
 	latest := m.latestIssue(func(existing *issue) bool { return existing.retry != nil })
 	if latest == nil {
@@ -136,10 +118,8 @@ func (m *Model) retryLatestIssue() tea.Cmd {
 	return latest.retry()
 }
 
-// RetryLatestIssue retries the newest retryable issue.
 func (m *Model) RetryLatestIssue() tea.Cmd { return m.retryLatestIssue() }
 
-// dismissLatestIssue removes the newest dismissible issue.
 func (m *Model) dismissLatestIssue() tea.Cmd {
 	latest := m.latestIssue(func(existing *issue) bool { return existing.dismissible })
 	if latest == nil {
@@ -149,7 +129,6 @@ func (m *Model) dismissLatestIssue() tea.Cmd {
 	return nil
 }
 
-// visibleIssues returns the issues shown in the banner, newest first.
 func (m *Model) visibleIssues(limit int) []*issue {
 	if limit <= 0 {
 		return nil
@@ -161,10 +140,6 @@ func (m *Model) visibleIssues(limit int) []*issue {
 	return visible
 }
 
-// clickIssue handles a click on the failure banner, returning true when the
-// click was consumed by a banner row. The geometry comes from the current
-// layout, not the last frame: once the last issue is dismissed the banner is
-// gone, and a click on the row it used to cover belongs to the transcript.
 func (m *Model) clickIssue(x, y int) (tea.Cmd, bool) {
 	_ = x
 	area := m.layout().Failures
@@ -176,8 +151,6 @@ func (m *Model) clickIssue(x, y int) (tea.Cmd, bool) {
 	if row < 0 || row >= len(m.failureRows) {
 		return nil, true
 	}
-	// Revalidate the id: the row list is written during render, so a dismissal
-	// between the frame and the click could otherwise act on a stale issue.
 	id := m.failureRows[row]
 	for _, existing := range m.issues {
 		if existing.id != id {

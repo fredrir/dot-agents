@@ -5,7 +5,6 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 
-// A fork sees the completed turns only: cut just before the assistant message that called the fork tool.
 export function forkSnapshot(
   ctx: ExtensionContext,
   toolCallId: string,
@@ -31,7 +30,6 @@ export function forkSnapshot(
   return "";
 }
 
-// createBranchedSession writes next to the parent; move the fork so it stays out of the user's session list.
 function branch(file: string, leafId: string, sessionDir: string): string {
   const created = SessionManager.open(file).createBranchedSession(leafId);
   if (!created || !sessionDir) return created ?? "";

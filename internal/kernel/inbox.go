@@ -67,9 +67,6 @@ func (k *Kernel) enqueueSeq(ctx context.Context, recipient, sender, kind string,
 		if err != nil {
 			return err
 		}
-		// The audit row commits with the message so a crash cannot leave one
-		// without the other, and each enqueue costs one transaction. bytes and
-		// parts make inbox growth measurable without decoding the body.
 		return appendJournal(ctx, q, k.team, recipient, "inbox", map[string]any{
 			"seq": seq, "kind": kind, "sender": sender, "bytes": len(body), "parts": len(parts),
 		}, now)
@@ -83,7 +80,6 @@ func (k *Kernel) enqueueSeq(ctx context.Context, recipient, sender, kind string,
 	return seq, nil
 }
 
-// deliver wakes the recipient's bridge and waits, reviving a stopped child for kinds that start a turn.
 func (k *Kernel) deliver(recipient, kind string) {
 	k.signal(recipient)
 	k.bus.Publish(Event{Kind: EventInbox, AgentID: recipient})
@@ -150,7 +146,6 @@ func (k *Kernel) AckInbox(ctx context.Context, caller Caller, seqs []int64) erro
 	}
 	now := k.nowMS()
 	return k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
-		// Chunk the IN list so a large ack stays under SQLite's variable limit.
 		const chunk = 256
 		for start := 0; start < len(seqs); start += chunk {
 			end := min(start+chunk, len(seqs))
@@ -187,7 +182,6 @@ func waitDuration(timeoutMS *int64) (time.Duration, error) {
 	return duration, nil
 }
 
-// waitForInput persists a wait row and returns whether input is pending; false means it timed out.
 func (k *Kernel) waitForInput(ctx context.Context, caller Caller, callID string, timeout time.Duration) (bool, error) {
 	baseline, err := k.store.Q().MaxInboxSeq(ctx, caller.AgentID)
 	if err != nil {

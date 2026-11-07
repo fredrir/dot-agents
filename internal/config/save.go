@@ -8,11 +8,6 @@ import (
 	"path/filepath"
 )
 
-// Save validates f and atomically writes it to path as indented JSON.
-//
-// The file is created with mode 0600 and its directory with 0700. Data is written to a
-// temporary file in the same directory, synced, and renamed over path, so readers either see
-// the previous file or the complete new one. Invalid configuration never reaches disk.
 func Save(path string, f File) (err error) {
 	if path = filepath.Clean(path); path == "" || path == "." {
 		return errors.New("config: save: path is required")
@@ -57,8 +52,6 @@ func Save(path string, f File) (err error) {
 	if err = os.Rename(name, path); err != nil {
 		return fmt.Errorf("config: replace %s: %w", path, err)
 	}
-	// Rename durability: a crash after rename but before the directory is synced could lose the
-	// entry on some filesystems. Not every platform allows syncing a directory, so only best effort.
 	if directory, openErr := os.Open(dir); openErr == nil {
 		_ = directory.Sync()
 		_ = directory.Close()

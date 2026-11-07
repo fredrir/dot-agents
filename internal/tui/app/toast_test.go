@@ -10,8 +10,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/paths"
 )
 
-// TestNewToastAlwaysHasADeadline guards interrupt failures and other direct
-// toast constructions: a zero until made toastActive false and hid the text.
 func TestNewToastAlwaysHasADeadline(t *testing.T) {
 	before := time.Now()
 	msg := newToast("interrupt failed", toastError)

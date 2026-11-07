@@ -1,14 +1,5 @@
 package app
 
-// Phase C: attachments and image conversion.
-//
-// Staged files live in the composer. On submit they become llm parts for the
-// root agent: a text part first, then each attachment in order. Images within
-// the size limit are embedded as data URLs; larger images are reported and
-// dropped. Non-image files become capped text parts, and binary files become a
-// short metadata note instead of raw bytes. Child agents only accept text, so
-// their messages carry a metadata note that never pretends the bytes arrived.
-
 import (
 	"bytes"
 	"fmt"
@@ -31,8 +22,6 @@ const (
 	attachmentQueueTag = "(attachments)"
 )
 
-// AddAttachment stages path in the composer, rejecting directories and
-// duplicate files.
 func (m *Model) AddAttachment(path string) error {
 	if err := regularAttachment(path); err != nil {
 		return err
@@ -40,8 +29,6 @@ func (m *Model) AddAttachment(path string) error {
 	return m.input.AddAttachment(path)
 }
 
-// regularAttachment rejects FIFOs, devices and other non-regular files before
-// the composer or a submission goroutine opens them.
 func regularAttachment(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -53,19 +40,12 @@ func regularAttachment(path string) error {
 	return nil
 }
 
-// Attachments returns a copy of the staged files.
 func (m *Model) Attachments() []input.Attachment { return m.input.Attachments() }
 
-// ClearAttachments drops every staged file.
 func (m *Model) ClearAttachments() { m.input.ClearAttachments() }
 
-// RemoveAttachment drops one staged file by index.
 func (m *Model) RemoveAttachment(index int) { m.input.RemoveAttachment(index) }
 
-// ReadAttachmentParts builds the ordered llm parts for text and attachments.
-// It reads at most maxAttachmentText bytes per non-image file and embeds
-// images up to maxImageBytes. Problems are user-facing sentences for files
-// that were dropped; callers surface them as issues.
 func ReadAttachmentParts(text string, attachments []input.Attachment) ([]llm.Part, []string) {
 	parts := make([]llm.Part, 0, len(attachments)+1)
 	if strings.TrimSpace(text) != "" {
@@ -152,8 +132,6 @@ func readFilePart(attachment input.Attachment) (llm.Part, string) {
 	return llm.Part{Kind: llm.PartText, Text: text.String()}, ""
 }
 
-// attachmentBinary reports whether bytes should be represented by a metadata
-// note instead of being pasted into a text part.
 func attachmentBinary(attachment input.Attachment, head []byte) bool {
 	if bytes.IndexByte(head, 0) >= 0 || !utf8.Valid(head) {
 		return true
@@ -175,8 +153,6 @@ func attachmentBinary(attachment input.Attachment, head []byte) bool {
 	}
 }
 
-// ChildAttachmentNote describes staged files for a subagent, which only
-// accepts text. It never includes file contents or image bytes.
 func ChildAttachmentNote(attachments []input.Attachment) string {
 	if len(attachments) == 0 {
 		return ""
@@ -236,9 +212,6 @@ func humanBytes(size int64) string {
 	return fmt.Sprintf("%.0f PB", value)
 }
 
-// attachmentQueueDisplay is the pending-feed label for a message whose only
-// payload is attachments. Agent queue messages keep empty text; the display
-// label is removed when the agent commits the message.
 func attachmentQueueDisplay(attachments []input.Attachment) string {
 	names := make([]string, 0, len(attachments))
 	for _, attachment := range attachments {
@@ -247,8 +220,6 @@ func attachmentQueueDisplay(attachments []input.Attachment) string {
 	return attachmentQueueTag + " " + strings.Join(names, ", ")
 }
 
-// dequeueAttachment removes the oldest pending attachment-only message once
-// the agent commits it.
 func (m *Model) dequeueAttachment() {
 	for i, queued := range m.queued {
 		if strings.HasPrefix(queued, attachmentQueueTag) {
@@ -259,7 +230,6 @@ func (m *Model) dequeueAttachment() {
 	}
 }
 
-// rootSendMsg carries the result of reading attachment files from a tea.Cmd.
 type rootSendMsg struct {
 	gen         int
 	recipient   string
@@ -306,8 +276,6 @@ func (m *Model) onRootSend(msg rootSendMsg) tea.Cmd {
 	return m.deliverRoot(msg.text, msg.parts, msg.display)
 }
 
-// deliverRoot hands ordered parts to the root agent, updates the pending feed
-// and clears the submitted draft and staged files.
 func (m *Model) deliverRoot(text string, parts []llm.Part, display string) tea.Cmd {
 	if m.session == nil || m.session.Agent == nil {
 		m.attachmentSendFailed(m.Recipient(), text, "no session")
@@ -327,8 +295,6 @@ func (m *Model) deliverRoot(text string, parts []llm.Part, display string) tea.C
 	return tea.Batch(m.rememberPrompt(text), m.animate())
 }
 
-// attachmentSendFailed restores text to the composer (or the recipient's
-// draft) without touching staged attachments, so nothing is silently lost.
 func (m *Model) attachmentSendFailed(recipient, text, detail string) {
 	if state := cStateFor(m); state.keepDraft == recipient {
 		state.keepDraft = ""
@@ -352,13 +318,9 @@ func (m *Model) attachmentSendFailed(recipient, text, detail string) {
 	m.persistDraft(recipient, text+"\n\n"+existing)
 }
 
-// receivedDraft clears the persisted draft and staged files for a message that
-// reached its recipient.
 func (m *Model) receivedDraft(recipient string) {
 	state := cStateFor(m)
 	if state.keepDraft == recipient {
-		// The composer still holds the text that was present before a queued
-		// message was pulled in; it must stay a draft after the edited send.
 		state.keepDraft = ""
 	} else {
 		m.clearDraftFor(recipient)

@@ -6,7 +6,6 @@ export interface Launcher {
   args: string[];
 }
 
-// Children run the same pi the root runs, whether that is a script under node/bun or a compiled binary.
 export function resolveLauncher(piBinary: string | undefined): Launcher {
   if (piBinary) return { command: piBinary, args: [] };
   const script = process.argv[1];

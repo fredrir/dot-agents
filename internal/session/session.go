@@ -38,7 +38,6 @@ type Options struct {
 	Observer   func(agent.Event)
 }
 
-// Session is one live conversation: an in-process kernel, its socket, and the root agent attached through it.
 type Session struct {
 	Team     string
 	Agent    *agent.Agent
@@ -123,7 +122,6 @@ func (s *Session) attach(ctx context.Context, opts Options, socket, rootToken st
 	return nil
 }
 
-// Done closes once the root agent stops; Err then reports why, such as a lost lease.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
 func (s *Session) Err() error {
@@ -144,10 +142,6 @@ func (s *Session) Close(ctx context.Context) {
 	})
 }
 
-// SetMode sets the execution mode for the root agent and the whole team. New
-// children start in that mode and live native children receive the change, so
-// plan mode blocks mutations and delegation team-wide. Smart, normal, plan and
-// auto are accepted. Invalid modes are rejected without changing either side.
 func (s *Session) SetMode(mode string) error {
 	parsed, valid := agent.ParseMode(mode)
 	if !valid {
@@ -162,13 +156,8 @@ func (s *Session) SetMode(mode string) error {
 	return nil
 }
 
-// Mode reports the team's current execution mode.
 func (s *Session) Mode() string { return s.kernel.Mode() }
 
-// transcriptHost gives the root agent's kernel host the optional transcript
-// truncation hook, so Agent.Rewind also deletes persisted rows. Root transcripts
-// start at seq 1 and stay contiguous, which is exactly the afterSeq that
-// Agent.Rewind derives from the checkpoint's message index.
 type transcriptHost struct {
 	*client.Member
 	store *store.Store
@@ -181,10 +170,6 @@ func (h transcriptHost) TruncateTranscript(ctx context.Context, session string, 
 	return h.store.TruncateTranscript(ctx, session, afterSeq)
 }
 
-// Rewind undoes root-agent checkpoints after index and truncates the root
-// session's persisted transcript to match. The agent host above normally
-// already persists the truncation; this helper is the fallback for hosts that
-// cannot truncate, computing the seq from the live store.
 func (s *Session) Rewind(ctx context.Context, index int) (agent.RewindResult, error) {
 	total := len(s.Agent.Messages())
 	result, err := s.Agent.RewindContext(ctx, index)

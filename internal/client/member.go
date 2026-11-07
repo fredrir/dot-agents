@@ -14,7 +14,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tools"
 )
 
-// Member is one attached agent's view of the kernel; it implements agent.Host.
 type Member struct {
 	rpc    RPC
 	caller *v1.Caller
@@ -87,7 +86,6 @@ type Entry struct {
 	Message llm.Message
 }
 
-// Transcript reads any session in the team after seq, for incremental viewers.
 func (m *Member) Transcript(ctx context.Context, session string, after int64) ([]Entry, error) {
 	if session == "" {
 		return nil, nil
@@ -150,8 +148,6 @@ func (m *Member) RecordUsage(ctx context.Context, usage llm.Usage, contextTokens
 	return wrap(err)
 }
 
-// RecordCompaction journals a native compaction and returns the identity/pin
-// marker the agent prepends to its summary, matching the bridge's behavior.
 func (m *Member) RecordCompaction(ctx context.Context, tokensBefore int64, summary, firstKeptEntryID string) (string, error) {
 	response, err := m.rpc.RecordCompaction(ctx, withToken(m, &v1.RecordCompactionRequest{
 		Caller: m.caller, TokensBefore: tokensBefore, Summary: summary, FirstKeptEntryId: firstKeptEntryID,

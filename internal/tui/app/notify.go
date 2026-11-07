@@ -1,12 +1,5 @@
 package app
 
-// Phase B3: notification transport for turn settlement, failures and approval
-// requests.
-//
-// notifier.Send returns a tea.Cmd that must be returned to Bubble Tea. The
-// shell's registerNotification seam returns that command to the event loop, so
-// terminal bells and OSC sequences are delivered without touching rendering.
-
 import (
 	"strings"
 
@@ -16,9 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/notify"
 )
 
-// NotificationNotice maps a shell notification to a notifier notice. It
-// returns false for events that should stay quiet, notably user-initiated
-// interruptions.
 func NotificationNotice(event Notification) (notify.Notice, bool) {
 	probe := strings.ToLower(event.Kind + " " + event.Title)
 	kind := notify.Done
@@ -56,8 +46,6 @@ func NotificationNotice(event Notification) (notify.Notice, bool) {
 	return notify.Notice{Kind: kind, Title: event.Title, Body: body}, true
 }
 
-// NotificationCommand sends one notice through the model's notifier. It
-// returns nil when notifications are disabled or the notice was rate limited.
 func (m *Model) NotificationCommand(kind notify.Kind, agentName, title, body string) tea.Cmd {
 	return b3StateFor(m).sendNotification(m, notify.Notice{
 		Kind: kind, Title: title, Body: body, Agent: agentName,
@@ -78,14 +66,7 @@ func b3NotificationHook(m *Model, event Notification) tea.Cmd {
 	return b3StateFor(m).sendNotification(m, notice)
 }
 
-// sendNotification refreshes the notifier when the preference changed and
-// returns its command. Desktop notifications stay off whether or not the user
-// enabled notifications: phase B3 only uses the bell and OSC channels.
 func (s *b3State) sendNotification(m *Model, notice notify.Notice) tea.Cmd {
-	// A completion notice is useful only when the user is elsewhere. Input and
-	// failure notices always pass through, even while focused, because they
-	// need an answer or attention. Until a focus report arrives the flag is
-	// unknown, so legacy behavior (send) is preserved.
 	if notice.Kind == notify.Done && m.focusKnown && m.focused {
 		return nil
 	}

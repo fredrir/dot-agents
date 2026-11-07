@@ -20,17 +20,10 @@ import (
 
 const (
 	maxLineRunes = 2000
-	// defaultModelMaxBytes and defaultModelMaxLines bound one model-facing tool
-	// result. Output beyond the cap is kept in the spill file when the
-	// workspace has one, so the model can follow the path instead of losing it.
 	defaultModelMaxBytes = 32 << 10
 	defaultModelMaxLines = 1000
 )
 
-// resolve makes path absolute against the workspace cwd. A leading "~" (with
-// "/" or the Windows "\") and a leading "~user" expand to the matching home
-// directory; anything else is taken as written, so a missing file is reported
-// with the path the caller typed.
 func (ws Workspace) resolve(path string) string {
 	if path == "" {
 		path = "."
@@ -48,8 +41,6 @@ func (ws Workspace) capOutput(label, text string) string {
 	return ws.capOutputAt(label, text, defaultModelMaxBytes, defaultModelMaxLines)
 }
 
-// capOutputAt caps with explicit limits. The read tool keeps its documented
-// 2000-line range while sharing the byte cap with the other tools.
 func (ws Workspace) capOutputAt(label, text string, maxBytes, maxLines int) string {
 	if ws.Spill != "" {
 		capped, err := spill.New(ws.Spill, maxBytes, maxLines).Cap(label, text)
@@ -78,8 +69,6 @@ func truncateAt(text string, maxBytes, maxLines int) string {
 
 func truncateLine(line string) string { return truncateLineAt(line, maxLineRunes) }
 
-// truncateLineAt bounds one output line at limit runes. Read lines keep the
-// documented 2000-rune limit; grep matches use a much smaller pointer-sized one.
 func truncateLineAt(line string, limit int) string {
 	if utf8.RuneCountInString(line) <= limit {
 		return line

@@ -1,4 +1,3 @@
--- +goose Up
 CREATE TABLE teams (
     id           TEXT    PRIMARY KEY,
     cwd          TEXT    NOT NULL,
@@ -118,7 +117,6 @@ CREATE TABLE journal (
 
 CREATE INDEX journal_agent ON journal (agent_id, seq);
 
--- +goose Down
 DROP TABLE journal;
 DROP TABLE receipts;
 DROP TABLE pins;

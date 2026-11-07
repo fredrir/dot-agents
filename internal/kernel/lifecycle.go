@@ -20,22 +20,12 @@ const (
 	EnvAgent  = "DOT_AGENTS_AGENT_ID"
 	EnvEpoch  = "DOT_AGENTS_LEASE_EPOCH"
 
-	// EnvRootToken authenticates the bridge's one root attach. The kernel reads
-	// it at startup and clears it before launching children.
 	EnvRootToken = "DOT_AGENTS_ROOT_TOKEN"
-	// EnvSettingsJSON, EnvBridgeEntry and EnvLauncherJSON carry trusted start
-	// configuration from the process that launches the kernel. They are not
-	// secrets; the root attach request can never replace them.
 	EnvSettingsJSON = "DOT_AGENTS_SETTINGS_JSON"
 	EnvBridgeEntry  = "DOT_AGENTS_BRIDGE_ENTRY"
 	EnvLauncherJSON = "DOT_AGENTS_LAUNCHER"
 
-	// noticeCapBytes bounds one settlement or crash notice delivered to a
-	// parent. The full text is kept in the spill file named by the marker, so
-	// capping the notice does not lose evidence.
 	noticeCapBytes = 4 << 10
-	// noticeCapLines is generous because bytes bind first; it only stops a
-	// pathological run of tiny lines from beating the byte cap.
 	noticeCapLines = 1000
 )
 
@@ -43,7 +33,6 @@ type child struct {
 	id    string
 	epoch int64
 	proc  runtime.Process
-	// taskSeq is the spawn task waiting to be acknowledged, or zero once the child has started.
 	taskSeq int64
 
 	mu           sync.Mutex
@@ -69,7 +58,6 @@ func (c *child) currentStatus() domain.Status {
 	return c.status
 }
 
-// schedule starts an agent's process in the background once a concurrency slot frees.
 func (k *Kernel) schedule(id string) {
 	k.mu.Lock()
 	if k.closed || k.rt == nil || k.live[id] != nil || k.scheduled[id] {
@@ -269,8 +257,6 @@ func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 		epoch := c.epoch
 		c.mu.Unlock()
 		k.setStatus(ctx, c.id, domain.StatusRunning)
-		// One audit row per turn makes it possible to separate turn starts from
-		// settle/exit rows when reading a transcript of journal events.
 		k.journal(ctx, c.id, "run_started", map[string]any{"epoch": epoch})
 	case runtime.EventToolStarted:
 		c.mu.Lock()
@@ -279,8 +265,6 @@ func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 		c.toParentLast = event.ToolName == protocol.ToolSendMessage && argString(event.ToolArgs, "agent") == c.parentAddress
 		status := c.status
 		c.mu.Unlock()
-		// Tool status is presentation state: coalesce bursts into one write and
-		// one publish per flush interval while keeping tool_calls exact.
 		k.status.queue(ctx, c.id, statusUpdate{Status: string(status), Tool: event.ToolLabel, HasTool: true, Increment: 1})
 	case runtime.EventToolEnded:
 		label, status := c.endTool(event.ToolCallID)
@@ -323,9 +307,6 @@ func (c *child) endTool(callID string) (string, domain.Status) {
 	return c.activeTools[order[len(order)-1]], c.status
 }
 
-// consumeTask acknowledges the spawn task once the child has proven it started a
-// session or a turn. Until then the task stays pending, so a restart can hand it
-// to the replacement process instead of losing the prompt.
 func (k *Kernel) consumeTask(ctx context.Context, c *child) {
 	c.mu.Lock()
 	seq := c.taskSeq
@@ -366,15 +347,8 @@ func (k *Kernel) settle(ctx context.Context, c *child, aborted bool) {
 
 	closing, closingTruncated := k.capNotice(c.id+"-closing", closing)
 	diagnostic, diagnosticTruncated := k.capNotice(c.id+"-diagnostic", diagnostic)
-	// When the child's last action was a message to its parent, the parent has
-	// already seen the result. A completed settlement would only repeat it, so
-	// it is suppressed; failures and aborts still notify because the message
-	// does not explain them.
 	notify := !omit || reason != domain.StopCompleted
 
-	// Fold any coalesced tool delta into the turn-end transaction. Applying the
-	// pending update first keeps tool_calls exact, and SetAgentTurnEnded clears
-	// current_tool, so a late flush can never resurrect the running label.
 	pending, hasPending := k.status.takeForSettle(c.id)
 	now := k.nowMS()
 	err := k.tx(ctx, func(q *storedb.Queries) error {
@@ -437,10 +411,6 @@ func (k *Kernel) notifyParent(ctx context.Context, row storedb.Agent, reason dom
 	}
 }
 
-// capNotice bounds text that the kernel delivers to a parent or stores as a
-// last error. The full text is spilled, so the notice names the file that
-// still has all of it. Callers pass the capped text on so one oversized
-// closing message does not cost a token flood or a second spill.
 func (k *Kernel) capNotice(label, text string) (string, bool) {
 	if len(text) <= noticeCapBytes {
 		return text, false
@@ -453,8 +423,6 @@ func (k *Kernel) capNotice(label, text string) (string, bool) {
 	return capped.Text, capped.Truncated
 }
 
-// truncateNotice is the no-spill fallback: it keeps a 4 KiB head on a newline
-// boundary and says how much was dropped.
 func truncateNotice(text string) string {
 	head := strings.ToValidUTF8(text[:noticeCapBytes], "")
 	if end := strings.LastIndexByte(head, '\n'); end > 0 {
@@ -463,7 +431,6 @@ func truncateNotice(text string) string {
 	return fmt.Sprintf("%s\n\n[truncated: %d of %d bytes; the rest was dropped]", head, len(head), len(text))
 }
 
-// stopChild ends a live process; resume marks working agents for revival when the team resumes.
 func (k *Kernel) stopChild(ctx context.Context, c *child, resume bool) {
 	c.mu.Lock()
 	if c.stopping {
@@ -502,10 +469,8 @@ func (k *Kernel) onExit(ctx context.Context, c *child, event runtime.Event) {
 	crashed := !intentional && working
 	detail, detailTruncated := k.capNotice(c.id+"-diagnostic", exitDetail(event))
 	now := k.nowMS()
-	// Fold the last coalesced tool label and tool_calls delta into the exit
-	// transaction, then overwrite both with the stopped state.
 	pending, hasPending := k.status.takeForSettle(c.id)
-	pending.HasTool = false // stopping clears the label below
+	pending.HasTool = false
 	var row storedb.Agent
 	err := k.tx(ctx, func(q *storedb.Queries) error {
 		if hasPending {
@@ -562,15 +527,12 @@ func exitDetail(event runtime.Event) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// resumeTeam revives agents that were working when their processes stopped.
 func (k *Kernel) resumeTeam(ctx context.Context) {
 	rows, err := k.store.Q().ListResumePending(ctx, k.team)
 	if err != nil {
 		k.log.Warn("list resume pending", "err", err)
 		return
 	}
-	// One query resolves every agent's last interrupted wait instead of one per
-	// resumed agent.
 	interrupted, err := k.store.Q().ListInterruptedWaits(ctx, k.team)
 	if err != nil {
 		k.log.Warn("list interrupted waits", "err", err)
@@ -583,9 +545,6 @@ func (k *Kernel) resumeTeam(ctx context.Context) {
 		if row.SessionFile != "" {
 			at, ok := lastInterrupted[row.ID]
 			waitInterrupted := ok && at >= row.StartedAt
-			// An interrupted wait means no turn was in flight, so the child has
-			// nothing to finish. A notice records the restart without starting a
-			// turn; the next message revives the child and it sees the notice then.
 			kind := kindSystem
 			if waitInterrupted {
 				kind = kindNotice
@@ -599,7 +558,6 @@ func (k *Kernel) resumeTeam(ctx context.Context) {
 	}
 }
 
-// pendingTask returns the spawn task that has not been consumed yet, if any.
 func (k *Kernel) pendingTask(ctx context.Context, id string) (*storedb.Inbox, error) {
 	pending, err := k.store.Q().ListPendingInbox(ctx, id)
 	if err != nil {

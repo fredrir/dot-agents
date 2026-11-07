@@ -12,8 +12,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
-// maxEditFileBytes bounds the whole-file read and diff. Larger files are
-// rejected instead of risking an out-of-memory failure.
 const maxEditFileBytes = 16 << 20
 
 type edit struct{ ws Workspace }

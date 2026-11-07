@@ -16,18 +16,12 @@ import (
 const (
 	defaultReadLimit = 2000
 	binarySniffBytes = 8000
-	// maxReadLineBytes bounds one line's allocation. Longer lines are cut for
-	// output and the rest is drained without being retained.
 	maxReadLineBytes = 1 << 20
-	// maxReadBytes bounds how much of a file a single read scans. Without it a
-	// huge file would be read to count lines for the "of N" footer.
 	maxReadBytes   = 16 << 20
 	readBufferSize = 64 << 10
-	// readCtxInterval is how many lines may be counted between context checks.
 	readCtxInterval = 256
 )
 
-// errReadLimit reports that the scan budget was exhausted mid-file.
 var errReadLimit = errors.New("read byte limit reached")
 
 type read struct{ ws Workspace }
@@ -82,8 +76,6 @@ func (t read) Run(ctx context.Context, raw json.RawMessage) Result {
 func (t read) numbered(ctx context.Context, reader *bufio.Reader, path string, offset, limit int) Result {
 	var out strings.Builder
 	total, shown := 0, 0
-	// One extra byte distinguishes a file of exactly maxReadBytes from a
-	// larger one without scanning beyond the budget.
 	lines := &lineReader{ctx: ctx, reader: reader, remaining: maxReadBytes + 1}
 	capped := false
 	for shown < limit {
@@ -159,25 +151,18 @@ func readFailure(ctx context.Context, err error, path string) Result {
 	return pathFailure(err, "file", path)
 }
 
-// lineReader reads newline-terminated lines with bounded memory. The scan
-// budget is shared across calls so a huge file cannot be read without limit.
 type lineReader struct {
 	ctx       context.Context
 	reader    *bufio.Reader
 	remaining int
 }
 
-// next returns one line, including its newline, retaining at most max bytes.
-// consumed is the number of bytes removed from the stream; the rest of an
-// overlong line is drained but not retained. io.EOF means a clean end of file,
-// and errReadLimit means the scan budget was reached first.
 func (l *lineReader) next(max int) (line []byte, consumed int, err error) {
 	for {
 		if err := l.ctx.Err(); err != nil {
 			return line, consumed, err
 		}
 		if l.remaining <= 0 {
-			// A file that ends exactly on the budget is complete, not capped.
 			if _, err := l.reader.Peek(1); errors.Is(err, io.EOF) {
 				return nil, 0, io.EOF
 			}

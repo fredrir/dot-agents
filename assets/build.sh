@@ -1,6 +1,4 @@
 #!/usr/bin/env sh
-# Regenerate PNG assets from the committed SVGs.
-# Requires: rsvg-convert, ImageMagick 7 (magick), xmllint.
 set -eu
 cd "$(dirname "$0")"
 

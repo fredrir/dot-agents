@@ -39,8 +39,6 @@ type Route struct {
 
 type Root struct {
 	Route
-	// Token must match the kernel's root token. It travels in a request header
-	// so the attach payload never carries the secret.
 	Token string
 }
 
@@ -92,7 +90,6 @@ func attached(rpc RPC, msg *v1.AttachResponse) (*Member, agent.Attachment) {
 	}
 }
 
-// wrap marks fenced leases as lost so agents stop instead of retrying.
 func wrap(err error) error {
 	if err == nil {
 		return nil

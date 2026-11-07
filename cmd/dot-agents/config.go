@@ -18,8 +18,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/prefs"
 )
 
-// configCmd inspects and creates the configuration dot-agents itself reads.
-// Unlike the rest of the CLI it never opens the store.
 type configCmd struct {
 	Path    configPathCmd    `cmd:"" help:"Print the resolved configuration path and format."`
 	Check   configCheckCmd   `cmd:"" help:"Validate configuration and print it without API keys."`
@@ -27,9 +25,6 @@ type configCmd struct {
 	Example configExampleCmd `cmd:"" help:"Print the example Lua configuration."`
 }
 
-// configFlag is the --config option shared by the config subcommands that read
-// or write a file. It has the same meaning and precedence as the TUI flag:
-// explicit --config, then DOT_AGENTS_CONFIG, then the default location.
 type configFlag struct {
 	Config string `help:"Configuration file to use." type:"path" placeholder:"PATH"`
 }
@@ -51,7 +46,6 @@ func (c *configPathCmd) Run(env) error {
 	return nil
 }
 
-// pathReport is the machine-readable form of "config path".
 type pathReport struct {
 	Path   string `json:"path"`
 	Format string `json:"format"`
@@ -62,8 +56,6 @@ type configCheckCmd struct {
 	JSON bool `help:"Print a machine-readable report; literal API keys stay masked."`
 }
 
-// errInvalidConfig is returned after a --json report so the exit status is 1
-// without printing the details twice.
 var errInvalidConfig = errors.New("configuration is invalid")
 
 func (c *configCheckCmd) Run(env) error {
@@ -106,8 +98,6 @@ func missingConfigError(path string) error {
 	return fmt.Errorf("no configuration found at %s (run \"dot-agents config init\")", path)
 }
 
-// checkSource validates a loaded configuration and cross-checks the subagent
-// defaults. Problems are fatal; warnings are printed but keep the exit status 0.
 func checkSource(source configsource.Source) (warnings []string, problems []error) {
 	if source.Missing {
 		return nil, []error{missingConfigError(source.Path)}
@@ -131,15 +121,6 @@ func checkSource(source configsource.Source) (warnings []string, problems []erro
 	return warnings, problems
 }
 
-// validateSubagents cross-checks subagents.defaultModel/defaultThinking against
-// the provider catalogue and the model's advertised thinking levels.
-//
-// An unknown defaultModel is an error: a fresh subagent cannot start with a
-// model the file does not define. A thinking level the effective model does not
-// advertise is a warning, because the agent loop drops unsupported effort and
-// runs the model with reasoning disabled: valid, but rarely intended. When
-// defaultThinking is empty the top-level thinking is what a fresh subagent
-// inherits, so that is checked instead.
 func validateSubagents(file config.File) (warnings []string, problems []error) {
 	settings, _ := config.Parse(file.Subagents)
 	model := cmp.Or(settings.DefaultModel, file.Model)
@@ -147,7 +128,6 @@ func validateSubagents(file config.File) (warnings []string, problems []error) {
 	if settings.DefaultModel != "" {
 		if _, _, err := file.Lookup(settings.DefaultModel); err != nil {
 			problems = append(problems, fmt.Errorf("subagents/defaultModel: %w", err))
-			// Cross-checking thinking against an unknown model would only add noise.
 			return warnings, problems
 		}
 	}
@@ -156,7 +136,6 @@ func validateSubagents(file config.File) (warnings []string, problems []error) {
 	}
 	_, target, err := file.Lookup(model)
 	if err != nil {
-		// File.Validate already reports an unknown top-level model.
 		return warnings, problems
 	}
 	if slices.Contains(target.Thinking, thinking) {
@@ -176,8 +155,6 @@ func validateSubagents(file config.File) (warnings []string, problems []error) {
 	return warnings, problems
 }
 
-// checkReport is the machine-readable config check. It never carries literal
-// API keys: apiKey repeats the masked spec used by the human output.
 type checkReport struct {
 	Path      string                   `json:"path"`
 	Format    string                   `json:"format"`
@@ -246,9 +223,6 @@ func newCheckProvider(provider config.Provider) checkProvider {
 	return check
 }
 
-// subagentSettings returns the subagents section exactly as written. It is
-// omitted when absent, so the report never invents defaults for fields the file
-// does not set.
 func subagentSettings(file config.File) (json.RawMessage, bool) {
 	raw := strings.TrimSpace(string(file.Subagents))
 	if raw == "" || raw == "null" {
@@ -257,8 +231,6 @@ func subagentSettings(file config.File) (json.RawMessage, bool) {
 	return json.RawMessage(raw), true
 }
 
-// errorMessages splits an errors.Join tree so the JSON report has one entry per
-// problem. Single wrapped errors stay whole and keep their context.
 func errorMessages(err error) []string {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		messages := make([]string, 0, len(joined.Unwrap()))
@@ -280,9 +252,6 @@ func printJSON(value any) error {
 	return nil
 }
 
-// formatConfigCheck renders everything the config check knows, except literal
-// API keys. $ENV and !command specs are shown as written; a literal secret is
-// replaced by <literal>.
 func formatConfigCheck(source configsource.Source) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "path: %s\n", source.Path)
@@ -418,8 +387,6 @@ func (c *configInitCmd) Run(env) error {
 	return nil
 }
 
-// initTargetProblem refuses a target that is not (and does not look like) Lua
-// before --force can replace a JSON configuration with Lua source.
 func initTargetProblem(path string) error {
 	if luaconfig.IsLua(path) {
 		return nil
@@ -433,8 +400,6 @@ func initTargetProblem(path string) error {
 	return nil
 }
 
-// warnInitPrecedence explains which file dot-agents will actually read after
-// creation. DOT_AGENTS_CONFIG is the only case where a new init.lua can lose.
 func warnInitPrecedence(path string) {
 	if explicit := strings.TrimSpace(os.Getenv(config.EnvConfig)); explicit != "" {
 		if filepath.Clean(configsource.Expand(explicit)) != filepath.Clean(path) {
@@ -452,9 +417,6 @@ func warnInitPrecedence(path string) {
 	}
 }
 
-// writeInit writes the example atomically with mode 0600, creating the config
-// directory with 0700. It is deliberately not config.Save: Lua source is not
-// JSON, and an explicit --force replacement must not inherit old permissions.
 func writeInit(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -497,8 +459,6 @@ func writeInit(path string, data []byte) (err error) {
 
 type configExampleCmd struct{}
 
-// config example is built from luaconfig.Example and reads no file, so it has
-// no --config flag: use "config init --config PATH" to write one.
 func (c *configExampleCmd) Run(env) error {
 	if _, err := fmt.Print(luaconfig.Example); err != nil {
 		return err

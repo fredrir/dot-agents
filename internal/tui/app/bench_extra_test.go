@@ -1,11 +1,5 @@
 package app
 
-// Internal benchmarks for persistence paths that are not exported through the
-// app.Model test seams: prompt-history load, the save command the shell
-// schedules after a submit, and the write helper. Draft persistence and the
-// dialog composition benchmarks live in tests/bench because their APIs are
-// public.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -51,8 +45,6 @@ func benchHistoryFile(tb testing.TB, home string, items []string) string {
 	return path
 }
 
-// BenchmarkAppPromptHistoryWrite1000 writes a 1,000-entry history file with the
-// production atomic writer.
 func BenchmarkAppPromptHistoryWrite1000(b *testing.B) {
 	home := b.TempDir()
 	path := filepath.Join(home, promptHistoryFile)
@@ -66,8 +58,6 @@ func BenchmarkAppPromptHistoryWrite1000(b *testing.B) {
 	}
 }
 
-// BenchmarkAppPromptHistorySaveCommand1000 runs the tea.Cmd the shell returns
-// from rememberPrompt, including the generation check and file write.
 func BenchmarkAppPromptHistorySaveCommand1000(b *testing.B) {
 	home := b.TempDir()
 	m := benchHistoryModel(home, benchHistoryItems(1000))
@@ -84,8 +74,6 @@ func BenchmarkAppPromptHistorySaveCommand1000(b *testing.B) {
 	}
 }
 
-// BenchmarkAppPromptHistoryLoad1000 measures loadPromptHistory over a
-// 1,000-entry file, without the rest of app.New.
 func BenchmarkAppPromptHistoryLoad1000(b *testing.B) {
 	home := b.TempDir()
 	items := benchHistoryItems(1000)
@@ -102,8 +90,6 @@ func BenchmarkAppPromptHistoryLoad1000(b *testing.B) {
 	}
 }
 
-// TestBenchAppPromptHistorySmoke exercises write and load once so a normal
-// `go test ./internal/tui/app` catches a broken persistence path.
 func TestBenchAppPromptHistorySmoke(t *testing.T) {
 	home := t.TempDir()
 	items := benchHistoryItems(10)

@@ -2,9 +2,6 @@ package input
 
 import "strings"
 
-// paste inserts pasted text at the cursor as a single undoable edit. Newlines
-// never submit; CRLF/CR are normalized so terminals cannot double-space pasted
-// lines, and bracketed-paste escapes are stripped if a terminal leaks them.
 func (m *Model) paste(content string) {
 	text := normalizePaste(content)
 	if text == "" {
@@ -18,9 +15,6 @@ func (m *Model) paste(content string) {
 	m.area.InsertString(text)
 	value := m.area.Value()
 	if value == before.value {
-		// A control-only paste (escape sequences, NULs) is filtered by the
-		// textarea. It is not an edit: keep redo intact and do not add an
-		// undo step that would restore the same text.
 		return
 	}
 	m.area.SetHeight(m.area.Height())
@@ -33,8 +27,6 @@ func (m *Model) paste(content string) {
 	m.refreshCompletion()
 }
 
-// Bracketed-paste markers are stripped from pasted text. They arrive when a
-// terminal leaks the paste delimiters into the content.
 const (
 	pasteMarkerPrefix = "\x1b[20"
 	pasteMarkerLength = 6
@@ -48,11 +40,6 @@ func normalizePaste(text string) string {
 	return stripPasteMarkers(text)
 }
 
-// stripPasteMarkers removes "\x1b[200~" and "\x1b[201~" in one left-to-right
-// pass. Deleting a marker can join its neighbours into a new one, so the tail
-// is re-checked after every deletion. The result contains neither marker and
-// equals the fixed point of repeated ReplaceAll removal, but stays linear even
-// for adversarially nested input.
 func stripPasteMarkers(text string) string {
 	if !strings.Contains(text, pasteMarkerPrefix) {
 		return text

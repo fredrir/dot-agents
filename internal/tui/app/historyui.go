@@ -1,12 +1,5 @@
 package app
 
-// Searchable prompt history (phase B1).
-//
-// The composer already stores submitted prompts oldest first. The picker shows
-// them newest first, filters with find.FilterHistory and inserts the chosen
-// prompt without sending it. Esc restores the draft that was in the composer
-// when the picker opened.
-
 import (
 	"fmt"
 
@@ -26,19 +19,12 @@ const (
 	b1HistoryFilter      = "filter  "
 )
 
-// historyStash is the draft a prompt-history insertion replaced. It keeps the
-// old draft recoverable after the picker closes, not just while esc can undo
-// the insertion.
 type historyStash struct {
 	key   string
-	text  string // the inserted prompt, unchanged since insertion
-	saved string // the draft it replaced
+	text  string
+	saved string
 }
 
-// historyInserted puts a prompt from the picker in the composer while keeping
-// the draft it replaces. The old draft is persisted right away (and the pending
-// debounced write cancelled) so quitting with the inserted prompt unsent still
-// leaves the previous draft recoverable on the next start.
 func (m *Model) historyInserted(text string) {
 	if current := m.input.Value(); current != text {
 		m.historyDraft = &historyStash{key: m.Recipient(), text: text, saved: current}
@@ -48,7 +34,6 @@ func (m *Model) historyInserted(text string) {
 	m.saveDraft()
 }
 
-// b1OpenHistory opens the prompt history picker above the composer.
 func (m *Model) b1OpenHistory() tea.Cmd {
 	if m.modal() != nil {
 		return nil
@@ -61,12 +46,11 @@ func (m *Model) b1OpenHistory() tea.Cmd {
 	return m.pushModal(modal)
 }
 
-// b1HistoryModal is the filtering list of submitted prompts.
 type b1HistoryModal struct {
-	items    []string // oldest first, as stored by the composer
+	items    []string
 	draft    string
 	query    string
-	matches  []int // indices into items, newest first
+	matches  []int
 	selected int
 	offset   int
 }
@@ -179,7 +163,6 @@ func (h *b1HistoryModal) move(delta int) {
 	h.selected = (h.selected + delta + len(h.matches)) % len(h.matches)
 }
 
-// b1Window keeps the selected row inside the visible list.
 func (h *b1HistoryModal) b1Window(rows int) {
 	if rows <= 0 {
 		return

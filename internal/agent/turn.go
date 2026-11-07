@@ -13,8 +13,6 @@ import (
 
 const (
 	abortedResult = "aborted by the user"
-	// defaultReadOnlyWorkers bounds how many read-only calls of one reply run at
-	// once when Options.ReadOnlyWorkers is zero.
 	defaultReadOnlyWorkers = 4
 )
 
@@ -97,10 +95,6 @@ func (a *Agent) steps(ctx context.Context) (bool, error) {
 
 func stopped(ctx context.Context) bool { return ctx.Err() != nil }
 
-// readOnlyBatch reports whether a reply's calls may run at once: every call is
-// read-only and none is wait_agent, which blocks until another agent or the user
-// acts. Mixed, mutating, delegating and unknown batches keep the sequential path,
-// so approvals and dialogs also stay in call order.
 func readOnlyBatch(calls []llm.Part) bool {
 	if len(calls) < 2 {
 		return false
@@ -113,12 +107,6 @@ func readOnlyBatch(calls []llm.Part) bool {
 	return true
 }
 
-// runReadOnly runs one reply's read-only calls with at most a.readOnlyWorkers in
-// flight. Results keep the call order: a call that never started because the turn
-// was aborted becomes an aborted result, while a call already running keeps its
-// own result. Tool errors stay per-call results; a kernel error cancels the batch
-// and is returned before anything is committed. Events and the transcript commit
-// happen on the turn goroutine, in call order, once every call finished.
 func (a *Agent) runReadOnly(ctx context.Context, calls []llm.Part) error {
 	results := make([]llm.Message, len(calls))
 	runCtx, cancel := context.WithCancel(ctx)
@@ -183,10 +171,6 @@ func (a *Agent) abortCalls(ctx context.Context, calls []llm.Part) error {
 	return a.commit(ctx, results...)
 }
 
-// pauseRemaining closes out the rest of a reply after the denial brake fired,
-// so every tool call still has a result and the turn can end without the model
-// receiving an orphan call. Read-only calls stop too: the user asked the agent
-// to wait for direction.
 func (a *Agent) pauseRemaining(ctx context.Context, calls []llm.Part) error {
 	if len(calls) == 0 {
 		return nil
@@ -278,9 +262,6 @@ func contextStopError(text string) string {
 	return "context window exhausted after automatic compaction; summarize or start a new conversation: " + text
 }
 
-// requestMessagesLocked builds the model-facing history: an active summary
-// replaces every message before its boundary, then the exact kept messages
-// follow. Full history stays in a.messages for display, rewind and export.
 func (a *Agent) requestMessagesLocked(model llm.Model) []llm.Message {
 	start, compacted := a.compactionStartLocked()
 	messages := requestMessages(a.messages[start:], model.Ref)
@@ -314,7 +295,6 @@ func (a *Agent) stream(ctx context.Context, model llm.Model, req llm.Request) ll
 	return reply
 }
 
-// label names each tool call for display and drops calls from replies that never finished.
 func (a *Agent) label(reply llm.Message) llm.Message {
 	unfinished := reply.StopReason == llm.StopAborted || reply.StopReason == llm.StopError
 	parts := make([]llm.Part, 0, len(reply.Parts))
@@ -331,7 +311,6 @@ func (a *Agent) label(reply llm.Message) llm.Message {
 	return reply
 }
 
-// requestMessages keeps what the model may see: no empty or failed replies, and thinking only from the model replaying it.
 func requestMessages(history []llm.Message, ref string) []llm.Message {
 	out := make([]llm.Message, 0, len(history))
 	for _, message := range history {

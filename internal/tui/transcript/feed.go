@@ -8,7 +8,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/protocol"
 )
 
-// Feed turns committed messages and live stream deltas into display blocks.
 type Feed struct {
 	blocks  []Block
 	tools   map[string]*Tool
@@ -18,7 +17,6 @@ type Feed struct {
 
 func NewFeed() *Feed { return &Feed{tools: map[string]*Tool{}, live: map[int]Block{}} }
 
-// Blocks lists committed and live blocks, then queued input, which always renders last.
 func (f *Feed) Blocks() []Block {
 	if len(f.pending) == 0 {
 		return f.blocks
@@ -55,9 +53,6 @@ func (f *Feed) Commit(message llm.Message) {
 	}
 }
 
-// Append adds an already committed block at the end of the feed. Live
-// streamed blocks and queued input are left untouched. The app uses it for
-// blocks it builds itself, such as direct shell commands.
 func (f *Feed) Append(block Block) {
 	if block == nil {
 		return
@@ -65,9 +60,6 @@ func (f *Feed) Append(block Block) {
 	f.blocks = append(f.blocks, block)
 }
 
-// AppendTool appends a finished tool block for output the app produced
-// outside the agent loop, such as a direct "!command" shell run, and returns
-// it. The tool is never running and can be toggled/opened like any other.
 func (f *Feed) AppendTool(name, label, output, summary string, failed bool) *Tool {
 	tool := &Tool{Name: name, Label: label, Output: output, Summary: summary, Failed: failed}
 	f.Append(tool)
@@ -91,9 +83,6 @@ func (f *Feed) commitUser(message llm.Message) {
 	}
 }
 
-// attachmentsOf collects images and other named non-text parts of a user
-// message for display. The URL (which may be a data URL) stays out of the
-// rendered transcript. Assistant images are ignored by commitAssistant.
 func attachmentsOf(message llm.Message) []Attachment {
 	var out []Attachment
 	for _, part := range message.Parts {
@@ -116,7 +105,6 @@ func attachmentsOf(message llm.Message) []Attachment {
 	return out
 }
 
-// dataURLSize approximates the decoded byte size of a base64 data URL.
 func dataURLSize(url string) int64 {
 	if !strings.HasPrefix(url, "data:") {
 		return 0
@@ -164,7 +152,6 @@ func (f *Feed) commitAssistant(message llm.Message, live liveState) {
 			f.blocks = append(f.blocks, tool)
 		case llm.PartToolResult:
 		case llm.PartImage:
-			// Images are input-only; an assistant image adds no transcript block.
 		}
 	}
 	switch message.StopReason {
@@ -178,7 +165,6 @@ func (f *Feed) commitAssistant(message llm.Message, live liveState) {
 	}
 }
 
-// Settle stops spinners left behind by an interrupted turn.
 func (f *Feed) Settle() {
 	f.dropLive()
 	for _, tool := range f.tools {
@@ -223,26 +209,17 @@ func (f *Feed) addLive(index int, block Block) {
 	f.blocks = append(f.blocks, block)
 }
 
-// liveThinking is the state of one streamed thinking block that survives the
-// swap to its committed counterpart: how long it streamed and the user's
-// per-block expand override.
 type liveThinking struct {
 	took time.Duration
 	open *bool
 }
 
-// liveState is the per-block state streamed blocks hand over to their committed
-// counterparts.
 type liveState struct {
 	thinking  []liveThinking
 	tools     map[string]*bool
 	anonymous []*bool
 }
 
-// toolOpen returns the expand override streamed for the tool call with id. A
-// call ID match wins; streamed calls without an ID fall back to stream order.
-// The override is copied so the committed block does not alias the discarded
-// live block. A live tool with no committed counterpart is simply left behind.
 func (l *liveState) toolOpen(id string) *bool {
 	if id != "" {
 		if open, ok := l.tools[id]; ok {
@@ -265,11 +242,6 @@ func copyOpen(open *bool) *bool {
 	return &copied
 }
 
-// dropLive removes streamed blocks before their committed message replaces
-// them. It returns the streamed thinking blocks in display order (the same
-// order their committed counterparts appear in), keeping durations and expand
-// overrides aligned with the blocks that replace them, plus the expand
-// overrides of streamed tool calls by call ID (or stream order when unnamed).
 func (f *Feed) dropLive() liveState {
 	if len(f.live) == 0 {
 		return liveState{}
@@ -288,7 +260,6 @@ func (f *Feed) dropLive() liveState {
 			if streamed.ID == "" {
 				state.anonymous = append(state.anonymous, streamed.Open)
 			} else {
-				// Duplicate IDs should not happen; last one wins, matching f.tools.
 				state.tools[streamed.ID] = streamed.Open
 			}
 		}
@@ -318,7 +289,6 @@ func (f *Feed) unqueue(text string) {
 	}
 }
 
-// Unqueue drops pending input that the agent handed back, such as after an abort.
 func (f *Feed) Unqueue(texts []string) {
 	for _, text := range texts {
 		f.unqueue(text)

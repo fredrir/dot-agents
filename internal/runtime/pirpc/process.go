@@ -42,12 +42,6 @@ type process struct {
 	events         chan runtime.Event
 	forwardDialogs bool
 
-	// ready closes once Start published proc or recorded why starting the child
-	// failed. handle runs on the child's stdout reader goroutine, which
-	// subprocess.Start launches before returning, so a dialog can be answered
-	// before Start reaches its own assignment of proc. The reader must therefore
-	// never touch proc before ready is closed, and startErr is only read after
-	// that same close.
 	ready    chan struct{}
 	startErr error
 }
@@ -109,14 +103,11 @@ func (p *process) AnswerDialog(requestID string, answer runtime.Answer) error {
 
 func (p *process) Stop(ctx context.Context) error {
 	if p.await() != nil {
-		// Start already failed and reported the error; there is no process to stop.
 		return nil //nolint:nilerr // a child that never started has nothing to stop
 	}
 	return p.proc.Stop(ctx)
 }
 
-// await blocks until Start has published the child process and reports the
-// startup error, if the child never started.
 func (p *process) await() error {
 	<-p.ready
 	return p.startErr
@@ -136,7 +127,6 @@ func (p *process) wait() {
 	close(p.events)
 }
 
-// peekType reads the leading "type" field without decoding, skipping the streaming deltas that dominate stdout.
 func peekType(line []byte) (string, bool) {
 	const prefix = `{"type":"`
 	if !bytes.HasPrefix(line, []byte(prefix)) {
@@ -223,7 +213,6 @@ type dialogRequest struct {
 	Timeout     int64    `json:"timeout"`
 }
 
-// onDialog forwards blocking dialogs to the kernel, or cancels them when this process must not ask anyone.
 func (p *process) onDialog(line []byte) {
 	var request dialogRequest
 	if json.Unmarshal(line, &request) != nil || !dialogMethods[request.Method] {

@@ -9,10 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/store"
 )
 
-// transcriptHost implements the optional agent.CompactionStore hook so the
-// standalone root persists summary boundaries next to the append-only
-// transcript. Children use client.Member, which has no store; they compact in
-// memory and rebuild from the full transcript after a restart.
 var _ agent.CompactionStore = transcriptHost{}
 
 func (h transcriptHost) SaveCompaction(ctx context.Context, session string, record agent.CompactionRecord) error {

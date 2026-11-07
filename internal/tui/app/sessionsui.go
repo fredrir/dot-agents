@@ -1,10 +1,5 @@
 package app
 
-// Session browser: /sessions and the sessions keybinding open a paginated,
-// searchable conversation list backed by the store's conversation queries.
-// The modal owns its interaction; this file only loads pages, applies renames
-// and hands the selected id to m.open.
-
 import (
 	"strings"
 	"time"
@@ -33,9 +28,6 @@ func init() {
 	})
 }
 
-// b2SessionsBrowser adapts the sessions package to the app registry. It
-// namespaces "open" and suppresses the notifications that already come with a
-// loader command, so no other feature's overlay handler can see them.
 type b2SessionsBrowser struct {
 	list *sessions.Model
 }
@@ -56,8 +48,6 @@ func (b *b2SessionsBrowser) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	case sessions.EventOpen:
 		event.Kind = "sessions-open"
 	case sessions.EventRename, sessions.EventSearch, sessions.EventFilter, sessions.EventPage:
-		// The browser already returns the loader/renamer command for these; the
-		// event is informational and must not reach a generic registry handler.
 		event.Kind = ""
 	}
 	return event, cmd, handled
@@ -113,8 +103,6 @@ func (m *Model) openSessionsBrowser() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// loadSessionsPage translates the browser query into the paginated store
-// query and returns one message with the rows, total and project filters.
 func (m *Model) loadSessionsPage(browser *b2SessionsBrowser, query sessions.Query) tea.Cmd {
 	store, ctx := m.store(), m.ctx
 	if store == nil {
@@ -158,8 +146,6 @@ func (m *Model) loadSessionsPage(browser *b2SessionsBrowser, query sessions.Quer
 	}
 }
 
-// b2ConversationPreview prefers the stored summary, then the typed opener and
-// finally the first assistant reply.
 func b2ConversationPreview(row storedb.ListConversationsPageRow) string {
 	if text := b3OneLine(row.Summary); text != "" {
 		return text
@@ -220,7 +206,6 @@ func (m *Model) onSessionsRenamed(msg b2SessionsRenamedMsg) tea.Cmd {
 	return m.notify("conversation renamed", toastInfo)
 }
 
-// onSessionsOpen dismisses the browser and resumes the chosen conversation.
 func (m *Model) onSessionsOpen(event overlay.Event) tea.Cmd {
 	if strings.TrimSpace(event.Value) == "" {
 		return nil

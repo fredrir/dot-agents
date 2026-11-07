@@ -11,28 +11,16 @@ import (
 )
 
 const (
-	// completionLimit is the number of candidates offered at a time.
 	completionLimit = 8
-	// completionMatchLimit bounds how many directory matches one scan
-	// collects before ranking them. A scan of a huge directory can therefore
-	// stop early while still choosing the best eight names it has seen.
 	completionMatchLimit = 32
 )
 
-// Completion is one file-path completion candidate.
-//
-// Path is the text inserted in place of the token (including any '@' or '~/'
-// prefix). Name is the display name; directories end in '/'. IsDir reports
-// whether the candidate is a directory.
 type Completion struct {
 	Path  string
 	Name  string
 	IsDir bool
 }
 
-// completionState remembers the token under the cursor and its candidates.
-// Offsets are byte offsets into the composer value; the token may extend past
-// the cursor, and accepting a candidate replaces all of it.
 type completionState struct {
 	open       bool
 	tokenStart int
@@ -44,16 +32,6 @@ type completionState struct {
 	appliedEnd int
 }
 
-// lineIndex caches the composer value and the byte bounds of the logical line
-// the cursor was last on. Completion therefore costs O(current line) per
-// cursor movement instead of converting the whole value to runes and splitting
-// it into lines.
-//
-// The value is only refreshed by mutation paths that already materialize it
-// (key edits, paste, SetValue), so completion adds no full reads. The line
-// bounds survive within-line edits and cursor moves on the same line; a row
-// change or a programmatic replacement drops them, and the next query rescans
-// from the start of the value without allocating.
 type lineIndex struct {
 	value   string
 	valid   bool
@@ -62,8 +40,6 @@ type lineIndex struct {
 	start   int
 }
 
-// SetCwd sets the base directory used for relative path completion and drops
-// cached listings, so setting the same directory again forces a fresh read.
 func (m *Model) SetCwd(dir string) {
 	if dir != m.cwd {
 		m.comp = completionState{}
@@ -74,13 +50,8 @@ func (m *Model) SetCwd(dir string) {
 	}
 }
 
-// Cwd reports the completion base directory.
 func (m *Model) Cwd() string { return m.cwd }
 
-// Completions returns up to eight candidates for the token under the cursor.
-// Candidates are files and directories whose name starts with the token's
-// basename. Hidden entries are only offered when the basename starts with '.',
-// and non-path tokens (bare words, URLs, user@host addresses) have none.
 func (m *Model) Completions() []Completion {
 	if m.comp.open {
 		return copyCompletions(m.comp.matches)
@@ -92,17 +63,10 @@ func (m *Model) Completions() []Completion {
 	return copyCompletions(matches)
 }
 
-// CompletionOpen reports whether path completion is active. It opens while
-// editing a path-like token that has candidates, and closes on space, newline,
-// escape, a non-path edit or when nothing matches.
 func (m *Model) CompletionOpen() bool { return m.comp.open }
 
-// CloseCompletion dismisses the completion state.
 func (m *Model) CloseCompletion() { m.comp = completionState{} }
 
-// AcceptCompletion replaces the token under the cursor with
-// Completions()[index]. A directory candidate stays open at the next level; a
-// file candidate closes the state. It reports whether index was valid.
 func (m *Model) AcceptCompletion(index int) bool {
 	start, end, matches := m.completionSelection()
 	if index < 0 || index >= len(matches) {
@@ -113,12 +77,6 @@ func (m *Model) AcceptCompletion(index int) bool {
 	return m.finishSingle(candidate)
 }
 
-// Complete applies the longest common prefix of the current candidates. When
-// no further prefix can be added and several candidates share the token, it
-// applies them one at a time, cycling on repeated tab presses.
-//
-// The whole token under the cursor is replaced, not just the part before it,
-// so completing in the middle of a token never leaves a duplicate suffix.
 func (m *Model) Complete() bool {
 	if m.comp.open && m.comp.cycling && len(m.comp.matches) > 0 {
 		if offset, ok := m.cursorByte(); ok && offset == m.comp.appliedEnd {
@@ -173,8 +131,6 @@ func (m *Model) cycleCompletion() bool {
 	return true
 }
 
-// finishSingle leaves directories open for the next path segment and closes
-// file completions.
 func (m *Model) finishSingle(candidate Completion) bool {
 	if candidate.IsDir {
 		m.refreshCompletion()
@@ -184,8 +140,6 @@ func (m *Model) finishSingle(candidate Completion) bool {
 	return true
 }
 
-// completionSelection returns the range to replace and the candidate list for
-// the current state, falling back to a fresh scan.
 func (m *Model) completionSelection() (start, end int, matches []Completion) {
 	if m.comp.open && len(m.comp.matches) > 0 {
 		end := m.comp.tokenEnd
@@ -201,7 +155,6 @@ func (m *Model) completionSelection() (start, end int, matches []Completion) {
 	return start, end, matches
 }
 
-// refreshCompletion recomputes the state after an edit or cursor movement.
 func (m *Model) refreshCompletion() {
 	start, end, token, matches, ok := m.computeCompletion()
 	if !ok || len(matches) == 0 {
@@ -216,17 +169,6 @@ func (m *Model) refreshCompletion() {
 	m.comp = completionState{open: true, tokenStart: start, tokenEnd: end, token: token, matches: matches}
 }
 
-// computeCompletion parses the token under the cursor. start and end are byte
-// offsets of the whole token in the composer value: the token can continue
-// past the cursor, and accepting a candidate replaces all of it. ok reports
-// whether the token is path-like, even when the directory has no matches or
-// cannot be read.
-//
-// Token extraction only touches the current line, using the cached line bounds
-// (see lineIndex). Nothing here touches the filesystem until the token and cwd
-// differ from the memoized query; directory listings are then served from a
-// bounded TTL cache. Only a token that needs a new directory or an expired
-// entry reads from disk, and only symlinks matching the prefix are stat'ed.
 func (m *Model) computeCompletion() (start, end int, token string, matches []Completion, ok bool) {
 	_, lineStart, lineEnd, valid := m.cursorLine()
 	if !valid {
@@ -266,11 +208,6 @@ func (m *Model) computeCompletion() (start, end int, token string, matches []Com
 	return start, end, token, scanned, true
 }
 
-// pathToken reports whether a token should be completed as a filesystem path.
-// A leading '@' opts in explicitly and is kept in the inserted text; other
-// tokens must look like paths: a slash (including "./", "../" and absolute
-// paths) or a bare "~". Bare words are left alone, and URLs plus user@host
-// forms are rejected so typing an address never opens completion.
 func pathToken(token string) bool {
 	if token == "" || strings.Contains(token, "://") {
 		return false
@@ -288,9 +225,6 @@ func pathToken(token string) bool {
 	return slash >= 0 || token == "~" || strings.HasPrefix(token, `~\`) || strings.HasPrefix(token, `~\`)
 }
 
-// scanCompletion resolves the token's directory and ranks the matching
-// entries. The token is already known to be path-like, so a failure to read
-// the directory is simply an empty candidate list.
 func (m *Model) scanCompletion(cwd, token string) []Completion {
 	raw := token
 	at := strings.HasPrefix(raw, "@")
@@ -320,7 +254,6 @@ func (m *Model) scanCompletion(cwd, token string) []Completion {
 			scanDir = home
 		}
 	case strings.HasPrefix(raw, "~"):
-		// ~user[/...]: complete below the named user's home directory.
 		separator := strings.IndexAny(raw, `/\`)
 		if separator < 0 {
 			return nil
@@ -370,17 +303,12 @@ func (m *Model) scanCompletion(cwd, token string) []Completion {
 	return matches
 }
 
-// rankedCompletion carries the sort key of a candidate while the best eight
-// are collected, so no full listing is sorted and no path string is built per
-// entry.
 type rankedCompletion struct {
 	lower   string
 	display string
 	isDir   bool
 }
 
-// insertCompletion keeps ranked ordered case-insensitively by display name and
-// bounded to completionLimit entries.
 func insertCompletion(ranked []rankedCompletion, name string, isDir bool) []rankedCompletion {
 	display := name
 	if isDir {
@@ -405,8 +333,6 @@ func insertCompletion(ranked []rankedCompletion, name string, isDir bool) []rank
 	return ranked
 }
 
-// workingDir returns the completion base directory, resolving and caching the
-// process cwd for models that were not created by New.
 func (m *Model) workingDir() string {
 	if m.cwd == "" {
 		cwd, err := os.Getwd()
@@ -418,16 +344,10 @@ func (m *Model) workingDir() string {
 	return m.cwd
 }
 
-// fromSlash normalizes both slash kinds for filepath.Join: a tilde path is
-// typed by the user, and Windows accepts "\\" while Unix configs commonly use
-// "/". It must stay separate from filepath.FromSlash, which only maps "/" to
-// the platform separator.
 func fromSlash(path string) string {
 	return filepath.FromSlash(strings.ReplaceAll(path, `\`, "/"))
 }
 
-// homeDir resolves the home directory on first use and caches it. A failure is
-// not cached, so a later attempt can still succeed.
 func (m *Model) homeDir() string {
 	if !m.homeSet {
 		home, err := os.UserHomeDir()
@@ -439,8 +359,6 @@ func (m *Model) homeDir() string {
 	return m.home
 }
 
-// completionCache returns the model's directory cache, creating it for models
-// that were not built by New.
 func (m *Model) completionCache() *dirCache {
 	if m.compCache == nil {
 		m.compCache = newDirCache()
@@ -470,10 +388,6 @@ func longestCommonPrefix(matches []Completion) string {
 	return prefix
 }
 
-// replaceToken replaces the byte range [start,end) of the composer value as
-// one undoable edit and places the cursor after the replacement. Accepting a
-// completion therefore costs one SetValue instead of rebuilding the whole
-// value twice around a rune conversion.
 func (m *Model) replaceToken(start, end int, replacement string) {
 	row, lineStart, _, ok := m.cursorLine()
 	value := m.line.value
@@ -486,29 +400,18 @@ func (m *Model) replaceToken(start, end int, replacement string) {
 		m.area.MoveToEnd()
 		m.setCursorOffset(utf8.RuneCountInString(next[:start]) + utf8.RuneCountInString(replacement))
 	} else {
-		// The replacement sits inside the current line and contains no
-		// newline, so the line keeps its start and only the cursor moves.
 		col := utf8.RuneCountInString(next[lineStart:start]) + utf8.RuneCountInString(replacement)
 		m.setCursorRowColumn(row, col)
 	}
-	// SetValue sanitizes input, so a candidate name carrying control
-	// characters can make the stored value differ from next; only trust the
-	// known line bounds when it did not.
 	if actual := m.area.Value(); actual == next && !strings.ContainsRune(replacement, '\n') && ok && start >= lineStart {
 		m.line = lineIndex{value: next, valid: true, bounded: true, row: row, start: lineStart}
 	}
 	m.pushUndo(before)
 	m.redo = nil
 	m.lastKind = editNone
-	// Completion is an edit, not a new draft: keep the saved pre-history
-	// draft so Down still restores it while browsing history.
 	m.keepBrowsing()
 }
 
-// invalidateLine drops the cached value and line bounds together with the
-// memoized query. The memo's token is a substring of the old value, so keeping
-// it after a programmatic replacement would retain that value; the next query
-// rescans instead.
 func (m *Model) invalidateLine() {
 	m.line = lineIndex{}
 	if m.compCache != nil {
@@ -516,10 +419,6 @@ func (m *Model) invalidateLine() {
 	}
 }
 
-// noteEditValue records the value a text edit already materialized. The line
-// bounds survive an edit that started at the cursor and stayed on the same
-// row (the common typing case); anything else drops them so the next query
-// rescans from the value start without allocating.
 func (m *Model) noteEditValue(value string, oldRow int, hadSelection bool) {
 	line := &m.line
 	keep := line.valid && line.bounded && !hadSelection && line.row == oldRow && m.area.Line() == oldRow
@@ -529,8 +428,6 @@ func (m *Model) noteEditValue(value string, oldRow int, hadSelection bool) {
 	}
 }
 
-// cursorLine returns the logical row and byte bounds of the line under the
-// cursor, refreshing the cached value if a mutation path did not.
 func (m *Model) cursorLine() (row, start, end int, ok bool) {
 	line := &m.line
 	if !line.valid {
@@ -559,7 +456,6 @@ func (m *Model) cursorLine() (row, start, end int, ok bool) {
 	return row, line.start, lineEndOf(line.value, line.start), true
 }
 
-// cursorByte returns the cursor's byte offset in the value.
 func (m *Model) cursorByte() (int, bool) {
 	_, start, end, ok := m.cursorLine()
 	if !ok {
@@ -568,8 +464,6 @@ func (m *Model) cursorByte() (int, bool) {
 	return start + runeColumnByte(m.line.value[start:end], m.area.Column()), true
 }
 
-// walkLine moves a line start from one logical row to another without
-// rescanning earlier lines. from must be the byte start of fromRow.
 func walkLine(value string, from, fromRow, toRow int) (int, bool) {
 	switch {
 	case toRow > fromRow:
@@ -603,7 +497,6 @@ func walkLine(value string, from, fromRow, toRow int) (int, bool) {
 	}
 }
 
-// lineStartOf returns the byte offset where row starts, scanning newlines.
 func lineStartOf(value string, row int) (int, bool) {
 	position := 0
 	for range row {
@@ -619,7 +512,6 @@ func lineStartOf(value string, row int) (int, bool) {
 	return position, true
 }
 
-// lineEndOf returns the byte offset just past the line starting at start.
 func lineEndOf(value string, start int) int {
 	if index := strings.IndexByte(value[start:], '\n'); index >= 0 {
 		return start + index
@@ -627,7 +519,6 @@ func lineEndOf(value string, start int) int {
 	return len(value)
 }
 
-// runeColumnByte converts a rune column within line to a byte offset.
 func runeColumnByte(line string, column int) int {
 	position := 0
 	for range column {

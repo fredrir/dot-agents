@@ -1,9 +1,5 @@
 package app
 
-// Settings panel: theme, reading width, display toggles and a keybinding
-// editor. Every change applies immediately through m.setDisplay, which also
-// persists display.json; invalid keymaps never reach the live map.
-
 import (
 	"fmt"
 	"slices"
@@ -42,7 +38,6 @@ const (
 	widthStep          = 4
 	widthFirstStep     = 80
 
-	// settingsStatusSaving is shown until prefsSavedMsg confirms the write.
 	settingsStatusSaving = "saving…"
 	settingsStatusSaved  = "saved"
 )
@@ -67,9 +62,6 @@ func init() {
 	})
 }
 
-// settingsPanel is the centered preferences dialog. It owns an editable copy
-// of the display preferences and the keymap overrides; app handlers validate
-// and apply them.
 type settingsPanel struct {
 	display prefs.Display
 
@@ -98,8 +90,6 @@ type settingsPanel struct {
 	err       string
 	keyErr    string
 	keyStatus string
-	// saving and savingKeys track asynchronous preference writes so the panel
-	// only reports success after prefsSavedMsg arrives.
 	saving     bool
 	savingKeys bool
 }
@@ -125,7 +115,6 @@ func (s *settingsPanel) Title() string {
 	return "Settings"
 }
 
-// openSettingsPanel pushes a fresh panel, or focuses an already open one.
 func (m *Model) openSettingsPanel(row settingsRow) tea.Cmd {
 	if panel := m.settingsPanelInStack(); panel != nil {
 		panel.row = row
@@ -144,9 +133,6 @@ func (m *Model) settingsPanelInStack() *settingsPanel {
 	return nil
 }
 
-// onSettingsDisplay applies a live display change and persists it. The panel
-// reports "saving…" until prefsSavedMsg confirms the write, so it never claims
-// success before the asynchronous save finished.
 func (m *Model) onSettingsDisplay(event overlay.Event) tea.Cmd {
 	display, ok := event.Data.(prefs.Display)
 	if !ok {
@@ -170,9 +156,6 @@ func (m *Model) onSettingsDisplay(event overlay.Event) tea.Cmd {
 	return m.setDisplay(normalized)
 }
 
-// settingsSaveFinished reports the outcome of the asynchronous preference
-// write to the settings panel, if one is still open. The issue added for a
-// failure already tells the user, so the panel shows the error inline too.
 func (m *Model) settingsSaveFinished(err error) {
 	panel := m.settingsPanelInStack()
 	if panel == nil {
@@ -197,8 +180,6 @@ func (m *Model) settingsSaveFinished(err error) {
 	panel.saving, panel.savingKeys = false, false
 }
 
-// onSettingsSaveKeys validates the overrides as a whole before they reach the
-// live keymap. Invalid maps stay in the editor with an aggregate error.
 func (m *Model) onSettingsSaveKeys(event overlay.Event) tea.Cmd {
 	overrides, ok := event.Data.(map[string][]string)
 	if !ok {
@@ -357,7 +338,6 @@ func (s *settingsPanel) click(y int) {
 	}
 }
 
-// adjust handles left/right on the selected row.
 func (s *settingsPanel) adjust(delta int) overlay.Event {
 	switch s.row {
 	case settingsRowTheme:
@@ -377,12 +357,10 @@ func (s *settingsPanel) adjust(delta int) overlay.Event {
 		return s.toggle(s.row)
 	case settingsRowModel, settingsRowKeybindings:
 	case settingsRowCount:
-		// Sentinel; move/click clamp to the last real row.
 	}
 	return overlay.Event{}
 }
 
-// activate handles enter/space on the selected row.
 func (s *settingsPanel) activate() overlay.Event {
 	switch s.row {
 	case settingsRowWidth:
@@ -406,7 +384,6 @@ func (s *settingsPanel) activate() overlay.Event {
 		settingsRowMouse, settingsRowAltScreen, settingsRowScreenReader:
 		return s.adjust(1)
 	case settingsRowCount:
-		// Sentinel; activate is only reached for a real row.
 	}
 	return overlay.Event{}
 }
@@ -488,8 +465,6 @@ func (s *settingsPanel) changed(display prefs.Display) overlay.Event {
 	s.saving = true
 	return overlay.Event{Kind: "settings-display", Data: normalized}
 }
-
-// --- keybindings editor -------------------------------------------------
 
 func (s *settingsPanel) effectiveKeys(action keymap.Action) []string {
 	if keys, ok := s.overrides[string(action)]; ok {
@@ -583,8 +558,6 @@ func (s *settingsPanel) selectedAction() (keymap.Action, bool) {
 	return s.actions[clamp(s.keyRow, 0, len(s.actions)-1)], true
 }
 
-// startKeyCapture arms the selected action. replace starts from an empty
-// binding, while add keeps the current keys and appends the captured one.
 func (s *settingsPanel) startKeyCapture(replace bool) {
 	action, ok := s.selectedAction()
 	if !ok {
@@ -651,8 +624,6 @@ func (s *settingsPanel) saveKeys() overlay.Event {
 	}
 	return overlay.Event{Kind: "settings-save-keys", Data: b2CloneOverrides(s.overrides)}
 }
-
-// --- rendering ----------------------------------------------------------
 
 func (s *settingsPanel) Render(env overlay.Env) []string {
 	if s.keysMode {
@@ -850,8 +821,6 @@ func (s *settingsPanel) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 	return overlay.Cursor{}, false
 }
 
-// settingsTheme returns the dialog theme, falling back to the dark palette for
-// tests that render a modal without an environment.
 func settingsTheme(env overlay.Env) *theme.Theme {
 	if env.Theme != nil {
 		return env.Theme
@@ -859,7 +828,6 @@ func settingsTheme(env overlay.Env) *theme.Theme {
 	return theme.New(true)
 }
 
-// settingsPad pads plain text to width cells, truncating when the label is longer.
 func settingsPad(text string, width int) string {
 	if width <= 0 {
 		return ""

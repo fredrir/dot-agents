@@ -1,14 +1,5 @@
 package app
 
-// Phase B3: propagate smart/plan/auto/normal to the running agent and explain
-// plan restrictions when a tool is refused.
-//
-// The shell owns the visible Mode and already prints it in the composer rule.
-// Once the agent-safety enforcement landed, featureModeHook became the bridge
-// to agent.SetMode; this file registers it. Agent.SetMode also settles pending
-// approvals (auto allows them once, plan denies them), so the mode switch
-// reconciles the permission queue.
-
 import (
 	"strings"
 	"time"
@@ -20,8 +11,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/session"
 )
 
-// b3AgentMode maps the visible mode onto the agent's wire mode. The empty and
-// unknown values fall back to smart, matching the agent and kernel defaults.
 func b3AgentMode(mode Mode) agent.Mode {
 	switch mode {
 	case ModePlan:
@@ -37,8 +26,6 @@ func b3AgentMode(mode Mode) agent.Mode {
 	}
 }
 
-// ReconcileMode reports the agent mode that matches the visible mode. It is
-// exposed for tests and intentionally pure.
 func ReconcileMode(ui Mode, running agent.Mode) agent.Mode {
 	want := b3AgentMode(ui)
 	if running == want {
@@ -56,18 +43,12 @@ func b3ModeHook(m *Model, mode Mode) tea.Cmd {
 	return nil
 }
 
-// applySessionMode propagates the visible mode through the session so the
-// kernel can broadcast it to live native children. A borrowed test session
-// without a kernel falls back to the root agent only.
 func (m *Model) applySessionMode(mode Mode) {
 	if m.session == nil || m.session.Agent == nil {
 		return
 	}
 	agentMode := b3AgentMode(mode)
 	if m.session.Member != nil {
-		// Session.SetMode updates the kernel and the root agent together, so
-		// live children and future children see the same mode. Never bypass it
-		// with Agent.SetMode when a kernel-backed session is attached.
 		if err := m.session.SetMode(string(agentMode)); err != nil {
 			m.addIssue(IssueWarn, "execution mode was not applied", err.Error(), true, nil)
 			return
@@ -75,18 +56,12 @@ func (m *Model) applySessionMode(mode Mode) {
 		m.reconcilePermissions()
 		return
 	}
-	// Borrowed test sessions have no kernel; the root agent is all there is.
 	m.session.Agent.SetMode(agentMode)
 	m.reconcilePermissions()
 }
 
-// sessionMode reports the session's mode, preferring the kernel so a
-// reconnected or resumed team starts in the mode its children already have.
 func (m *Model) sessionMode() (Mode, bool) { return ModeFromSession(m.session) }
 
-// ModeFromSession reports the visible mode for a session. A kernel-backed
-// session reports the team mode so attach picks up the mode its children
-// already have; a borrowed agent-only session reports the root agent's mode.
 func ModeFromSession(s *session.Session) (Mode, bool) {
 	if s == nil || s.Agent == nil {
 		return ModeSmart, false
@@ -109,8 +84,6 @@ func ModeFromSession(s *session.Session) (Mode, bool) {
 	}
 }
 
-// b3EventHook is the single feature event observer. It reconciles the mode,
-// maintains the permission queue and records timeline entries.
 func b3EventHook(m *Model, event agent.Event) tea.Cmd {
 	b3ReconcileAgentMode(m)
 
@@ -121,17 +94,12 @@ func b3EventHook(m *Model, event agent.Event) tea.Cmd {
 	case agent.EventApprovalResolved:
 		cmds = append(cmds, b3PermissionResolved(m, event.Approval, event.Decision, event.Cancelled, event.TimedOut))
 	default:
-		// Only approval events need shell-side work; the rest are recorded by
-		// the event observer or rendered by the feed.
 	}
 	b3TimelineEvent(m, event)
 	cmds = append(cmds, b3PlanBlocked(m, event))
 	return tea.Batch(cmds...)
 }
 
-// b3ReconcileAgentMode keeps the live agent on the mode shown in the UI. The UI
-// is the source of truth; the agent is corrected if a reconnect or a direct
-// agent change left it stale.
 func b3ReconcileAgentMode(m *Model) {
 	if m.session == nil || m.session.Agent == nil {
 		return
@@ -143,8 +111,6 @@ func b3ReconcileAgentMode(m *Model) {
 	m.applySessionMode(m.Mode())
 }
 
-// b3PlanBlocked adds a throttled toast when plan mode produces a synthetic tool
-// result. The timeline entry and transcript result are recorded separately.
 func b3PlanBlocked(m *Model, event agent.Event) tea.Cmd {
 	if event.Kind != agent.EventMessage || event.Message.Role != llm.RoleTool {
 		return nil
@@ -171,8 +137,6 @@ func b3PlanBlocked(m *Model, event agent.Event) tea.Cmd {
 	return nil
 }
 
-// modeWelcomeHint is the one-line explanation shown on the welcome screen for
-// the current execution mode.
 func modeWelcomeHint(mode Mode) string {
 	switch mode {
 	case ModePlan:

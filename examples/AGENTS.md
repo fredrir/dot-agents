@@ -5,11 +5,11 @@ the git root (or home). Put the same file in a project to guide it.
 
 ## Commands
 
-| Task  | Command                   |
-| ----- | ------------------------- |
-| Test  | `bun run test` (Go suite) |
-| Lint  | `bun run lint`            |
-| Build | `bun run build`           |
+| Task | Command |
+| --- | --- |
+| Test | `bun run test` (Go suite) |
+| Lint | `bun run lint` |
+| Build | `bun run build` |
 
 ## Conventions
 

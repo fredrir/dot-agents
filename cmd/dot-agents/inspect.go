@@ -194,9 +194,6 @@ func (c *contextCmd) load(ctx context.Context, q *storedb.Queries) (receiptRepor
 	return report, nil
 }
 
-// decodeReceipt decodes each receipt column on its own. Keying a map by the
-// JSON payload would collapse identical columns (for example two empty arrays)
-// and leave one field undecoded; map iteration must not decide what is valid.
 func decodeReceipt(row storedb.Receipt) (receipt.Breakdown, []receipt.ContextFile, []string, error) {
 	var breakdown receipt.Breakdown
 	if err := json.Unmarshal([]byte(row.Breakdown), &breakdown); err != nil {

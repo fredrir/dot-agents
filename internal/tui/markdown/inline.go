@@ -11,9 +11,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// textFlags select inline styling. The fast streaming renderer intentionally
-// implements only the inline constructs that are cheap and common; a committed
-// block is always re-rendered by glamour.
 type textFlags uint8
 
 const (
@@ -37,9 +34,6 @@ const (
 	baseStyleCount
 )
 
-// ansiStyle caches the escape prefix and suffix for one style. Rendering a
-// single word then costs one concatenation instead of a lipgloss render, which
-// matters because the streaming renderer styles every token in an inline run.
 type ansiStyle struct {
 	prefix string
 	suffix string
@@ -77,9 +71,6 @@ type inlineStyles struct {
 
 func newInlineStyles(t *theme.Theme) inlineStyles {
 	var s inlineStyles
-	// Inline code and links draw from the effective render palette, not the
-	// canonical one: under ANSI/ANSI256 the theme supplies indexed colors and
-	// under NO_COLOR the palette is empty and no foreground/background is set.
 	p := t.RenderPalette
 	colorEnabled := t.ColorEnabled()
 	for base := 0; base < int(baseStyleCount); base++ {
@@ -146,7 +137,6 @@ func (s *inlineStyles) style(base baseStyle, flags textFlags) ansiStyle {
 	return s.styles[int(base)][int(flags)]
 }
 
-// fragment is a run of text with one inline style.
 type fragment struct {
 	text  string
 	base  baseStyle
@@ -168,10 +158,6 @@ func hasInlineMarkup(text string) bool {
 	return strings.ContainsAny(text, "*_`~[\\") || strings.Contains(text, "![")
 }
 
-// parseInline splits Markdown inline syntax into styled fragments, dropping the
-// markers. It is deliberately forgiving: a partial construct at the end of a
-// streaming delta renders its content with the style it was opening rather than
-// showing raw ** or backticks to the user.
 func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, depth int, out []fragment) []fragment {
 	if depth > maxInlineDepth {
 		return appendFragment(out, text, base, flags)
@@ -202,10 +188,6 @@ func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, dep
 			run := markerRun(text, '`')
 			closeAt := findCodeClosing(text[run:], run)
 			if closeAt < 0 {
-				// An unfinished code span at the end of a delta should still
-				// look like code, but a lone stray backtick must not turn the
-				// rest of the message into a code block. Style the first word
-				// as code and continue parsing after it.
 				content := text[run:]
 				if space := strings.IndexAny(content, " \t\n"); space > 0 {
 					out = appendFragment(out, content[:space], base, flags|flagCode)
@@ -231,12 +213,9 @@ func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, dep
 				}
 				run = 2
 			} else if run > 3 {
-				// *** is bold italic; longer runs are not worth modelling in
-				// the streaming path.
 				run = 3
 			}
 			if len(text) <= run {
-				// A trailing opening marker is a half-arrived delta; hide it.
 				return out
 			}
 			if unicode.IsSpace(rune(text[run])) || (marker == '_' && isWordByte(previous)) {
@@ -247,8 +226,6 @@ func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, dep
 			}
 			closeAt := findClosing(text[run:], marker, run)
 			if closeAt < 0 {
-				// Streaming partial: style the rest, but keep parsing so other
-				// markers in the tail do not leak to the screen.
 				style := flags
 				if marker == '~' {
 					style |= flagStrike
@@ -280,7 +257,6 @@ func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, dep
 		case '[':
 			label, rest, ok := bracketLabel(text)
 			if !ok {
-				// A lone [ while streaming: show the content instead of a marker.
 				out = appendFragment(out, text[1:], base, flags)
 				return out
 			}
@@ -307,8 +283,6 @@ func (r *Renderer) parseInline(text string, base baseStyle, flags textFlags, dep
 	return out
 }
 
-// markerRun returns how many copies of marker lead text. Emphasis callers cap
-// the result; code spans need the exact run length.
 func markerRun(text string, marker byte) int {
 	n := 0
 	for n < len(text) && text[n] == marker {
@@ -317,8 +291,6 @@ func markerRun(text string, marker byte) int {
 	return n
 }
 
-// findClosing locates a closing marker run in s. The marker must follow
-// non-space text, so "2 * 3" is not treated as an emphasis.
 func findClosing(s string, marker byte, run int) int {
 	for offset := 0; offset < len(s); {
 		index := strings.IndexByte(s[offset:], marker)
@@ -334,8 +306,6 @@ func findClosing(s string, marker byte, run int) int {
 	return -1
 }
 
-// findCodeClosing finds an exact closing backtick run. Unlike emphasis, code
-// spans may end after whitespace, so there is no word-boundary requirement.
 func findCodeClosing(s string, run int) int {
 	for offset := 0; offset < len(s); {
 		index := strings.IndexByte(s[offset:], '`')
@@ -352,7 +322,6 @@ func findCodeClosing(s string, run int) int {
 }
 
 func bracketLabel(text string) (label, rest string, ok bool) {
-	// text starts with '['.
 	depth := 0
 	for i := 1; i < len(text); i++ {
 		switch text[i] {
@@ -368,8 +337,6 @@ func bracketLabel(text string) (label, rest string, ok bool) {
 	return "", "", false
 }
 
-// linkTarget consumes a Markdown link destination. An unfinished destination
-// is hidden, which is what a user wants to see mid-stream.
 func linkTarget(label, rest string) (string, string) {
 	if !strings.HasPrefix(rest, "(") {
 		return label, rest
@@ -377,7 +344,6 @@ func linkTarget(label, rest string) (string, string) {
 	if close := strings.IndexByte(rest, ')'); close >= 0 {
 		return label, rest[close+1:]
 	}
-	// An unfinished destination is hidden while the message streams.
 	return label, ""
 }
 
@@ -389,8 +355,6 @@ func isWordByte(b byte) bool {
 	return b == '_' || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
-// plainInline returns text with inline markers removed, for blocks (headings and
-// table cells) whose whole line uses one style.
 func (r *Renderer) plainInline(text string, base baseStyle) string {
 	fragments := r.parseInline(text, base, 0, 0, nil)
 	if len(fragments) == 0 {
@@ -407,10 +371,6 @@ func (r *Renderer) plainInline(text string, base baseStyle) string {
 	return b.String()
 }
 
-// renderInlineANSI renders inline fragments as ANSI text in which every styled
-// token is self-contained. That property is what makes the result safe to pass
-// through xansi.Wrap: a line break can never leave a style open for the next
-// output line, which is drawn independently by the canvas.
 func (r *Renderer) renderInlineANSI(text string, base baseStyle, width int) string {
 	fragments := r.parseInline(text, base, 0, 0, nil)
 	if len(fragments) == 0 {
@@ -433,8 +393,6 @@ func (r *Renderer) renderInlineANSI(text string, base baseStyle, width int) stri
 				out.WriteString(r.inline.style(fragment.base, fragment.flags).Render(fragment.text))
 			}
 		} else {
-			// A word wider than the line is rare (URLs, hashes). Style each
-			// grapheme cluster so a hard wrap never crosses an open style.
 			column := 0
 			for _, fragment := range word {
 				style := r.inline.style(fragment.base, fragment.flags)
@@ -510,8 +468,6 @@ func fragmentOf(f fragment, text string) fragment {
 	return fragment{text: text, base: f.base, flags: f.flags}
 }
 
-// nextCluster returns one grapheme cluster, its byte length and display width.
-// ASCII takes the fast path; the common streaming payload is ASCII prose.
 func nextCluster(s string) (cluster string, size, cells int) {
 	if s[0] < utf8.RuneSelf {
 		return s[:1], 1, 1

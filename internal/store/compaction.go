@@ -10,10 +10,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/store/storedb"
 )
 
-// Compaction is one persisted context compaction. The transcript stays
-// append-only; Summary replaces every message before FirstKeptSeq (1-based) in
-// the model-facing context. Marker carries the identity/pin notice that was
-// prepended to the summary, so resuming does not need to journal it again.
 type Compaction struct {
 	ID            int64
 	SessionID     string
@@ -27,9 +23,6 @@ type Compaction struct {
 	CreatedAt     int64
 }
 
-// SaveCompaction appends a compaction record for a session. The team is read
-// from the session's transcript rows, which always exist before compaction
-// because the agent loads its history from them.
 func (s *Store) SaveCompaction(ctx context.Context, session string, record Compaction) (int64, error) {
 	if session == "" {
 		return 0, errors.New("compaction session required")
@@ -59,7 +52,6 @@ func (s *Store) SaveCompaction(ctx context.Context, session string, record Compa
 	return id, nil
 }
 
-// LoadCompaction returns the newest compaction for a session, if any.
 func (s *Store) LoadCompaction(ctx context.Context, session string) (Compaction, bool, error) {
 	if session == "" {
 		return Compaction{}, false, nil
@@ -74,8 +66,6 @@ func (s *Store) LoadCompaction(ctx context.Context, session string) (Compaction,
 	return compactionFromRow(row), true, nil
 }
 
-// UndoCompaction drops the newest compaction and returns the one before it, so
-// repeated undo walks back through earlier summary boundaries.
 func (s *Store) UndoCompaction(ctx context.Context, session string) (Compaction, bool, error) {
 	if session == "" {
 		return Compaction{}, false, nil
@@ -86,8 +76,6 @@ func (s *Store) UndoCompaction(ctx context.Context, session string) (Compaction,
 	return s.LoadCompaction(ctx, session)
 }
 
-// ClearCompactions removes every compaction record for a session, used when a
-// rewind moves back into the summarized region.
 func (s *Store) ClearCompactions(ctx context.Context, session string) error {
 	if session == "" {
 		return nil

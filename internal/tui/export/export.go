@@ -1,10 +1,3 @@
-// Package export serialises transcript blocks into portable documents.
-//
-// Three formats are supported: Markdown, plain text and a standalone HTML
-// document. Markdown and HTML use the blocks' source text (never the ANSI
-// rendered form) so the result is useful outside the terminal. Plain text is
-// built from the same source fields, wrapped to Options.Width, and omits the
-// viewport's interactive affordances (user bar, tool previews, expand hints).
 package export
 
 import (
@@ -21,7 +14,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// Format selects the serialisation format.
 type Format int
 
 const (
@@ -43,8 +35,6 @@ func (f Format) String() string {
 	}
 }
 
-// ParseFormat parses a user supplied format name. It accepts md, markdown, txt,
-// text, html and htm, case-insensitively and with an optional leading dot.
 func ParseFormat(s string) (Format, error) {
 	name := strings.ToLower(strings.TrimSpace(s))
 	name = strings.TrimPrefix(name, ".")
@@ -60,13 +50,6 @@ func ParseFormat(s string) (Format, error) {
 	}
 }
 
-// Options controls an export.
-//
-// Format is the format written by Write and String; its zero value is
-// Markdown. Cwd and Now are optional header metadata (Now defaults to
-// time.Now). Title defaults to "Transcript". Width only affects plain-text
-// rendering and the rendered fallback for unknown blocks; plain-text lines are
-// wrapped to it. It defaults to the context width or 80.
 type Options struct {
 	Title           string
 	Width           int
@@ -74,20 +57,15 @@ type Options struct {
 	IncludeTools    bool
 	Theme           *theme.Theme
 
-	// Format selects the output format. The zero value is Markdown.
 	Format Format
-	// Cwd is shown in the exported document header when non-empty.
 	Cwd string
-	// Now is the export timestamp. The zero value means time.Now().
 	Now time.Time
 }
 
-// String serialises blocks to a string using opts.Format.
 func String(blocks []transcript.Block, ctx transcript.Context, opts Options) (string, error) {
 	return render(blocks, ctx, opts)
 }
 
-// Write serialises blocks to w using opts.Format.
 func Write(w io.Writer, blocks []transcript.Block, ctx transcript.Context, opts Options) error {
 	if w == nil {
 		return errors.New("export: nil writer")
@@ -100,8 +78,6 @@ func Write(w io.Writer, blocks []transcript.Block, ctx transcript.Context, opts 
 	return err
 }
 
-// Export is a convenience wrapper that selects format explicitly. It is
-// equivalent to setting opts.Format and calling Write.
 func Export(w io.Writer, format Format, blocks []transcript.Block, ctx transcript.Context, opts Options) error {
 	opts.Format = format
 	return Write(w, blocks, ctx, opts)
@@ -171,8 +147,6 @@ func (e env) exportedAt() time.Time {
 	return e.opts.Now
 }
 
-// nilBlock reports whether b is nil, including a typed nil pointer stored in
-// the interface.
 func nilBlock(b transcript.Block) bool {
 	if b == nil {
 		return true
@@ -186,7 +160,6 @@ func nilBlock(b transcript.Block) bool {
 	}
 }
 
-// safeRender renders a block and strips ANSI/control sequences. It never
 // panics: a broken third-party block renders as nothing.
 func safeRender(b transcript.Block, ctx transcript.Context) (lines []string) {
 	defer func() {
@@ -213,8 +186,6 @@ func trimBlankLines(lines []string) []string {
 	return lines[start:end]
 }
 
-// joiner accumulates sections separated by exactly one blank line and always
-// ends with a single newline.
 type joiner struct {
 	b     strings.Builder
 	any   bool
@@ -230,8 +201,6 @@ func (j *joiner) add(section string) {
 	j.b.WriteString(section)
 }
 
-// addBytes is add for callers that keep their section in a reusable byte
-// buffer; it avoids turning the section into a string first.
 func (j *joiner) addBytes(section []byte) {
 	section = bytes.Trim(section, "\n")
 	if len(bytes.TrimSpace(section)) == 0 {
@@ -248,8 +217,6 @@ func (j *joiner) separator() {
 	j.any = true
 }
 
-// String writes the trailing newline into the builder and returns its contents
-// without copying. It is the last call made on a joiner.
 func (j *joiner) String() string {
 	if !j.any {
 		return ""

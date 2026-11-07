@@ -1,9 +1,5 @@
 package luaconfig
 
-// Example is a complete starter init.lua. It is ordinary Lua 5.5: copy it to
-// $XDG_CONFIG_HOME/dot-agents/init.lua (or the path passed with --config) and
-// edit it. Every field shown here is optional except providers and model, and
-// the sections can be built with locals, functions and conditionals.
 const Example = `-- dot-agents configuration (Lua 5.5).
 --
 -- The file is a normal Lua chunk. It must return one table. Use locals,

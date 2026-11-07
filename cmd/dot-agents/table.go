@@ -10,12 +10,8 @@ import (
 	"github.com/fredrir/dot-agents/internal/textsafe"
 )
 
-// cell sanitizes an untrusted value for a single-line table column. Agent
-// descriptions, pin bodies, paths and receipt metadata all come from stored
-// text that may contain terminal escapes or embedded newlines.
 func cell(s string) string { return textsafe.OneLine(s) }
 
-// cells sanitizes a list of untrusted values and joins them for display.
 func cells(values []string) string {
 	safe := make([]string, len(values))
 	for i, value := range values {

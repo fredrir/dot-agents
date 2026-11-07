@@ -17,8 +17,6 @@ func RootIdentity() string {
 }
 
 func ChildIdentity(parentAddress, selfAddress string) string {
-	// Depth is not repeated here: an agent at the limit is not offered the
-	// delegation tools at all, so a second warning would only be noise.
 	return fmt.Sprintf(childIdentityFormat, parentAddress, selfAddress, domain.RootName) + "\n\n" + messagingGuidance
 }
 
@@ -100,7 +98,7 @@ func RenderAgents(rows []AgentRow) string {
 	for _, row := range rows {
 		line := fmt.Sprintf("%s [%s]", row.Name, row.Status)
 		if row.Description != "" {
-			line += " — " + row.Description
+			line += "" + row.Description
 		}
 		lines = append(lines, line)
 	}
@@ -154,7 +152,6 @@ func EscalatedDialog(childAddress string, d Dialog) []string {
 
 func RenderAnswered(id int64) string { return fmt.Sprintf("answered dialog %d", id) }
 
-// TaskBody recovers the delegated prompt from a task that ChildPrompt wrapped in identity and delivery guidance.
 func TaskBody(task string) string {
 	body := strings.TrimSuffix(strings.TrimSpace(task), resultDeliveryGuidance)
 	if _, rest, ok := strings.Cut(body, messagingGuidance); ok {

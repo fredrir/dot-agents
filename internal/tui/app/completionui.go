@@ -1,12 +1,5 @@
 package app
 
-// Phase C: file-path completion hint.
-//
-// Completion itself lives in the composer: tab applies the longest common
-// prefix and cycles candidates, escape closes the completion. The app only
-// renders a single unobtrusive hint line, preferring the activity row and
-// falling back to the composer's top rule on short terminals.
-
 import (
 	"strconv"
 	"strings"
@@ -18,11 +11,8 @@ import (
 
 const completionHintLimit = 4
 
-// CompletionActive reports whether path completion is open.
 func (m *Model) CompletionActive() bool { return m.input.CompletionOpen() }
 
-// CompletionCandidates lists the visible completion names, directories marked
-// with a trailing slash.
 func (m *Model) CompletionCandidates() []string {
 	items := m.input.Completions()
 	names := make([]string, 0, len(items))
@@ -32,8 +22,6 @@ func (m *Model) CompletionCandidates() []string {
 	return names
 }
 
-// completionHint renders up to four candidates with the first one highlighted
-// as the candidate tab will apply. It returns "" when completion is closed.
 func (m *Model) completionHint(width int) string {
 	if width <= 0 || !m.input.CompletionOpen() {
 		return ""
@@ -89,8 +77,6 @@ func (m *Model) completionHint(width int) string {
 	return xansi.Truncate(b.String(), width, "…")
 }
 
-// completionFallback is the hint used by the composer top rule when the
-// activity row is hidden by a short terminal.
 func (m *Model) completionFallback(width int) string {
 	if m.height >= shortHeight {
 		return ""

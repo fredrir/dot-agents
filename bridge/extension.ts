@@ -29,7 +29,6 @@ export function activate(pi: ExtensionAPI, entry: string): void {
   registerCommand(pi, current);
 
   pi.on("session_start", async (_event, ctx) => {
-    // pi dedupes extensions by path string, so a symlinked install can load twice; one instance owns the session.
     if (owned[OWNER] && owned[OWNER] !== self) return;
     owned[OWNER] = self;
     try {

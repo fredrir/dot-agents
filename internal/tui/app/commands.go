@@ -30,7 +30,6 @@ const (
 	openerChars       = 80
 )
 
-// builtInCommands are implemented by the phase A shell.
 var builtInCommands = []palette.Item{
 	{Title: "/model", Value: "model"},
 	{Title: "/thinking", Hint: "shift+tab", Value: "thinking"},
@@ -50,9 +49,6 @@ var builtInCommands = []palette.Item{
 	{Title: "/quit", Value: "quit"},
 }
 
-// stubCommands are placeholders for phase B/C features. A feature that
-// registers a command with the same Value replaces both the item and the
-// behavior without editing this file.
 var stubCommands = []palette.Item{
 	{Title: "/help", Value: "help"},
 	{Title: "/search", Value: "search"},
@@ -70,7 +66,6 @@ var stubCommands = []palette.Item{
 	{Title: "/editor", Value: "editor"},
 }
 
-// commandBindings lets palette hints follow remapped keys.
 var commandBindings = map[string]keymap.Action{
 	"agents":          keymap.Agents,
 	"mode":            keymap.Mode,
@@ -98,9 +93,6 @@ var commandBindings = map[string]keymap.Action{
 	"editor":          keymap.Editor,
 }
 
-// commandItems merges core, feature and stub commands, first value wins. The
-// command palette and commandNamed both use it, so a feature command is
-// reachable both ways.
 func (m *Model) commandItems() []palette.Item {
 	items := make([]palette.Item, 0, len(builtInCommands)+len(stubCommands))
 	seen := make(map[string]bool, len(builtInCommands)+len(stubCommands))
@@ -137,8 +129,6 @@ func (m *Model) commandNamed(text string) (string, bool) {
 	return "", false
 }
 
-// run executes a slash command. Registered feature handlers win so features can
-// replace stubs and built-ins without touching this switch.
 func (m *Model) run(command string) tea.Cmd {
 	if handler := commandHandler(command); handler != nil {
 		return handler(m)
@@ -185,21 +175,16 @@ func (m *Model) run(command string) tea.Cmd {
 	return m.notify("unknown command /"+command, toastWarn)
 }
 
-// stub reports a feature that belongs to a later build.
 func (m *Model) stub(feature string) tea.Cmd {
 	return m.notify(feature+" is coming in this build", toastInfo)
 }
 
-// toggleThinking flips thinking blocks through setDisplay, so the choice is
-// applied, persisted and restored on the next start instead of only living in
-// this run's model.
 func (m *Model) toggleThinking() tea.Cmd {
 	display := m.display
 	display.Thinking = !display.Thinking
 	return tea.Batch(m.setDisplay(display), m.notify("thinking blocks "+onOff(display.Thinking), toastInfo))
 }
 
-// toggleTools flips tool output the same way thinking blocks are toggled.
 func (m *Model) toggleTools() tea.Cmd {
 	display := m.display
 	display.Tools = !display.Tools
@@ -213,7 +198,6 @@ func onOff(value bool) string {
 	return "off"
 }
 
-// cycleTheme walks auto -> dark -> light and applies the theme live.
 func (m *Model) cycleTheme() tea.Cmd {
 	next := prefs.ThemeAuto
 	switch m.display.Theme {
@@ -229,7 +213,6 @@ func (m *Model) cycleTheme() tea.Cmd {
 	return tea.Batch(m.setDisplay(display), m.notify("theme: "+next, toastInfo))
 }
 
-// cycleWidth walks the reading widths, ending back at automatic.
 func (m *Model) cycleWidth() tea.Cmd {
 	widths := []int{0, 72, 88, 108, 120, 140}
 	next := widths[0]
@@ -258,8 +241,6 @@ func (m *Model) openPicker(kind, title string, items []palette.Item, current str
 	return m.pushModal(newPaletteModal(kind, title, items, current))
 }
 
-// onPick dispatches a palette selection. Feature pickers are consulted first
-// for their own kinds; the core kinds are handled here.
 func (m *Model) onPick(event overlay.Event) tea.Cmd {
 	if handler := pickHandler(event.Action); handler != nil {
 		item, _ := event.Data.(palette.Item)
@@ -341,9 +322,6 @@ func (m *Model) cycleThinking() {
 	}
 }
 
-// expandAllTools opens every tool block, then lifts the global override. The
-// override goes through setDisplay so expanding tools stays expanded after a
-// restart; the return value carries that asynchronous preference write.
 func (m *Model) expandAllTools() tea.Cmd {
 	for _, block := range m.blocks() {
 		tool, ok := block.(*transcript.Tool)

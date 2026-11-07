@@ -21,7 +21,6 @@ type Item struct {
 	Value string
 }
 
-// Model is a filtered list shown as an overlay; a picker owns its query, a command palette is fed one.
 type Model struct {
 	Kind     string
 	Title    string
@@ -35,17 +34,11 @@ type Model struct {
 	Picker   bool
 }
 
-// SetHeight limits Render to height content rows, including the picker's query
-// row. Zero (the default) keeps visibleItems item rows, so a picker drawn
-// without a dialog keeps its historical size. The window follows the new
-// height at once, so the selected row never falls outside it.
 func (m *Model) SetHeight(height int) {
 	m.height = max(height, 0)
 	m.scroll()
 }
 
-// ItemRows reports how many item rows Render draws: the height from SetHeight
-// minus the picker's query row, and never less than one.
 func (m *Model) ItemRows() int {
 	rows := m.height
 	if rows <= 0 {
@@ -57,17 +50,12 @@ func (m *Model) ItemRows() int {
 	return max(rows, 1)
 }
 
-// MatchCount reports how many items match the current query.
 func (m *Model) MatchCount() int { return len(m.matches) }
 
-// Offset reports the index of the first visible match.
 func (m *Model) Offset() int { return m.offset }
 
-// SelectedIndex reports the selected position inside the matching list.
 func (m *Model) SelectedIndex() int { return m.selected }
 
-// Hidden reports how many matches sit above and below the drawn window, so a
-// caller can tell the user that content continues past the box.
 func (m *Model) Hidden() (above, below int) {
 	above = min(max(m.offset, 0), len(m.matches))
 	end := min(m.offset+m.ItemRows(), len(m.matches))
@@ -144,7 +132,6 @@ func (m *Model) Selected() (Item, bool) {
 	return m.items[m.matches[m.selected]], true
 }
 
-// Render draws the overlay box at width; the query row comes first when the palette is a picker.
 func (m *Model) Render(t *theme.Theme, width int) []string {
 	inner := width - 2*padding
 	row := func(style lipgloss.Style, text string) string {
@@ -176,7 +163,6 @@ func (m *Model) Render(t *theme.Theme, width int) []string {
 	return lines
 }
 
-// CursorColumn is where the caret sits on the picker's query row.
 func (m *Model) CursorColumn() int {
 	return padding + lipgloss.Width(m.Title+"  ") + lipgloss.Width(m.query)
 }

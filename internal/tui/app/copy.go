@@ -1,12 +1,5 @@
 package app
 
-// Copy selection and last reply (phase B1).
-//
-// Copy renders the block with the same context and width as the viewport, so
-// the clipboard receives the text the user sees (minus styling) instead of an
-// internal Markdown source. The command only returns tea.SetClipboard; no
-// clipboard is touched while rendering.
-
 import (
 	"fmt"
 	"strings"
@@ -19,8 +12,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// b1Copy copies the selected block, or the newest assistant reply when nothing
-// is selected.
 func (m *Model) b1Copy() tea.Cmd {
 	text, ok := m.b1CopyText()
 	if !ok || strings.TrimSpace(text) == "" {
@@ -34,8 +25,6 @@ func (m *Model) b1Copy() tea.Cmd {
 	return tea.Batch(tea.SetClipboard(text), m.notify(label, toastInfo))
 }
 
-// b1CopyText resolves the text to copy: the selected block when it is one of
-// the transcript block types, otherwise the last assistant Prose block.
 func (m *Model) b1CopyText() (string, bool) {
 	ctx := m.renderContext(m.b1TranscriptWidth())
 	if block := m.viewport().Selected(); block != nil {
@@ -55,8 +44,6 @@ func (m *Model) b1CopyText() (string, bool) {
 	return "", false
 }
 
-// b1RenderBlockText renders one block and strips ANSI styling and trailing
-// blank lines.
 func b1RenderBlockText(block transcript.Block, ctx transcript.Context) (string, bool) {
 	switch block.(type) {
 	case *transcript.Prose, *transcript.User, *transcript.Tool,

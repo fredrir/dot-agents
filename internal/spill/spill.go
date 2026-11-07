@@ -13,9 +13,6 @@ const (
 	DefaultMaxBytes = 50 * 1024
 	DefaultMaxLines = 2000
 
-	// maxLabelRunes bounds the sanitized label so the temporary file name stays
-	// inside the 255-byte component limit of common filesystems even when every
-	// rune is multi-byte.
 	maxLabelRunes = 48
 )
 
@@ -35,7 +32,6 @@ func New(dir string, maxBytes, maxLines int) *Spiller {
 	return &Spiller{dir: dir, maxBytes: maxBytes, maxLines: maxLines}
 }
 
-// Cap keeps the head of text within limits; overflow goes to a file named in the notice.
 func (s *Spiller) Cap(label, text string) (Result, error) {
 	head, keptLines, totalLines := s.head(text)
 	if len(head) == len(text) {
@@ -93,12 +89,6 @@ func (s *Spiller) write(label, text string) (string, error) {
 	return file.Name(), nil
 }
 
-// sanitize turns a label into a portable file-name prefix. Path separators,
-// whitespace, control characters and the characters Windows forbids in file
-// names (:*?"<>|) all collapse to a single underscore, and the result is
-// bounded. os.CreateTemp appends "-<random>.md", so a trailing dot or a
-// reserved device name (CON, NUL, ...) in the label can never be the final
-// name.
 func sanitize(label string) string {
 	var b strings.Builder
 	underscore := false
@@ -109,11 +99,8 @@ func sanitize(label string) string {
 		}
 		switch {
 		case r < 0x20 || r == 0x7f || unicode.IsSpace(r):
-			// Control characters, newlines and whitespace.
 		case strings.ContainsRune(`/\:*?"<>|`, r):
-			// Path separators plus Windows-reserved punctuation.
 		case !utf8.ValidRune(r):
-			// Lone surrogates and other invalid runes.
 		default:
 			b.WriteRune(r)
 			underscore = false

@@ -9,16 +9,8 @@ import (
 	"unicode"
 )
 
-// SetEditor overrides the external editor command. An empty value falls back
-// to $VISUAL, $EDITOR, then nano. The value is a shell-like command line, so
-// arguments may be quoted: `code --wait` and `vim '+set ft=markdown'` both
-// work.
 func (m *Model) SetEditor(editor string) { m.editor = strings.TrimSpace(editor) }
 
-// Editor resolves the external editor command exactly as configured, before
-// word splitting. An empty override and empty $VISUAL/$EDITOR fall back to
-// nano when it is installed. The package never launches it; the app runs the
-// argv from [Model.EditorArgv] with tea.ExecProcess.
 func (m *Model) Editor() (string, error) {
 	if m.editor != "" {
 		return m.editor, nil
@@ -35,10 +27,6 @@ func (m *Model) Editor() (string, error) {
 	return "", errors.New("no external editor: set $VISUAL or $EDITOR (nano is not installed)")
 }
 
-// EditorArgv returns the editor program (resolved with exec.LookPath) and its
-// arguments. Quoted arguments and paths with spaces are supported; $VISUAL and
-// $EDITOR values like `vim '+set ft=markdown'` are split into words with POSIX
-// quoting rules. A missing editor binary is reported before the TUI suspends.
 func (m *Model) EditorArgv() ([]string, error) {
 	editor, err := m.Editor()
 	if err != nil {
@@ -56,13 +44,6 @@ func (m *Model) EditorArgv() ([]string, error) {
 	return argv, nil
 }
 
-// EditorCommand writes the current text to a private temp file and returns
-// (argv, path, error). The app runs:
-//
-//	argv, path, err := m.EditorCommand()
-//	cmd := exec.Command(argv[0], append(argv[1:], path)...)
-//
-// ApplyEditor(text) replaces the composer contents and removes the temp file.
 func (m *Model) EditorCommand() ([]string, string, error) {
 	if m.editorPath != "" {
 		_ = os.Remove(m.editorPath)
@@ -95,15 +76,11 @@ func (m *Model) EditorCommand() ([]string, string, error) {
 	return argv, path, nil
 }
 
-// ExternalEditor sets the editor command and prepares a temp file, matching
-// the plan-level convenience API.
 func (m *Model) ExternalEditor(editor string) ([]string, string, error) {
 	m.SetEditor(editor)
 	return m.EditorCommand()
 }
 
-// ApplyEditor replaces the composer text with edited text as one undoable
-// step and leaves the cursor at the end.
 func (m *Model) ApplyEditor(text string) {
 	text = normalizePaste(text)
 	before := m.snapshot()
@@ -117,10 +94,8 @@ func (m *Model) ApplyEditor(text string) {
 	m.DiscardEditor()
 }
 
-// EditorPath reports the temp file created by the last EditorCommand, if any.
 func (m *Model) EditorPath() string { return m.editorPath }
 
-// DiscardEditor removes the temp file created by EditorCommand, if any.
 func (m *Model) DiscardEditor() {
 	if m.editorPath == "" {
 		return
@@ -129,13 +104,6 @@ func (m *Model) DiscardEditor() {
 	m.editorPath = ""
 }
 
-// splitEditorCommand splits a command line the way a POSIX shell splits words:
-// whitespace separates words, single quotes are literal, double quotes allow
-// \" \\ \$ \` and newline escapes, and a backslash outside quotes escapes the
-// next rune. Backslashes inside double quotes are otherwise literal, so
-// Windows paths such as "C:\Program Files\ed.exe" survive. Variables, globs
-// and ~ are not expanded; that is the responsibility of the program being
-// launched.
 func splitEditorCommand(command string) ([]string, error) {
 	runes := []rune(command)
 	var (
@@ -175,8 +143,6 @@ func splitEditorCommand(command string) ([]string, error) {
 				i++
 				word.WriteRune(runes[i])
 			} else {
-				// A trailing backslash is a literal, as in a Windows root
-				// path typed without quotes.
 				word.WriteRune(r)
 			}
 		case unicode.IsSpace(r):

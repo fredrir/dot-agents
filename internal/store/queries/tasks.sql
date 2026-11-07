@@ -1,4 +1,3 @@
--- name: InsertTask :exec
 INSERT INTO tasks (
     team_id, id, number, revision, subject, description, status,
     owner_id, owner_name, blocked_by, write_scopes, created_at, updated_at
@@ -7,10 +6,8 @@ INSERT INTO tasks (
     @owner_id, @owner_name, @blocked_by, @write_scopes, @now, @now
 );
 
--- name: ListTasks :many
 SELECT * FROM tasks WHERE team_id = @team_id ORDER BY number;
 
--- name: UpdateTask :execrows
 UPDATE tasks
 SET revision = @revision,
     subject = @subject,

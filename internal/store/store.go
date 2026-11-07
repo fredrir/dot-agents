@@ -24,8 +24,6 @@ var migrations embed.FS
 
 const (
 	maxOpenConns = 8
-	// databaseMode keeps the state database and its WAL sidecars readable only
-	// by the user. The database holds transcripts, prompts and tool output.
 	databaseMode = 0o600
 )
 
@@ -58,9 +56,6 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db, q: storedb.New(db)}, nil
 }
 
-// prepareDatabase creates a missing database with 0600 from the start. An
-// existing database is tightened before SQLite opens it, so there is no window
-// in which WAL mode or migrations write with the old mode.
 func prepareDatabase(path string) (bool, error) {
 	if virtualPath(path) {
 		return false, nil
@@ -73,8 +68,6 @@ func prepareDatabase(path string) (bool, error) {
 		}
 		return true, nil
 	case errors.Is(err, fs.ErrExist):
-		// Best effort: an unusual filesystem may reject chmod, but the
-		// database should still open read/write.
 		_ = os.Chmod(path, databaseMode)
 		return false, nil
 	default:
@@ -82,10 +75,6 @@ func prepareDatabase(path string) (bool, error) {
 	}
 }
 
-// secureDatabase tightens the database and any SQLite sidecars after
-// migrations. Sidecar chmod is best effort: SQLite may remove them at any
-// point. A failure on a newly created database is fatal because startup should
-// not silently leave a private file readable by other users.
 func secureDatabase(path string, created bool) error {
 	if virtualPath(path) {
 		return nil
@@ -100,35 +89,23 @@ func secureDatabase(path string, created bool) error {
 	return errors.Join(errs...)
 }
 
-// virtualPath reports SQLite's in-memory and URI forms, which have no file to
-// create or chmod.
 func virtualPath(path string) bool {
 	return path == "" || strings.HasPrefix(path, ":") || strings.HasPrefix(path, "file:")
 }
 
-// sqliteDSN builds the modernc.org/sqlite connection string for path.
-//
-// A plain "file:"+path concatenation breaks as soon as the path contains a
-// '?' (the driver splits the DSN there), a '#' or a '%' (SQLite's URI parser
-// treats them specially). The path is therefore percent-escaped, and the
-// query is appended separately. SQLite decodes the escapes when it opens the
-// file, and the driver enables SQLITE_OPEN_URI.
 func sqliteDSN(path string, query url.Values) string {
 	switch {
 	case strings.HasPrefix(path, "file:"):
-		// The caller supplied a URI. Extend its query instead of restarting it.
 		separator := "?"
 		if strings.ContainsRune(path, '?') {
 			separator = "&"
 		}
 		return path + separator + query.Encode()
 	case path == "" || strings.HasPrefix(path, ":"):
-		// SQLite's special names (":memory:", "") are not filesystem paths.
 		return "file:" + path + "?" + query.Encode()
 	}
 	slashes := filepath.ToSlash(path)
 	if filepath.IsAbs(path) && !strings.HasPrefix(slashes, "/") {
-		// Windows: SQLite's documented absolute URI form is file:///C:/...
 		slashes = "/" + slashes
 	}
 	return "file:" + (&url.URL{Path: slashes}).EscapedPath() + "?" + query.Encode()
@@ -167,7 +144,6 @@ func (s *Store) Tx(ctx context.Context, fn func(q *storedb.Queries) error) error
 	return nil
 }
 
-// FencedTx runs fn only while the caller still holds the team's kernel lease.
 func (s *Store) FencedTx(ctx context.Context, team string, epoch int64, fn func(q *storedb.Queries) error) error {
 	return s.Tx(ctx, func(q *storedb.Queries) error {
 		current, err := q.GetKernelEpoch(ctx, team)

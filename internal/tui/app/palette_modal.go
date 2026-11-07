@@ -9,13 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/palette"
 )
 
-// paletteModal wraps the existing palette as an overlay.Modal so command,
-// model, thinking, agent and resume pickers share the dialog routing, focus
-// and cursor path with every other feature dialog.
-//
-// The palette owns its window: every render tells it how many rows the dialog
-// actually has, so the selection stays visible on short terminals instead of
-// being drawn off-box while enter still runs it.
 type paletteModal struct {
 	list palette.Model
 }
@@ -88,8 +81,6 @@ func (p *paletteModal) pick() overlay.Event {
 	}
 }
 
-// click maps a content row to a match. Rows outside the drawn window (the
-// overflow cue or unused space below a short list) never select anything.
 func (p *paletteModal) click(row int) overlay.Event {
 	if p.list.Picker {
 		if row <= 0 {
@@ -116,9 +107,6 @@ func (p *paletteModal) click(row int) overlay.Event {
 	return overlay.Event{}
 }
 
-// Render draws the palette in the rows the dialog actually has. When matches
-// remain outside the window the last content row becomes a dim overflow cue, so
-// hidden commands are never silent.
 func (p *paletteModal) Render(env overlay.Env) []string {
 	height := max(env.Height, 1)
 	p.list.SetHeight(height)

@@ -77,7 +77,6 @@ func FuzzDraftName(f *testing.F) {
 			}
 		}
 
-		// The readable prefix is conservative and cannot be a dot entry.
 		prefix := draftPrefix(key)
 		if len([]rune(prefix)) > draftPrefixRunes {
 			t.Fatalf("draftPrefix(%q) = %q is too long", key, prefix)
@@ -96,7 +95,6 @@ func FuzzDraftName(f *testing.F) {
 			}
 		}
 
-		// The hash covers the full key, so distinct keys must not collide.
 		if name == draftName(other) && key != other {
 			t.Fatalf("draftName collision between %q and %q: %q", key, other, name)
 		}
@@ -137,9 +135,6 @@ func FuzzNormalizePaste(f *testing.F) {
 			t.Fatalf("normalizePaste is not idempotent: %q -> %q -> %q", text, out, again)
 		}
 
-		// The transformation is exactly CRLF/CR -> LF plus removal of every
-		// bracketed-paste marker. Removing one marker can join the surrounding
-		// text into another marker, so the expected value is the fixed point.
 		want := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 		for {
 			next := strings.ReplaceAll(strings.ReplaceAll(want, "\x1b[200~", ""), "\x1b[201~", "")
@@ -152,7 +147,6 @@ func FuzzNormalizePaste(f *testing.F) {
 			t.Fatalf("normalizePaste(%q) = %q, want %q", text, out, want)
 		}
 
-		// Only carriage returns may create newlines; markers contain none.
 		crlf := strings.Count(text, "\r\n")
 		cr := strings.Count(text, "\r") - crlf
 		if got, want := strings.Count(out, "\n"), strings.Count(text, "\n")+cr; got != want {
@@ -193,8 +187,6 @@ func FuzzPasteUndo(f *testing.F) {
 		fuzzCheckComposerCursor(t, &m, after)
 
 		if after == "" {
-			// Empty, control-only and marker-only pastes are not edits: they
-			// must not push an undo step or clear redo.
 			if m.CanUndo() || m.CanRedo() {
 				t.Fatalf("no-op paste changed undo/redo: undo=%v redo=%v", m.CanUndo(), m.CanRedo())
 			}

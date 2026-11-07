@@ -1,15 +1,3 @@
--- Lua 5.5 harness for dot-agents configuration.
---
--- The Go loader starts a fresh reference Lua 5.5 interpreter, passes this chunk
--- with -e, and writes the configuration source to stdin. The harness reads the
--- source before doing anything else, evaluates it in a restricted environment,
--- and prints the returned table as JSON. All diagnostics go to stderr.
---
--- This file is embedded with go:embed. It intentionally uses only reference
--- Lua 5.5 features and captures every host function it needs before user code
--- runs, so a configuration cannot break the harness by replacing library
--- functions.
-
 local rawget = rawget
 local rawset = rawset
 local rawlen = rawlen
@@ -53,8 +41,6 @@ local HOME = os_getenv "DOT_AGENTS_LUACONFIG_HOME" or ""
 local CWD = os_getenv "DOT_AGENTS_LUACONFIG_CWD" or ""
 local VERSION = os_getenv "DOT_AGENTS_LUACONFIG_VERSION" or "dev"
 
--- Read stdin before evaluating anything: if the harness ever fails to compile,
--- Lua exits before reading it, and no user source can be executed as a script.
 local SOURCE = io_read "a"
 if type(SOURCE) ~= "string" then
   SOURCE = ""
@@ -89,8 +75,6 @@ local function index(path, i)
   return path .. "[" .. tostring(i) .. "]"
 end
 
--- dotagents.merge: deep merge two tables into a new table. Tables are copied,
--- scalars in overrides replace base values, and cycles are rejected.
 local function deep_merge(dst, src, depth, seen, path)
   if depth > MAX_DEPTH then
     error(join(path, "<merge>") .. ": table nesting exceeds " .. MAX_DEPTH, 0)
@@ -146,8 +130,6 @@ local function dotagents_env(name)
   end
   return value
 end
-
--- JSON encoding ------------------------------------------------------------
 
 local escapes = {
   ["\""] = "\\\"",
@@ -300,8 +282,6 @@ encode = function(value, path, depth, seen)
   end
   error((path == "" and "<root>" or path) .. ": unsupported value of type " .. kind, 0)
 end
-
--- Sandbox ------------------------------------------------------------------
 
 local env = {}
 env._G = env

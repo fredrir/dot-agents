@@ -12,25 +12,15 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// Options control rendering.
 type Options struct {
-	// LineNumbers shows old and new file line numbers in a gutter.
 	LineNumbers bool
-	// Preview limits the rendered body to Preview lines (0 renders everything).
-	// A dimmed "… N more lines" marker follows a truncated body.
 	Preview int
-	// ShowStats appends +added / -removed counts to the path header.
 	ShowStats bool
-	// TabWidth is the tab stop used to expand tabs (default 4).
 	TabWidth int
 }
 
 const defaultTabWidth = 4
 
-// Render renders a parsed diff to at most width cells per line. It always
-// returns a path header (unless the file has neither a path nor changes), the
-// hunk/body lines and an optional preview marker. Every returned line is safe
-// to print inside width cells, including when the theme emits ANSI styling.
 func Render(t *theme.Theme, f File, width int, opts Options) []string {
 	if width <= 0 {
 		return nil
@@ -66,17 +56,12 @@ func Render(t *theme.Theme, f File, width int, opts Options) []string {
 		out = append(out, xansi.Truncate(t.Faint.Render(marker), width, ""))
 	}
 
-	// A final ANSI-aware pass guarantees the width contract even for styling
-	// that renders wider than its input (or a very small width).
 	for i := range out {
 		out[i] = xansi.Truncate(out[i], width, "")
 	}
 	return out
 }
 
-// visible drops file headers that the path header already summarizes, so the
-// body does not repeat "diff --git", "---" and "+++" lines. Line text is
-// sanitized here as well, covering Files assembled without the parser.
 func visible(lines []Line) []Line {
 	out := make([]Line, 0, len(lines))
 	for _, line := range lines {
@@ -125,8 +110,6 @@ func renderHeader(t *theme.Theme, f File, width int, opts Options) string {
 	if room < 1 {
 		return xansi.Truncate(stats, width, "")
 	}
-	// f.Path comes from the diff parser (already sanitized) or a directly
-	// assembled File; keep the header single-line and escape-free.
 	path := xansi.Truncate(textsafe.OneLine(f.Path), room, "…")
 	header := t.Text.Render(path)
 	if stats != "" {
@@ -136,7 +119,6 @@ func renderHeader(t *theme.Theme, f File, width int, opts Options) string {
 }
 
 func renderLine(t *theme.Theme, line Line, width int, numbers bool, numWidth, tabWidth int) []string {
-	// visible sanitized every line Text before this point.
 	text := expandTabs(line.Text, tabWidth)
 	switch line.Kind {
 	case Hunk:
@@ -158,7 +140,6 @@ func renderContent(t *theme.Theme, line Line, text string, width int, numbers bo
 	case Del:
 		style, sign = t.Error, "-"
 	default:
-		// Context (and any unexpected kind) stays faint with a blank marker.
 	}
 
 	prefixWidth := 2
@@ -219,8 +200,6 @@ func styledWrap(style lipgloss.Style, text string, width int) []string {
 	return out
 }
 
-// wrapText splits text into lines of at most width cells, preserving wide
-// characters and never splitting grapheme clusters.
 func wrapText(text string, width int) []string {
 	var out []string
 	for _, raw := range strings.Split(text, "\n") {
@@ -238,8 +217,6 @@ func wrapText(text string, width int) []string {
 	return out
 }
 
-// expandTabs converts tabs to spaces on tab stops, counting wide runes by
-// their display width.
 func expandTabs(text string, width int) string {
 	if width < 1 || !strings.ContainsRune(text, '\t') {
 		return text

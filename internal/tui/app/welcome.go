@@ -7,7 +7,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/config"
 )
 
-// file is the loaded configuration, or an empty config when none is available.
 func (m *Model) file() config.File {
 	if m.deps.Catalog == nil {
 		return config.File{}
@@ -19,8 +18,6 @@ func (m *Model) fileThinking() string {
 	return m.file().Thinking
 }
 
-// defaultRef is the model new sessions would use: the explicit dependency,
-// then the configured default.
 func (m *Model) defaultRef() string {
 	ref := strings.TrimSpace(m.deps.Model)
 	if ref == "" {
@@ -29,7 +26,6 @@ func (m *Model) defaultRef() string {
 	return ref
 }
 
-// modelName resolves a provider/model reference to its display name.
 func (m *Model) modelName(ref string) string {
 	if ref == "" {
 		return ""
@@ -52,7 +48,6 @@ func providerOf(ref string) string {
 	return provider
 }
 
-// version is the displayed build version.
 func (m *Model) version() string {
 	if m.deps.Version != "" {
 		return m.deps.Version
@@ -60,7 +55,6 @@ func (m *Model) version() string {
 	return "dev"
 }
 
-// configPath is the settings file path shown on the welcome screen.
 func (m *Model) configPath() string {
 	if m.deps.ConfigPath != "" {
 		return m.deps.ConfigPath

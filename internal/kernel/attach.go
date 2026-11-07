@@ -18,11 +18,7 @@ type AttachRequest struct {
 	Cwd         string
 	Model       string
 	Thinking    string
-	// Root marks a root attach. Root configuration and credentials come from
-	// Kernel.Options, never from this request.
 	Root bool
-	// RootToken must match Options.RootToken for a root attach. Member and
-	// responder attaches use their lease instead.
 	RootToken string
 }
 
@@ -59,8 +55,6 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized,
 			"a root is already attached; restart the kernel before attaching another")
 	}
-	// Reserve the single root slot without holding the lock across database
-	// work. A failed attach releases it so the process can retry.
 	k.rootAttached = true
 	warnings := append([]string(nil), k.warn...)
 	k.mu.Unlock()
@@ -76,9 +70,6 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 
 	var epoch int64
 	now := k.nowMS()
-	// The team's cwd is the conversation's project. Start resolves it from the
-	// store for existing teams, so attaching the root from another launch
-	// directory must not relabel the session or its future children.
 	if k.cwd != "" {
 		request.Cwd = k.cwd
 	}
@@ -115,7 +106,6 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 	}, nil
 }
 
-// authorizeRootToken compares in constant time so repeated guesses reveal nothing.
 func (k *Kernel) authorizeRootToken(token string) error {
 	expected := k.rootKey
 	if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(token)) != 1 {
@@ -125,9 +115,6 @@ func (k *Kernel) authorizeRootToken(token string) error {
 }
 
 func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (AttachResult, error) {
-	// Only attachRoot, which proves the root token, may become the root. A
-	// member attach that claims the root id must be rejected before the lease
-	// check, because root epochs are small and therefore guessable.
 	if request.Caller.AgentID == k.rootID {
 		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized,
 			"the root agent can only attach with the root token")
@@ -139,9 +126,6 @@ func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (Attac
 	if err != nil {
 		return AttachResult{}, err
 	}
-	// A stopped row means its process is gone: the kernel marks a revived
-	// child starting before it launches it. Refusing stopped rows keeps a
-	// survivor of a previous kernel from acting on an unchanged epoch.
 	if domain.Status(row.Status) == domain.StatusStopped {
 		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "agent %s is stopped", request.Caller.AgentID)
 	}
@@ -167,9 +151,6 @@ func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (Attac
 	}, nil
 }
 
-// claimSession lets a member record the new session file its process created.
-// It may not swap an existing file or claim the team/root session, another
-// agent's file, or a session that already has transcript rows.
 func (k *Kernel) claimSession(ctx context.Context, caller Caller, session string) error {
 	return k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
 		row, err := q.GetAgent(ctx, caller.AgentID)
@@ -203,9 +184,6 @@ func (k *Kernel) ReportActivity(ctx context.Context, caller Caller, running bool
 	return nil
 }
 
-// AuthorizeRoot proves the caller is the attached root. The token is required
-// in addition to the lease so a member that somehow learns the root id and
-// epoch still cannot shut the kernel down.
 func (k *Kernel) AuthorizeRoot(ctx context.Context, caller Caller, rootToken string) error {
 	if err := k.authorizeRootToken(rootToken); err != nil {
 		return err
@@ -216,13 +194,8 @@ func (k *Kernel) AuthorizeRoot(ctx context.Context, caller Caller, rootToken str
 	return k.checkLease(ctx, caller)
 }
 
-// AuthorizeRootToken reports whether token is the kernel's root token. Callers
-// that expose team-wide state use it to tell the trusted root from members.
 func (k *Kernel) AuthorizeRootToken(token string) error { return k.authorizeRootToken(token) }
 
-// IsRootAgent reports whether id is this kernel's root agent. The id alone is
-// not a capability: root calls must also present the root token, which a member
-// never sees.
 func (k *Kernel) IsRootAgent(id string) bool { return id != "" && id == k.rootID }
 
 func (k *Kernel) Subscribe(filter func(Event) bool) *bus.Subscription[Event] {

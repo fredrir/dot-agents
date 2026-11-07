@@ -1,12 +1,5 @@
 package app
 
-// Phase C: global prompt history.
-//
-// Submitted prompts are appended to input's in-memory history (which powers
-// the history picker and search) and to a small JSON file under Layout.Home so
-// they survive restarts. Writes happen once per successful submit, are atomic
-// and 0600, and keep the newest entries only.
-
 import (
 	"encoding/json"
 	"os"
@@ -46,8 +39,6 @@ func (m *Model) historyPath() string {
 	return filepath.Join(dir, "dot-agents", promptHistoryFile)
 }
 
-// loadPromptHistory replaces the composer history with the persisted list.
-// Missing or malformed files fall back to the current in-memory history.
 func (m *Model) loadPromptHistory() {
 	path := m.historyPath()
 	if path == "" {
@@ -68,8 +59,6 @@ func (m *Model) loadPromptHistory() {
 	m.input.SetHistory(items)
 }
 
-// hydrateHistory adds a transcript prompt without duplicating an entry that is
-// already in persisted history.
 func (m *Model) hydrateHistory(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" || slices.Contains(m.input.History(), text) {
@@ -78,11 +67,8 @@ func (m *Model) hydrateHistory(text string) {
 	m.input.Remember(text)
 }
 
-// PromptHistory returns the composer's submitted prompts, oldest first.
 func (m *Model) PromptHistory() []string { return m.input.History() }
 
-// rememberPrompt records a successfully submitted prompt and schedules the
-// history file write. Shell commands deliberately do not reach this path.
 func (m *Model) rememberPrompt(text string) tea.Cmd {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -114,8 +100,6 @@ func (m *Model) savePromptHistory() tea.Cmd {
 	}
 }
 
-// writePromptHistory writes data atomically with 0600 permissions, creating
-// the parent directory when it is missing.
 func writePromptHistory(path string, items []string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

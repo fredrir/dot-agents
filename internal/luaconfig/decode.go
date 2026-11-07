@@ -372,8 +372,6 @@ func (d *decodeState) integer(value any, path string) int64 {
 	if integer, err := number.Int64(); err == nil {
 		return integer
 	}
-	// Lua 5.5 has integer numbers, but arithmetic such as 2^20 produces a
-	// float. Accept an integral float representation as an integer.
 	float, err := number.Float64()
 	if err == nil && math.Trunc(float) == float && float >= math.MinInt64 && float <= math.MaxInt64 {
 		return int64(float)
@@ -391,8 +389,6 @@ func (d *decodeState) object(value any, path string) (map[string]any, bool) {
 	return object, true
 }
 
-// array accepts an empty Lua table: the harness serializes every empty table as
-// {}, because an empty Lua table is both an empty object and an empty array.
 func (d *decodeState) array(value any, path string) ([]any, bool) {
 	switch typed := value.(type) {
 	case []any:
@@ -422,9 +418,6 @@ func (d *decodeState) join() error {
 	return errors.Join(problems...)
 }
 
-// normalizeNumbers turns an integral Lua float such as 2^2 (serialized as
-// "4.0") into an integer, so settings that expect integers do not warn about a
-// mathematically integral value. Non-integral floats are left alone.
 func normalizeNumbers(value any) any {
 	switch typed := value.(type) {
 	case json.Number:
@@ -453,8 +446,6 @@ func normalizeNumbers(value any) any {
 	}
 }
 
-// marshalJSON keeps subagents raw JSON close to what the user wrote: in
-// particular it does not escape <, > and & as HTML.
 func marshalJSON(value any) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -577,8 +568,6 @@ func sortedKeys(object map[string]any) []string {
 	return keys
 }
 
-// cloneBindings preserves a non-nil empty slice: an empty binding list means
-// "disable this action", while nil means "not overridden".
 func cloneBindings(bindings []string) []string {
 	if bindings == nil {
 		return nil

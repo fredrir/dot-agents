@@ -1,13 +1,5 @@
 package app
 
-// Phase C: queued-message editing.
-//
-// ctrl+q pulls the newest typed message out of the live agent queue and into
-// the composer. The previous composer text is held by input.StartEdit and
-// restored on cancel. Cancelling keeps the removed message as a draft in the
-// restored composer instead of re-queueing it at a guessed position, so no
-// message is duplicated or silently lost (the agent queue API has no insert).
-
 import (
 	"strings"
 
@@ -17,7 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// EditingQueued reports whether a queued message is in the composer.
 func (m *Model) EditingQueued() bool { return m.input.Editing() }
 
 func (m *Model) beginQueueEdit() tea.Cmd {
@@ -56,8 +47,6 @@ func (m *Model) beginQueueEdit() tea.Cmd {
 	return nil
 }
 
-// removeQueuedDisplay drops the pending transcript block for the edited
-// message and reports the display label that was used for it.
 func (m *Model) removeQueuedDisplay(text string) string {
 	index := -1
 	display := text
@@ -78,8 +67,6 @@ func (m *Model) removeQueuedDisplay(text string) string {
 	return display
 }
 
-// cancelQueueEdit restores the pre-edit composer with the edited message added
-// as a draft, leaving the agent queue without the removed message.
 func (m *Model) cancelQueueEdit() tea.Cmd {
 	state := cStateFor(m).queue
 	if state == nil {
@@ -94,9 +81,6 @@ func (m *Model) cancelQueueEdit() tea.Cmd {
 	return m.notify("queued message kept in the composer", toastInfo)
 }
 
-// submitQueueEdit sends the edited text to the current recipient. The
-// pre-edit composer was restored by FinishEdit and remains a draft; the edited
-// message is queued/sent through the normal path, never duplicated.
 func (m *Model) submitQueueEdit(text string) tea.Cmd {
 	state := cStateFor(m).queue
 	if state == nil {
@@ -137,21 +121,6 @@ func (m *Model) submitQueueEdit(text string) tea.Cmd {
 	return m.sendToComposer(m.Recipient(), wire, text)
 }
 
-// Steer vs queue.
-//
-// Enter while a turn runs submits to the agent right away (a steer): the
-// agent sees the message at its next step. The queue action is the explicit
-// alternative. It holds the message in app state and leaves its pending
-// transcript block visible; when the recipient's turn settles the app submits
-// every held message for that recipient in order. Pending blocks disappear as
-// the agent commits the messages, not when they are submitted, so the
-// transcript never shows the same prompt twice.
-//
-// A message the app holds is never in the agent queue, so ctrl+q (queue-edit)
-// only ever removes messages the agent already accepted. alt+up recalls a held
-// message first and falls back to ctrl+q when nothing is held locally.
-
-// queuedPrompt is one composer message held until its recipient's turn ends.
 type queuedPrompt struct {
 	gen       int
 	recipient string
@@ -159,7 +128,6 @@ type queuedPrompt struct {
 	display   string
 }
 
-// PendingQueue returns the texts held locally until settle, in order.
 func (m *Model) PendingQueue() []string {
 	out := make([]string, 0, len(m.pending))
 	for _, item := range m.pending {
@@ -171,8 +139,6 @@ func (m *Model) PendingQueue() []string {
 	return out
 }
 
-// queuePrompt holds the composer for the next settle instead of submitting it.
-// Enter keeps its existing meaning: send now, which steers a working agent.
 func (m *Model) queuePrompt() tea.Cmd {
 	if m.input.Editing() {
 		return nil
@@ -193,12 +159,9 @@ func (m *Model) queuePrompt() tea.Cmd {
 	}
 	recipient := m.Recipient()
 	if recipient == domainRoot && !m.running {
-		// An idle root has no turn to hold the message for; send it now.
 		return m.sendHeldNow(recipient, text)
 	}
 	if recipient != domainRoot && !m.agentWorking(recipient) {
-		// A child with no running turn has nothing to wait for; send it the
-		// way Enter would instead of holding it forever.
 		return m.sendHeldNow(recipient, text)
 	}
 	item := queuedPrompt{gen: m.gen, recipient: recipient, text: text, display: text}
@@ -215,8 +178,6 @@ func (m *Model) queuePrompt() tea.Cmd {
 	return tea.Batch(m.rememberPrompt(text), m.animate())
 }
 
-// sendHeldNow delivers a message that did not need holding: the root path takes
-// the same route as Enter, children go straight to the child queue.
 func (m *Model) sendHeldNow(recipient, text string) tea.Cmd {
 	m.input.SetValue("")
 	m.invalidateDraftTick()
@@ -230,7 +191,6 @@ func (m *Model) sendHeldNow(recipient, text string) tea.Cmd {
 	return tea.Batch(m.sendToComposer(recipient, text, text), m.loadChild())
 }
 
-// showQueued adds the pending transcript block and the top-rule count.
 func (m *Model) showQueued(item queuedPrompt) {
 	m.queued = append(m.queued, item.display)
 	if feed := m.queueFeed(item.recipient); feed != nil {
@@ -238,8 +198,6 @@ func (m *Model) showQueued(item queuedPrompt) {
 	}
 }
 
-// dropQueuedDisplay removes one held message from the pending display. It is
-// used by recall; a flush keeps the block until the agent commits the text.
 func (m *Model) dropQueuedDisplay(item queuedPrompt) {
 	if feed := m.queueFeed(item.recipient); feed != nil {
 		feed.Unqueue([]string{item.display})
@@ -252,8 +210,6 @@ func (m *Model) dropQueuedDisplay(item queuedPrompt) {
 	}
 }
 
-// queueFeed is the feed that can show a pending block for recipient: the root
-// feed always, a child feed only while that child's transcript is open.
 func (m *Model) queueFeed(recipient string) *transcript.Feed {
 	if recipient == domainRoot {
 		return m.feed
@@ -264,8 +220,6 @@ func (m *Model) queueFeed(recipient string) *transcript.Feed {
 	return nil
 }
 
-// queueRecall pulls the newest held message for the current recipient back
-// into the composer. Other drafts and held messages are preserved.
 func (m *Model) queueRecall() tea.Cmd {
 	if m.input.Editing() {
 		return nil
@@ -296,10 +250,6 @@ func (m *Model) queueRecall() tea.Cmd {
 	return m.notify("no queued messages", toastInfo)
 }
 
-// flushQueue submits every message held for recipient in order. Root messages
-// go straight to the agent; child messages become send commands. A message
-// stays counted until the agent commits it, so its pending block is never
-// duplicated.
 func (m *Model) flushQueue(recipient string) tea.Cmd {
 	if len(m.pending) == 0 {
 		return nil
@@ -335,9 +285,6 @@ func (m *Model) flushQueue(recipient string) tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	for _, item := range submitted {
-		// A child transcript commit is not observable while another view is
-		// open, so drop the pending display when the send is accepted instead
-		// of leaking a count no event can clear.
 		m.dropQueuedDisplay(item)
 		cmds = append(cmds, m.sendToComposer(recipient, item.text, item.text))
 	}
@@ -348,8 +295,6 @@ func (m *Model) flushQueue(recipient string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// flushIdleChildQueues sends held child messages once that child stops
-// working. Root messages flush only on EventSettled.
 func (m *Model) flushIdleChildQueues() tea.Cmd {
 	if len(m.pending) == 0 {
 		return nil
@@ -378,8 +323,6 @@ func (m *Model) flushIdleChildQueues() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// agentWorking reports whether name has a turn in flight. The root uses the
-// app's running flag as well as the agent status so tests and the UI agree.
 func (m *Model) agentWorking(name string) bool {
 	if name == domainRoot {
 		if m.session == nil || m.session.Agent == nil {

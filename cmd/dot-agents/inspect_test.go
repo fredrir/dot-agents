@@ -33,9 +33,6 @@ func TestDecodeReceiptDecodesEveryColumn(t *testing.T) {
 	require.Equal(t, []string{"review"}, skills)
 }
 
-// TestDecodeReceiptKeepsEqualEmptyColumns covers the old map keyed by payload:
-// identical columns collapsed into one entry, so one field was never decoded
-// and serialized as null instead of [].
 func TestDecodeReceiptKeepsEqualEmptyColumns(t *testing.T) {
 	row := storedb.Receipt{Breakdown: `{}`, ContextFiles: `[]`, Skills: `[]`}
 
@@ -54,7 +51,6 @@ func TestDecodeReceiptNamesTheFailingColumn(t *testing.T) {
 	require.ErrorContains(t, err, "context files")
 }
 
-// captureStdout runs fn with os.Stdout redirected and returns what it printed.
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -161,8 +157,6 @@ func TestContextJSONOutputStaysValid(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	require.Equal(t, "lead", report.Agent)
 	require.Equal(t, "team", report.Team)
-	// JSON represents the ESC as the two characters \u001b; decoding restores
-	// the stored data unchanged, which is the contract of machine output.
 	require.Contains(t, report.System, "\x1b")
 }
 

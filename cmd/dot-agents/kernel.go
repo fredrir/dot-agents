@@ -36,8 +36,6 @@ func kernelStartConfig() (token string, settingsJSON []byte, bridgeEntry string,
 			return "", nil, "", kernel.Launcher{}, fmt.Errorf("parse %s: %w", kernel.EnvLauncherJSON, err)
 		}
 	}
-	// Children inherit the kernel's environment. Clear root-only configuration
-	// before any child process starts so a subagent cannot read the token.
 	for _, key := range []string{kernel.EnvRootToken, kernel.EnvSettingsJSON, kernel.EnvBridgeEntry, kernel.EnvLauncherJSON} {
 		if err := os.Unsetenv(key); err != nil {
 			return "", nil, "", kernel.Launcher{}, fmt.Errorf("clear %s: %w", key, err)
@@ -94,7 +92,6 @@ func (c *kernelCmd) Run(e env) (err error) {
 	}
 	logger.Info("kernel listening", "socket", socket)
 
-	// The root pi process holds our stdin; EOF means it is gone.
 	parentGone := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)

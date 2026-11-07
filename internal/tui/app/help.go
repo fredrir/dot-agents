@@ -1,11 +1,5 @@
 package app
 
-// Help dialog (phase B1).
-//
-// The help modal is generated from the live keymap and command list, so user
-// remaps and feature commands show up without a second table. Sections cover
-// keybindings, slash commands, modes and the less discoverable workflows.
-
 import (
 	"fmt"
 	"strings"
@@ -22,11 +16,8 @@ import (
 
 const b1HelpKeyColumn = 14
 
-// b1ModeCycle documents the order used by cycleMode.
 const b1ModeCycle = "smart → plan → auto → normal"
 
-// b1Theme falls back to the dark theme when a modal is rendered without one
-// (embedders and a few tests call Render directly).
 func b1Theme(env overlay.Env) *theme.Theme {
 	if env.Theme != nil {
 		return env.Theme
@@ -34,7 +25,6 @@ func b1Theme(env overlay.Env) *theme.Theme {
 	return theme.New(true)
 }
 
-// b1OpenHelp opens the scrollable help dialog.
 func (m *Model) b1OpenHelp() tea.Cmd {
 	if m.modal() != nil {
 		return nil
@@ -42,13 +32,11 @@ func (m *Model) b1OpenHelp() tea.Cmd {
 	return m.pushModal(&b1HelpModal{model: m})
 }
 
-// b1HelpAction is one row in a keybinding group.
 type b1HelpAction struct {
 	action keymap.Action
 	label  string
 }
 
-// b1HelpGroup keeps the ordering explicit; the keymap package has no grouping.
 type b1HelpGroup struct {
 	title   string
 	actions []b1HelpAction
@@ -107,7 +95,6 @@ var b1HelpGroups = []b1HelpGroup{
 	}},
 }
 
-// b1HelpModal is a centered, scrollable reference sheet.
 type b1HelpModal struct {
 	model  *Model
 	top    int
@@ -162,8 +149,6 @@ func (h *b1HelpModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	return overlay.Event{}, nil, false
 }
 
-// Scroll moves the help viewport; the shell forwards wheel and pgup/pgdn here
-// when the dialog declines them.
 func (h *b1HelpModal) Scroll(delta int) { h.scroll(delta) }
 
 func (h *b1HelpModal) scroll(delta int) {
@@ -194,7 +179,6 @@ func (h *b1HelpModal) Footer(env overlay.Env) string {
 
 func (h *b1HelpModal) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
 
-// b1HelpLines builds the complete (unwindowed) help content.
 func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 	line := func(text string) string { return xansi.Truncate(text, width, "…") }
 	overrides := m.keys.Overrides()
@@ -263,14 +247,14 @@ func b1HelpActionLine(m *Model, t *theme.Theme, width int, entry b1HelpAction, o
 	hint := b3OneLine(m.KeyHint(entry.action))
 	key := hint
 	if key == "" {
-		key = "—"
+		key = ""
 	}
 	keyStyle := t.Text
 	marker := ""
 	if keys, changed := overrides[string(entry.action)]; changed {
 		keyStyle = t.Warning
 		if len(keys) == 0 {
-			key = "—"
+			key = ""
 		}
 		marker = "  (remapped)"
 	}
@@ -287,8 +271,6 @@ func hintOr(m *Model, action keymap.Action, fallback string) string {
 	return fallback
 }
 
-// b1WrapStyled wraps plain text and styles each resulting line, keeping the
-// continuation lines aligned under the first one.
 func b1WrapStyled(prefix, text string, width int, style lipgloss.Style) []string {
 	available := max(width-xansi.StringWidth(prefix), 1)
 	wrapped := xansi.Wrap(text, available, "")

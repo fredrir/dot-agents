@@ -6,10 +6,6 @@ import (
 	"fmt"
 )
 
-// TruncateTranscript deletes every transcript row of sessionID whose seq is
-// greater than afterSeq. It is used by rewind, which keeps the messages at or
-// before a checkpoint. Messages appended afterwards reuse the freed seqs,
-// because the kernel allocates the next seq from MAX(seq).
 func (s *Store) TruncateTranscript(ctx context.Context, sessionID string, afterSeq int64) error {
 	if sessionID == "" {
 		return errors.New("transcript session required")

@@ -19,7 +19,6 @@ import (
 
 const keyCommandTimeout = 30 * time.Second
 
-// Init is what a parent hands a native child: the config subset it needs and already resolved keys.
 type Init struct {
 	File config.File       `json:"file"`
 	Keys map[string]string `json:"keys"`
@@ -115,7 +114,6 @@ func (c *Catalog) keyLocked(ctx context.Context, name string, provider config.Pr
 	return key, nil
 }
 
-// Init packs the providers behind refs for a child, resolving their keys here so the child never runs key commands.
 func (c *Catalog) Init(ctx context.Context, refs ...string) (Init, error) {
 	file := config.File{Model: c.file.Model, Thinking: c.file.Thinking, Providers: map[string]config.Provider{}}
 	keys := map[string]string{}

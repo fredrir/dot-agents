@@ -188,7 +188,7 @@ func htmlTool(b *transcript.Tool) string {
 		out.WriteString(` <span class="label">` + html.EscapeString(label) + `</span>`)
 	}
 	if summary := oneLine(b.Summary); summary != "" {
-		out.WriteString(` — <span class="summary">` + html.EscapeString(summary) + `</span>`)
+		out.WriteString(` <span class="summary">` + html.EscapeString(summary) + `</span>`)
 	}
 	switch {
 	case b.Failed:
@@ -255,8 +255,6 @@ func htmlMarker(b *transcript.Marker) string {
 	return `<div class="block marker">` + html.EscapeString(text) + `</div>`
 }
 
-// htmlDiff emits one escaped span per diff line. File headers, hunk headers,
-// additions and deletions get classes so the inline stylesheet can colour them.
 func htmlDiff(output string) string {
 	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
 	var b strings.Builder
@@ -286,8 +284,6 @@ func htmlDiff(output string) string {
 	return b.String()
 }
 
-// cssColor accepts only hex colours so a custom theme cannot inject arbitrary
-// CSS into the standalone document.
 func cssColor(value, fallback string) string {
 	value = strings.TrimSpace(value)
 	if len(value) < 4 || len(value) > 9 || value[0] != '#' {

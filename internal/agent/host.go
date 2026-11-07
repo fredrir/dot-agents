@@ -9,7 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tools"
 )
 
-// ErrLost means another process holds this agent's lease or the kernel is gone; the agent must stop.
 var ErrLost = errors.New("kernel lease lost")
 
 type KernelTool struct {
@@ -45,7 +44,6 @@ type ContextFile struct {
 	Chars int64
 }
 
-// Host is the kernel as seen by one attached agent.
 type Host interface {
 	CallTool(ctx context.Context, call ToolCall) (tools.Result, error)
 	WaitInbox(ctx context.Context) error

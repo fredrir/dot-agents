@@ -14,33 +14,11 @@ import (
 )
 
 const (
-	// defaultApprovalTimeout prevents a forgotten permission dialog from
-	// blocking a turn forever. Options.ApprovalTimeout overrides it.
 	defaultApprovalTimeout = 10 * time.Minute
-	// maxConsecutiveDenials and maxTurnDenials pause a turn that keeps hitting
-	// the approval boundary, so the model stops retrying instead of burning the
-	// context on denied calls.
 	maxConsecutiveDenials = 3
 	maxTurnDenials        = 20
 )
 
-// Mode selects how the agent treats tool calls that can change the workspace.
-//
-//   - ModeSmart is the default: autonomy inside a boundary. It runs read-only
-//     tools, agent coordination, delegation, edits and writes inside the
-//     workspace and simple allow-listed bash commands without asking. It asks
-//     for anything that crosses the workspace boundary, for commands it cannot
-//     parse, and for unknown tools.
-//   - ModeNormal is manual mode: it asks before every mutating, delegating or
-//     unknown tool and allows read-only tools. It stays available for sensitive
-//     work and keeps the old prompt-heavy behavior.
-//   - ModePlan refuses mutating, delegating and kernel state-changing tools and
-//     tells the model to present a plan instead. Read-only tools still run.
-//   - ModeAuto runs every tool without asking.
-//
-// A child agent applies the same policy. When it needs approval but has no
-// interactive UI, it gets a denial that tells it to choose a safer alternative
-// or report back to its parent.
 type Mode string
 
 const (
@@ -50,8 +28,6 @@ const (
 	ModeAuto   Mode = "auto"
 )
 
-// ParseMode converts a command-palette or config value; unknown values report
-// false. The empty value means the default smart mode.
 func ParseMode(value string) (Mode, bool) {
 	switch Mode(value) {
 	case "":
@@ -71,18 +47,12 @@ func normalizeMode(mode Mode) Mode {
 	}
 }
 
-// ToolClass groups tools by the risk of running them.
 type ToolClass int
 
 const (
-	// ToolClassOther is a custom or unknown tool. The policy asks before running
-	// one and never treats it as safe by default.
 	ToolClassOther ToolClass = iota
-	// ToolClassReadOnly only observes the workspace or the team.
 	ToolClassReadOnly
-	// ToolClassMutating changes files or shared kernel state.
 	ToolClassMutating
-	// ToolClassDelegation starts or steers another agent.
 	ToolClassDelegation
 )
 
@@ -114,9 +84,6 @@ var toolClasses = map[string]ToolClass{
 	protocol.ToolInterruptAgent: ToolClassDelegation,
 }
 
-// ClassOf reports the risk class of a local or kernel tool. Classification is
-// by tool name, so an unknown custom tool is ToolClassOther and the policy
-// asks before running it rather than silently allowing it.
 func ClassOf(tool string) ToolClass {
 	if class, ok := toolClasses[tool]; ok {
 		return class
@@ -137,16 +104,11 @@ func (c ToolClass) String() string {
 	}
 }
 
-// Decision is the answer to one ApprovalRequest.
 type Decision int
 
 const (
-	// Deny refuses the tool call; the model sees a synthetic permission result.
 	Deny Decision = iota
-	// AllowOnce runs this single call.
 	AllowOnce
-	// AllowAlways runs this call and later calls of the same tool and class for
-	// the rest of the agent's life. It is not persisted across restarts.
 	AllowAlways
 )
 
@@ -161,10 +123,6 @@ func (d Decision) String() string {
 	}
 }
 
-// ApprovalRequest describes one tool call that needs a user decision. Class and
-// Risk overlap so older UIs can keep reading Class; Risk, Reversible and Reason
-// explain why the policy asked, and Pattern is the scoped grant that AllowAlways
-// would create.
 type ApprovalRequest struct {
 	CallID     string
 	Tool       string
@@ -178,14 +136,6 @@ type ApprovalRequest struct {
 	Preview    string
 }
 
-// Approvals asks the user whether a tool call may run. A returned error, a
-// cancelled context, a timeout and an invalid decision all mean Deny.
-//
-// Request runs on its own goroutine and must respect ctx. Implementations may
-// answer immediately or block until the user chooses. A TUI that renders its own
-// modal can leave Approvals nil, listen for EventApprovalRequested and answer
-// through Agent.Decide/Resolve; leaving Approvals nil and never answering blocks
-// the turn until Options.ApprovalTimeout expires, which defaults to ten minutes.
 type Approvals interface {
 	Request(ctx context.Context, req ApprovalRequest) (Decision, error)
 }
@@ -195,16 +145,12 @@ type pendingApproval struct {
 	decision chan Decision
 }
 
-// Mode reports the current execution mode.
 func (a *Agent) Mode() Mode {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.mode
 }
 
-// SetMode changes the execution mode and settles requests that are already
-// pending: switching to auto allows them once, switching to plan denies them.
-// Switching to smart or normal leaves them for the user.
 func (a *Agent) SetMode(mode Mode) {
 	mode = normalizeMode(mode)
 	a.mu.Lock()
@@ -224,41 +170,28 @@ func (a *Agent) SetMode(mode Mode) {
 	}
 }
 
-// SetApprovals replaces the approval handler. Pass nil to rely solely on events
-// and Agent.Decide, as the TUI does.
 func (a *Agent) SetApprovals(approvals Approvals) {
 	a.mu.Lock()
 	a.approvals = approvals
 	a.mu.Unlock()
 }
 
-// SetAlwaysAllowed adds a tool-wide grant for the rest of the agent's life. It
-// is not persisted. Prefer the scoped grants produced by AllowAlways, or
-// SetGrants when a UI wants to edit the grant list directly.
-//
-// Deprecated: a tool-wide grant bypasses the smart policy for that tool,
-// including its boundary checks. Use it only as a manual escape hatch.
 func (a *Agent) SetAlwaysAllowed(tool string, class ToolClass) {
 	a.addGrant(Grant{Tool: tool, Class: class, Created: time.Now()})
 }
 
-// Grants lists the standing approvals in the order they were created.
 func (a *Agent) Grants() []Grant {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return cloneGrants(a.grants)
 }
 
-// SetGrants replaces the standing approvals, for example after loading them
-// from a settings UI. The agent only keeps them in memory.
 func (a *Agent) SetGrants(grants []Grant) {
 	a.mu.Lock()
 	a.grants = cloneGrants(grants)
 	a.mu.Unlock()
 }
 
-// RevokeGrant removes a grant with the same tool and pattern and reports
-// whether one was removed.
 func (a *Agent) RevokeGrant(grant Grant) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -271,7 +204,6 @@ func (a *Agent) RevokeGrant(grant Grant) bool {
 	return false
 }
 
-// ClearGrants removes every standing approval.
 func (a *Agent) ClearGrants() {
 	a.mu.Lock()
 	a.grants = nil
@@ -297,9 +229,6 @@ func (a *Agent) addGrantLocked(grant Grant) {
 	a.grants = append(a.grants, grant)
 }
 
-// grantIsScoped reports whether an automatic AllowAlways may be stored. A
-// bash/edit/write call with no derivable pattern must never become a tool-wide
-// grant by accident.
 func grantIsScoped(grant Grant) bool {
 	if grant.Tool == "" {
 		return false
@@ -315,8 +244,6 @@ func grantIsScoped(grant Grant) bool {
 	}
 }
 
-// PendingApprovals lists unresolved requests in the order they were made, so a
-// TUI can restore a permission modal after a redraw or reconnect.
 func (a *Agent) PendingApprovals() []ApprovalRequest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -333,11 +260,8 @@ func (a *Agent) PendingApprovals() []ApprovalRequest {
 	return out
 }
 
-// Decide answers a pending request. It is a no-op when callID is unknown, which
-// happens when the turn was already aborted or the request resolved.
 func (a *Agent) Decide(callID string, decision Decision) { a.Resolve(callID, decision) }
 
-// Resolve answers a pending request and reports whether it was still waiting.
 func (a *Agent) Resolve(callID string, decision Decision) bool {
 	a.mu.Lock()
 	pending, ok := a.pending[callID]
@@ -356,14 +280,6 @@ func (a *Agent) Resolve(callID string, decision Decision) bool {
 	}
 }
 
-// gate reports whether the call must be replaced with a synthetic result. It is
-// called before local tools and before kernel tools, so plan mode and the smart
-// boundary cannot leak changes through delegation.
-//
-// Approval failures are contained: a handler error, a timeout, an aborted turn
-// and a child without an interactive UI all become a tool result for the model,
-// never a stuck turn. Three consecutive denials or twenty denials in one turn
-// pause further mutating calls and end that turn cleanly.
 func (a *Agent) gate(ctx context.Context, call llm.Part) (tools.Result, bool) {
 	a.mu.Lock()
 	policy := a.policyLocked()
@@ -383,11 +299,6 @@ func (a *Agent) gate(ctx context.Context, call llm.Part) (tools.Result, bool) {
 		return tools.Result{}, false
 	}
 
-	// A child has no dialog of its own. Rather than hanging until the approval
-	// timeout, tell it to choose a safer path or report back to its parent.
-	// This is a policy boundary, not the user declining: it must not count
-	// toward the denial brake, which exists to stop a model retrying decisions
-	// the user already refused.
 	if !root && approvals == nil {
 		return childApprovalBlocked(call, a.toolbox.label(call)), true
 	}
@@ -415,8 +326,6 @@ const (
 	approvalCancelled
 )
 
-// ask registers a pending request, emits its events and waits for a decision,
-// a timeout or the end of the turn. Outcome tells the caller which happened.
 func (a *Agent) ask(ctx context.Context, call llm.Part, policy Policy, decision PolicyDecision) (Decision, approvalOutcome) {
 	grant := policy.GrantFor(call)
 	request := ApprovalRequest{
@@ -494,16 +403,12 @@ func (a *Agent) policyLocked() Policy {
 	return Policy{Cwd: a.cwd, Mode: a.mode, Grants: cloneGrants(a.grants)}
 }
 
-// Policy returns the current policy snapshot for a TUI "why" panel or a policy
-// test command. The returned grants are a copy.
 func (a *Agent) Policy() Policy {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.policyLocked()
 }
 
-// Explain reports the risk and decision the current policy would apply to call,
-// without running it or asking anyone.
 func (a *Agent) Explain(call llm.Part) (Risk, PolicyDecision) {
 	return a.Policy().Explain(call)
 }
@@ -586,9 +491,6 @@ func pausedBlocked(call llm.Part) tools.Result {
 	}
 }
 
-// approvalPreview renders the proposed change without touching the workspace.
-// Bash commands are shown in full up to 4 KiB so the user can read what will
-// run, with an explicit truncation marker beyond that.
 func approvalPreview(call llm.Part) string {
 	raw := json.RawMessage(call.Arguments)
 	switch call.Name {

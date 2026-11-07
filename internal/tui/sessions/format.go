@@ -43,8 +43,6 @@ func matches(item Item, query string) bool {
 	return false
 }
 
-// fit truncates or right-pads plain text to exactly width cells. Call it before styling so the
-// style never has to touch a clipped ANSI sequence.
 func fit(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -56,7 +54,6 @@ func fit(text string, width int) string {
 	return text
 }
 
-// truncate shortens text to at most width cells, marking the cut with an ellipsis.
 func truncate(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -80,8 +77,6 @@ func truncate(text string, width int) string {
 	return b.String() + "…"
 }
 
-// wrap breaks text into lines of at most width cells, preserving explicit newlines and
-// splitting words that are longer than a line.
 func wrap(text string, width int) []string {
 	if width <= 0 {
 		return nil
@@ -125,7 +120,6 @@ func wrap(text string, width int) []string {
 	return lines
 }
 
-// splitWidth cuts text after roughly width cells and returns the head and the remainder.
 func splitWidth(text string, width int) (string, string) {
 	var b strings.Builder
 	used := 0
@@ -164,8 +158,6 @@ func shortID(id string) string {
 	if len(runes) <= limit {
 		return id
 	}
-	// Cut by runes: a byte slice could split a multi-byte rune and hand
-	// invalid UTF-8 to the terminal.
 	return string(runes[:limit])
 }
 

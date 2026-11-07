@@ -4,19 +4,12 @@ import (
 	"sort"
 )
 
-// Match is one search hit inside a line. Start and End are half-open rune offsets into the
-// line with ANSI escapes removed, and Text is the matched substring.
 type Match struct {
 	Line       int
 	Start, End int
 	Text       string
 }
 
-// State is a search session over a snapshot of lines.
-//
-// Current is the zero-based index into Matches. The method that returns the current Match
-// is named CurrentMatch because Go does not allow a field and a method with the same name;
-// Current stays an int so the UI can render a "3/12" counter directly.
 type State struct {
 	Query   Query
 	Matches []Match
@@ -25,11 +18,6 @@ type State struct {
 	Err     error
 }
 
-// Search rebuilds the matches over all lines. It keeps the previous current match when it
-// still exists (same line and start offset), otherwise it picks the closest match on the
-// same line, and finally clamps the previous index into the new match list. Open follows
-// the query text. An invalid regular expression is reported through Err; the previous
-// matches are dropped in that case.
 func (s *State) Search(lines []string) {
 	previous, hadCurrent := s.CurrentMatch()
 	previousIndex := s.Current
@@ -84,8 +72,6 @@ func (s *State) Search(lines []string) {
 	s.Current = relocate(s.Matches, previous, hadCurrent, previousIndex)
 }
 
-// relocate picks the match a rebuilt list should select. It prefers the exact previous
-// hit, then the nearest hit on the same line, and finally the clamped previous index.
 func relocate(matches []Match, previous Match, hadCurrent bool, previousIndex int) int {
 	if len(matches) == 0 {
 		return 0
@@ -123,8 +109,6 @@ func relocate(matches []Match, previous Match, hadCurrent bool, previousIndex in
 	return previousIndex
 }
 
-// Next moves the current match by delta, wrapping around in both directions. It does
-// nothing when there are no matches.
 func (s *State) Next(delta int) {
 	n := len(s.Matches)
 	if n == 0 {
@@ -142,8 +126,6 @@ func (s *State) Next(delta int) {
 	s.Current = index
 }
 
-// CurrentMatch returns the selected match. It reports false when there are no matches or
-// Current is out of range.
 func (s *State) CurrentMatch() (Match, bool) {
 	if s.Current < 0 || s.Current >= len(s.Matches) {
 		return Match{}, false
@@ -151,8 +133,6 @@ func (s *State) CurrentMatch() (Match, bool) {
 	return s.Matches[s.Current], true
 }
 
-// Count returns the one-based position of the current match and the total number of
-// matches. It returns 0, 0 when nothing matches.
 func (s *State) Count() (int, int) {
 	if len(s.Matches) == 0 {
 		return 0, 0
@@ -167,8 +147,6 @@ func (s *State) Count() (int, int) {
 	return index + 1, len(s.Matches)
 }
 
-// Spans returns the highlight spans for one line, in order. Matches are kept sorted by
-// line and start offset, so this is a binary search followed by a short scan.
 func (s *State) Spans(line int) [][2]int {
 	index := sort.Search(len(s.Matches), func(i int) bool {
 		return s.Matches[i].Line >= line

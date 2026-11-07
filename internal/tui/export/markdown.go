@@ -51,8 +51,6 @@ func markdownBlock(b transcript.Block, e env) string {
 		}
 		return "*" + text + "*"
 	default:
-		// Unknown blocks fall back to their rendered text so custom block
-		// types still appear in exports.
 		return strings.Join(safeRender(b, e.ctx), "\n")
 	}
 }
@@ -112,14 +110,14 @@ func markdownTool(b *transcript.Tool) string {
 		out.WriteString(label)
 	}
 	if summary := escapeMetadata(oneLine(b.Summary)); summary != "" {
-		out.WriteString(" — ")
+		out.WriteString("")
 		out.WriteString(summary)
 	}
 	switch {
 	case b.Failed:
-		out.WriteString(" — **failed**")
+		out.WriteString(" **failed**")
 	case b.Running:
-		out.WriteString(" — running")
+		out.WriteString(" running")
 	}
 	output := strings.TrimRight(clean(b.Output), "\n")
 	if strings.TrimSpace(output) != "" {
@@ -163,15 +161,10 @@ func markdownFailure(b *transcript.Failure) string {
 	return "**Error:** " + text
 }
 
-// escapeMetadata escapes the characters that can start raw HTML in Markdown
-// metadata such as a document title, tool name, label or summary. Prose and
-// fenced tool output are deliberately left as the author wrote them.
 func escapeMetadata(s string) string { return metadataEscaper.Replace(s) }
 
 var metadataEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// fenced wraps content in a backtick fence that is longer than any run of
-// backticks in the content, so tool output cannot terminate its own fence.
 func fenced(content, hint string) string {
 	content = strings.TrimRight(content, "\n")
 	longest, run := 0, 0

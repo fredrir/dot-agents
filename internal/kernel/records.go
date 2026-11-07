@@ -117,7 +117,6 @@ func (k *Kernel) RecordUsage(ctx context.Context, record UsageRecord) error {
 	return nil
 }
 
-// RecordCompaction journals the compaction and returns the marker the bridge re-inserts with pins.
 func (k *Kernel) RecordCompaction(ctx context.Context, record CompactionRecord) (string, error) {
 	if err := k.checkLease(ctx, record.Caller); err != nil {
 		return "", err
@@ -205,8 +204,6 @@ func (k *Kernel) SendUserMessage(ctx context.Context, caller Caller, address, te
 	if err != nil {
 		return err
 	}
-	// The root may message anyone. A child may steer only its own descendants;
-	// in particular it must never inject a user-role message into the root.
 	if callerRow.ID != k.rootID && (target.ID == callerRow.ID || !domain.IsAncestorPath(callerRow.Path, target.Path)) {
 		return domain.Errorf(domain.CodeUnauthorized, "agent %q is not in your subtree", address)
 	}

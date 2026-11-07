@@ -1,17 +1,5 @@
 package app
 
-// Phase B3: team overview, unread tracking and the feature registrations.
-//
-// The app keeps its shell state in the Model struct. Phase B3 needs a little
-// state of its own (unread counts, previous roster statuses, the pending
-// approval queue and the notifier) but the Model struct belongs to app-core and
-// is edited concurrently, so the state lives in a package-level map keyed by
-// the model pointer. Bubble Tea updates a model from one goroutine at a time;
-// the map itself is guarded by a mutex because tests and embedders may create
-// and drive several models concurrently. Models are never used as values, so
-// pointer identity is stable. The map grows with the models a process creates;
-// a TUI process has exactly one, and test processes are short lived.
-
 import (
 	"fmt"
 	"strings"
@@ -33,7 +21,6 @@ import (
 
 type b3State struct {
 	unread map[string]int
-	// prior maps an agent name to the status last reported by the team feed.
 	prior map[string]string
 
 	notifier        *notify.Notifier
@@ -101,9 +88,6 @@ func init() {
 	registerMessage(func(m *Model, msg rewindDoneMsg) tea.Cmd { return m.onRewindDone(msg) })
 }
 
-// b3OverviewModal adapts agentsview.Overview's generic "open" and "return"
-// event kinds to namespaced kinds. Other feature files may use "open" for their
-// own dialogs; the overlay registry has one handler per kind.
 type b3OverviewModal struct {
 	*agentsview.Overview
 }
@@ -119,8 +103,6 @@ func (o *b3OverviewModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	return event, cmd, handled
 }
 
-// openAgentsOverview shows the roster. Opening it never interrupts a child;
-// selecting an agent only switches the transcript.
 func (m *Model) openAgentsOverview() tea.Cmd {
 	if _, ok := m.modal().(*b3OverviewModal); ok {
 		return nil
@@ -145,7 +127,6 @@ func b3AgentsReturn(m *Model, _ overlay.Event) tea.Cmd {
 	return tea.Batch(m.popModal(), m.returnToLead())
 }
 
-// ViewedAgent reports the child transcript on screen, or "" for the lead.
 func (m *Model) ViewedAgent() string {
 	if m.child == nil {
 		return ""
@@ -153,7 +134,6 @@ func (m *Model) ViewedAgent() string {
 	return m.child.name
 }
 
-// Unread reports the unread result count for one agent.
 func (m *Model) Unread(name string) int {
 	if name == "" {
 		return 0
@@ -161,7 +141,6 @@ func (m *Model) Unread(name string) int {
 	return b3StateFor(m).unread[name]
 }
 
-// UnreadCounts returns a copy of the unread map keyed by agent name.
 func (m *Model) UnreadCounts() map[string]int {
 	state := b3StateFor(m)
 	counts := make(map[string]int, len(state.unread))
@@ -173,7 +152,6 @@ func (m *Model) UnreadCounts() map[string]int {
 	return counts
 }
 
-// UnreadTotal reports the unread result count across every child agent.
 func (m *Model) UnreadTotal() int {
 	total := 0
 	for _, count := range b3StateFor(m).unread {
@@ -182,12 +160,8 @@ func (m *Model) UnreadTotal() int {
 	return total
 }
 
-// ClearUnread drops the unread counter for one agent.
 func (m *Model) ClearUnread(name string) { m.clearUnread(name) }
 
-// b3FooterStatus is registered with registerStatus. It adds the permission
-// queue and unread result counters to the footer, right aligned after the
-// built-in parts.
 func (m *Model) b3FooterStatus() string {
 	t := m.theme
 	parts := make([]string, 0, 2)
@@ -219,9 +193,6 @@ func (m *Model) incrementUnread(name string) {
 	state.unread[name]++
 }
 
-// FeatureTeam applies roster updates and runs the phase B3 team observer. The
-// shell already does this for live sessions; tests and embedders use the
-// exported method to drive the same path without a kernel.
 func (m *Model) FeatureTeam(updates []client.TeamUpdate) tea.Cmd {
 	for _, update := range updates {
 		m.agents.apply(update)
@@ -232,9 +203,6 @@ func (m *Model) FeatureTeam(updates []client.TeamUpdate) tea.Cmd {
 	return featureTeamHook(m, updates)
 }
 
-// FeatureEvent runs the phase B3 agent-event observer without the shell's
-// built-in feed handling. Tests use it to drive approvals, timelines and unread
-// state without a live agent.
 func (m *Model) FeatureEvent(event agent.Event) tea.Cmd {
 	if featureEventHook == nil {
 		return nil
@@ -247,8 +215,6 @@ func b3TeamHook(m *Model, updates []client.TeamUpdate) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, update := range updates {
 		if update.Reset {
-			// A resync re-describes the whole roster. It is not a settlement and
-			// must not create "finished" notifications for idle agents.
 			state.prior = make(map[string]string, len(update.Agents))
 			for _, view := range update.Agents {
 				state.prior[view.Name] = view.Status
@@ -298,7 +264,6 @@ func b3TeamHook(m *Model, updates []client.TeamUpdate) tea.Cmd {
 		}
 	}
 	if viewed := m.ViewedAgent(); viewed != "" {
-		// Anything settling in the transcript on screen is being read.
 		m.clearUnread(viewed)
 	}
 	return tea.Batch(cmds...)
@@ -333,14 +298,8 @@ func b3FirstNonEmpty(values ...string) string {
 	return ""
 }
 
-// b3OneLine sanitizes model-controlled text and flattens it for a single-line
-// field. It is textsafe.OneLine so dialogs, toasts and timeline rows never
-// carry terminal escapes or dangerous Unicode format controls.
 func b3OneLine(text string) string { return textsafe.OneLine(text) }
 
-// b3SafeText sanitizes multi-line model-controlled text while keeping newlines
-// and tabs. Tool arguments and message previews must not be able to inject
-// escape sequences into a dialog.
 func b3SafeText(text string) string { return textsafe.Display(text) }
 
 func b3Clip(text string, limit int) string {
@@ -361,7 +320,6 @@ func b3Truncate(text string, width int) string {
 	return xansi.Truncate(text, width, "…")
 }
 
-// b3Wrap word wraps plain or ANSI text to width cells.
 func b3Wrap(text string, width int) []string {
 	if width <= 0 {
 		return nil

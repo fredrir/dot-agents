@@ -1,8 +1,3 @@
-// Package agentsview provides the two team modals: an agent overview tree and a
-// chronological activity timeline.
-//
-// Both modals are passive: the app owns the data (client.AgentView snapshots,
-// unread counts and timeline entries) and routes input through overlay.Modal.
 package agentsview
 
 import (
@@ -18,14 +13,11 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// fallbackTheme keeps Render deterministic when the app forgets to set Env.Theme.
 var fallbackTheme = theme.New(true)
 
-// Elapsed formats the age of a started timestamp compactly: 3s, 2m10s, 1h04m,
-// 2d03h. A zero timestamp is unknown and renders as an em dash.
 func Elapsed(now, started time.Time) string {
 	if started.IsZero() {
-		return "—"
+		return ""
 	}
 	elapsed := now.Sub(started)
 	if elapsed < 0 {
@@ -45,9 +37,6 @@ func Elapsed(now, started time.Time) string {
 	}
 }
 
-// Preview sanitizes text, collapses all whitespace and truncates it to width
-// cells. Escape sequences and dangerous Unicode format controls are removed
-// before the width is measured.
 func Preview(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -56,8 +45,6 @@ func Preview(text string, width int) string {
 	if text == "" {
 		return ""
 	}
-	// A string with no more bytes than cells cannot overflow, so the common
-	// short agent/status values skip truncation entirely.
 	if len(text) <= width {
 		return text
 	}
@@ -82,7 +69,6 @@ func compact(n int64) string {
 	}
 }
 
-// truncate shortens text to width cells, adding an ellipsis when needed.
 func truncate(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -90,9 +76,6 @@ func truncate(text string, width int) string {
 	return xansi.Truncate(text, width, "…")
 }
 
-// cellWidth is lipgloss.Width for plain text with a fast ASCII path. The
-// grapheme-aware width walk dominates the cold measurement pass otherwise;
-// escape sequences and wide characters still use the full algorithm.
 func cellWidth(text string) int {
 	for i := 0; i < len(text); i++ {
 		if text[i] < 0x20 || text[i] >= 0x80 {
@@ -102,7 +85,6 @@ func cellWidth(text string) int {
 	return len(text)
 }
 
-// fit truncates to width, ellipsizes when needed and pads to exactly width.
 func fit(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -114,8 +96,6 @@ func fit(text string, width int) string {
 	return text
 }
 
-// fitBg pads with the base style so a selected row's background covers the
-// whole column instead of only the styled text.
 func fitBg(base lipgloss.Style, text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -138,8 +118,6 @@ func fitLeftBg(base lipgloss.Style, text string, width int) string {
 	return text
 }
 
-// wrapPlain word wraps text to width. Every returned line is at most width
-// cells. Tabs are expanded and ANSI sequences survive.
 func wrapPlain(text string, width int) []string {
 	if width <= 0 {
 		return nil
@@ -160,8 +138,6 @@ func wrapPlain(text string, width int) []string {
 	return out
 }
 
-// spread places left and right on one line, dropping right when the line is too
-// narrow. The result never exceeds width.
 func spread(left, right string, width int) string {
 	if width <= 0 {
 		return ""

@@ -107,7 +107,6 @@ func (k *Kernel) rootStatus() domain.Status {
 	return domain.StatusIdle
 }
 
-// treeOrder lists agents depth-first, children in creation order.
 func treeOrder(rows []storedb.Agent) []storedb.Agent {
 	children := map[string][]storedb.Agent{}
 	var roots []storedb.Agent
@@ -140,8 +139,6 @@ func (k *Kernel) publishAgent(ctx context.Context, id string) {
 	k.publishRow(row)
 }
 
-// publishRow broadcasts one already-read row, so callers that need the row for
-// another purpose do not fetch it twice.
 func (k *Kernel) publishRow(row storedb.Agent) {
 	view := viewOf(row, parentAddressOf(row))
 	if row.ID == k.rootID {

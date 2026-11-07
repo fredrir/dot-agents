@@ -9,8 +9,6 @@ func fixed(value float64) func() float64 {
 	return func() float64 { return value }
 }
 
-// TestBackoffDelayGrowsExponentiallyAndCaps pins the reconnect curve. The
-// low-jitter sample returns the lower bound (half) of each interval.
 func TestBackoffDelayGrowsExponentiallyAndCaps(t *testing.T) {
 	want := []time.Duration{
 		125 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond,
@@ -24,8 +22,6 @@ func TestBackoffDelayGrowsExponentiallyAndCaps(t *testing.T) {
 	}
 }
 
-// TestBackoffDelayStaysWithinJitterBand checks the random sample never leaves
-// the interval or exceeds the cap.
 func TestBackoffDelayStaysWithinJitterBand(t *testing.T) {
 	for attempt := 0; attempt < 12; attempt++ {
 		low := backoffDelay(attempt, retryMin, retryMax, fixed(0))
@@ -39,8 +35,6 @@ func TestBackoffDelayStaysWithinJitterBand(t *testing.T) {
 	}
 }
 
-// TestBackoffDelayHandlesBadInput covers the defensive clamps used by callers
-// that may start from a fresh or saturated attempt counter.
 func TestBackoffDelayHandlesBadInput(t *testing.T) {
 	if got, want := backoffDelay(-5, retryMin, retryMax, fixed(0)), retryMin/2; got != want {
 		t.Errorf("negative attempt: got %s, want %s", got, want)

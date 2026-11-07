@@ -1,9 +1,5 @@
 package app
 
-// Phase C: attach picker. There is no portable file dialog in a terminal, so
-// alt+a (and /attach) opens a filterable list of workspace files. Selecting a
-// file stages it; submit then converts it to text or an image part.
-
 import (
 	"errors"
 	"io/fs"
@@ -62,8 +58,6 @@ func (m *Model) openAttachPicker() tea.Cmd {
 	}
 }
 
-// attachCandidates lists regular files with their size, newest paths first.
-// Scanning is bounded so huge workspaces never stall the picker.
 func attachCandidates(root string) ([]palette.Item, error) {
 	if root == "" {
 		return nil, errors.New("no working directory")
@@ -90,7 +84,6 @@ func attachCandidates(root string) ([]palette.Item, error) {
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			// A file that disappeared between listing and stat is skipped.
 			return nil //nolint:nilerr // vanished entries are skipped
 		}
 		rel, relErr := filepath.Rel(root, path)

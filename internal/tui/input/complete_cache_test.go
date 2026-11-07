@@ -13,8 +13,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// newCacheTestModel returns a composer whose completion cache runs on a manual
-// clock, making TTL behavior deterministic.
 func newCacheTestModel(t *testing.T) (*Model, *time.Time) {
 	t.Helper()
 	m := New(theme.New(true))
@@ -176,7 +174,6 @@ func TestCompletionMemoServesRepeatedQueries(t *testing.T) {
 		t.Fatalf("initial completions = %v", names)
 	}
 
-	// Wiping the listing must not matter: the memoized query answers.
 	cached, ok := m.compCache.get(filepath.Clean(dir))
 	if !ok {
 		t.Fatal("directory not cached")
@@ -191,8 +188,6 @@ func TestCompletionHomeResolvedLazily(t *testing.T) {
 	home := t.TempDir()
 	writeCacheTestFile(t, filepath.Join(home, "beta.txt"), "b")
 	m, _ := newCacheTestModel(t)
-	// The model was created before HOME changed; resolution happens on first
-	// use and is then cached.
 	t.Setenv("HOME", home)
 	m.SetValue("~/be")
 	if names := completionNames(m); !hasCompletionName(names, "beta.txt") {
@@ -226,8 +221,6 @@ func TestCompletionSkipsStatForUnmatchedSymlinks(t *testing.T) {
 	}
 }
 
-// BenchmarkComputeCompletionCachedScan measures one query against a cached
-// listing with the memo cleared, which is what typing a character costs.
 func BenchmarkComputeCompletionCachedScan(b *testing.B) {
 	m := benchmarkComposer(b)
 	b.ReportAllocs()
@@ -238,7 +231,6 @@ func BenchmarkComputeCompletionCachedScan(b *testing.B) {
 	}
 }
 
-// BenchmarkComputeCompletionColdScan measures one query with an empty cache.
 func BenchmarkComputeCompletionColdScan(b *testing.B) {
 	m := benchmarkComposer(b)
 	b.ReportAllocs()
@@ -249,9 +241,6 @@ func BenchmarkComputeCompletionColdScan(b *testing.B) {
 	}
 }
 
-// BenchmarkCompletionKeystroke measures the end-to-end per-key path: type one
-// character into a path token and delete it again, so the token changes and
-// candidates are rebuilt from the cached listing every time.
 func BenchmarkCompletionKeystroke(b *testing.B) {
 	m := benchmarkComposer(b)
 	b.ReportAllocs()
@@ -262,8 +251,6 @@ func BenchmarkCompletionKeystroke(b *testing.B) {
 	}
 }
 
-// benchmarkComposer returns a composer positioned on "./" inside a 1000-file
-// directory, with the listing already cached.
 func benchmarkComposer(b *testing.B) *Model {
 	b.Helper()
 	dir := b.TempDir()
@@ -280,8 +267,6 @@ func benchmarkComposer(b *testing.B) *Model {
 	return &m
 }
 
-// TestMatchStreamsBeyondCachedPrefix forces the cached listing to a smaller
-// prefix than the directory and checks that match() still finds a late entry.
 func TestMatchStreamsBeyondCachedPrefix(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < completionScanLimit+88; i++ {
@@ -303,8 +288,6 @@ func TestMatchStreamsBeyondCachedPrefix(t *testing.T) {
 	if cached.complete {
 		t.Fatalf("%d entries should exceed the %d-entry cache", completionScanLimit+89, completionScanLimit)
 	}
-	// Pretend the cache was filled before most entries existed: the tail
-	// scan resumes at zero and filters the whole directory.
 	cached.entries = nil
 	cached.scanned = 0
 
@@ -324,8 +307,6 @@ func TestMatchStreamsBeyondCachedPrefix(t *testing.T) {
 	}
 }
 
-// TestScanDirTailSkipsConsumedEntries checks the resume offset that streaming
-// uses after the cached prefix.
 func TestScanDirTailSkipsConsumedEntries(t *testing.T) {
 	dir := t.TempDir()
 	for i := 0; i < 200; i++ {
@@ -374,8 +355,6 @@ func TestScanDirTailSkipsConsumedEntries(t *testing.T) {
 	}
 }
 
-// largeValueComposer returns a composer with ~1 MiB over 10000 logical lines,
-// the last of which holds the path token.
 func largeValueComposer(tb testing.TB, dir, token string) *Model {
 	tb.Helper()
 	const (
@@ -396,9 +375,6 @@ func largeValueComposer(tb testing.TB, dir, token string) *Model {
 	return &m
 }
 
-// BenchmarkComputeCompletionLargeValue measures one completion query on a
-// 10k-line ~1 MiB composer with the memo cleared, which is what typing a
-// character costs. Token extraction touches only the cursor line.
 func BenchmarkComputeCompletionLargeValue(b *testing.B) {
 	dir := b.TempDir()
 	for i := 0; i < 1000; i++ {
@@ -414,8 +390,6 @@ func BenchmarkComputeCompletionLargeValue(b *testing.B) {
 	}
 }
 
-// BenchmarkComputeCompletionMidTokenLargeValue is the same query with the
-// cursor in the middle of the token on the last line.
 func BenchmarkComputeCompletionMidTokenLargeValue(b *testing.B) {
 	dir := b.TempDir()
 	for i := 0; i < 1000; i++ {

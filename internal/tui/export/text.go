@@ -9,9 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// textBuf is a reusable output buffer. Unlike strings.Builder.Reset, which
-// drops its backing array, Reset keeps the capacity: a 2000-block export
-// writes every section through this one buffer.
 type textBuf struct{ b []byte }
 
 func (t *textBuf) Reset()             { t.b = t.b[:0] }
@@ -19,13 +16,6 @@ func (t *textBuf) Bytes() []byte      { return t.b }
 func (t *textBuf) addByte(c byte)     { t.b = append(t.b, c) }
 func (t *textBuf) addString(s string) { t.b = append(t.b, s...) }
 
-// renderText serialises blocks as human-readable plain text.
-//
-// Unlike the viewport renderer it never draws interactive affordances (the
-// user bar, tool previews, "ctrl+x" hints) and never truncates tool output.
-// Blocks are read from their source fields, so no Markdown goes through
-// glamour and no terminal styling is emitted; the result is meant to be read,
-// searched and pasted outside the terminal.
 func renderText(blocks []transcript.Block, e env) string {
 	width := max(e.width, 1)
 	var j joiner
@@ -44,8 +34,6 @@ func renderText(blocks []transcript.Block, e env) string {
 	j.addBytes(scratch.Bytes())
 
 	for _, block := range blocks {
-		// Reuse one scratch buffer for every section: clear it, then hand the
-		// finished bytes to the joiner (which copies them immediately).
 		scratch.Reset()
 		writeTextBlock(&scratch, block, e, width)
 		j.addBytes(scratch.Bytes())
@@ -53,9 +41,6 @@ func renderText(blocks []transcript.Block, e env) string {
 	return j.String()
 }
 
-// textEstimate approximates the final byte size from the blocks' source
-// fields. Growing the output builder once avoids the repeated doubling (and
-// copying) that dominates a large export.
 func textEstimate(blocks []transcript.Block, e env, width int) int {
 	size := len(e.title()) + len(e.opts.Cwd) + 64
 	for _, block := range blocks {
@@ -117,9 +102,6 @@ func writeTextBlock(out *textBuf, block transcript.Block, e env, width int) {
 	case *transcript.Marker:
 		writeTextMarker(out, b, width)
 	default:
-		// Unknown blocks fall back to their rendered text so custom block
-		// types still appear in exports. safeRender strips ANSI/control
-		// sequences and recovers from panics.
 		for _, line := range safeRender(block, e.ctx) {
 			writeTextLine(out, line, width, true)
 		}
@@ -136,8 +118,6 @@ func writeTextUser(out *textBuf, b *transcript.User, width int) {
 	}
 }
 
-// attachmentChip names an attachment without revealing its URL (which may be
-// a large data URL or a private reference).
 func attachmentChip(a transcript.Attachment) string {
 	name := oneLine(a.Name)
 	if a.IsImage {
@@ -167,18 +147,12 @@ func writeTextThinking(out *textBuf, b *transcript.Thinking, width int) {
 	}
 }
 
-// writeTextTool writes a single plain header line followed by the complete
-// tool output, verbatim. The viewport preview ("... N more lines, ctrl+x
-// open, click to expand") is deliberately not used: its lines would duplicate
-// the output and it is meaningless in a file.
 func writeTextTool(out *textBuf, b *transcript.Tool, width int) {
 	writeTextLine(out, textToolHeader(b), width, true)
 	output := strings.TrimRight(clean(b.Output), "\n")
 	if strings.TrimSpace(output) == "" {
 		return
 	}
-	// Hard wrapping keeps every source character in order: diff signs, column
-	// alignment and generated text are not reflowed.
 	writeTextLines(out, output, width, false)
 }
 
@@ -194,11 +168,11 @@ func textToolHeader(b *transcript.Tool) string {
 		out.WriteString(label)
 	}
 	if summary := oneLine(b.Summary); summary != "" {
-		out.WriteString(" — ")
+		out.WriteString("")
 		out.WriteString(summary)
 	}
 	if state := textToolState(b); state != "" {
-		out.WriteString(" — ")
+		out.WriteString("")
 		out.WriteString(state)
 	}
 	return out.String()
@@ -217,8 +191,6 @@ func textToolState(b *transcript.Tool) string {
 	}
 }
 
-// interruptedSummary mirrors the viewport: an abort is not a failure even when
-// the kernel marks the call failed.
 func interruptedSummary(summary string) bool {
 	s := strings.ToLower(strings.TrimSpace(summary))
 	return strings.HasPrefix(s, "aborted") || strings.HasPrefix(s, "interrupted") ||
@@ -249,11 +221,6 @@ func writeTextMarker(out *textBuf, b *transcript.Marker, width int) {
 	writeTextLines(out, strings.Trim(clean(b.Text), "\n"), width, true)
 }
 
-// writeTextLines writes text as wrapped lines. Source line breaks are
-// preserved; every line is stripped of escape/control sequences, tabs are
-// expanded and trailing spaces are trimmed. wordWrap reflows words, while
-// hard wrapping (used for tool output) cuts at the width without moving
-// characters.
 func writeTextLines(out *textBuf, text string, width int, wordWrap bool) {
 	text = expandTabs(clean(text), 4)
 	if text == "" {
@@ -294,9 +261,6 @@ func writeTextLine(out *textBuf, line string, width int, wordWrap bool) {
 	writeHardWrapped(out, line, width)
 }
 
-// writeWordWrapped reflows one long line on word boundaries. Leading
-// indentation is kept and Markdown list/quote markers get a hanging indent so
-// their continuation lines stay aligned.
 func writeWordWrapped(out *textBuf, line string, width int) {
 	start := leadingSpaces(line)
 	if start >= width {
@@ -362,9 +326,6 @@ func writeWordWrapped(out *textBuf, line string, width int) {
 	out.addByte('\n')
 }
 
-// writeHardWrapped cuts one long line at exactly width cells and repeats its
-// leading indentation on continuation lines. Characters are never reordered
-// or dropped.
 func writeHardWrapped(out *textBuf, line string, width int) {
 	lead := leadingSpaces(line)
 	if lead >= width {
@@ -397,9 +358,6 @@ func writeHardWrapped(out *textBuf, line string, width int) {
 	out.addByte('\n')
 }
 
-// textIndent returns the continuation prefix for a wrapped prose line. Bullet
-// lists, blockquotes and ordered lists keep their content aligned under the
-// first character after the marker.
 func textIndent(line string) string {
 	i := leadingSpaces(line)
 	if i >= len(line) {
@@ -429,9 +387,6 @@ func leadingSpaces(s string) int {
 	return i
 }
 
-// cellWidth reports the display width of an ANSI-free string. Printable ASCII
-// is measured in bytes, which is exact and avoids grapheme segmentation on the
-// common path.
 func cellWidth(s string) int {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -441,8 +396,6 @@ func cellWidth(s string) int {
 	return len(s)
 }
 
-// cutCells splits an ANSI-free string at limit cells, preferring an ASCII
-// prefix fast path. It always makes progress when limit is positive.
 func cutCells(s string, limit int) (head, rest string) {
 	if limit <= 0 {
 		return "", s
@@ -464,7 +417,6 @@ func cutGraphemes(s string, limit int) (head, rest string) {
 	for i := 0; i < len(s); {
 		cluster, w := xansi.FirstGraphemeCluster(s[i:], xansi.GraphemeWidth)
 		if cluster == "" {
-			// Malformed UTF-8: consume one byte so wrapping always advances.
 			_, size := utf8.DecodeRuneInString(s[i:])
 			size = max(size, 1)
 			cluster, w = s[i:i+size], 1
@@ -488,8 +440,6 @@ func firstCluster(s string) (head, rest string) {
 	return cluster, s[len(cluster):]
 }
 
-// expandTabs expands tabs on fixed-width stops (newlines reset the column).
-// Text without tabs is returned as-is.
 func expandTabs(s string, tabWidth int) string {
 	if tabWidth < 1 || !strings.ContainsRune(s, '\t') {
 		return s

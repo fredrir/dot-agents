@@ -13,25 +13,18 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// prefsSavedMsg reports the outcome of an asynchronous preferences write.
 type prefsSavedMsg struct {
 	err error
 }
 
-// prefsPath is where display preferences are persisted. It lives beside the
-// app state so settings travel with the rest of the dot-agents data.
 func (m *Model) prefsPath() string {
 	return configsource.DisplayPath(m.deps.Layout)
 }
 
-// prefs returns the current display preferences.
 func (m *Model) prefs() prefs.Display { return m.display }
 
-// Display returns a copy of the display preferences for settings UIs.
 func (m *Model) Display() prefs.Display { return m.display }
 
-// loadDisplay loads preferences from disk, falling back to defaults with a
-// persistent warning issue when the file is malformed.
 func (m *Model) loadDisplay() {
 	display := prefs.Defaults()
 	var err error
@@ -46,8 +39,6 @@ func (m *Model) loadDisplay() {
 		display = prefs.Defaults()
 		m.addIssue(IssueWarn, "display preferences could not be loaded", err.Error(), true, nil)
 	}
-	// The environment wins over the persisted value so a screen reader can be
-	// turned on without editing display.json. It is intentionally not saved.
 	if screenReaderEnv() {
 		display.ScreenReader = true
 	}
@@ -55,8 +46,6 @@ func (m *Model) loadDisplay() {
 	m.applyDisplay()
 }
 
-// screenReaderEnv reports whether DOT_AGENTS_SCREEN_READER enables the linear
-// presentation for this process.
 func screenReaderEnv() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("DOT_AGENTS_SCREEN_READER"))) {
 	case "1", "true", "yes", "on":
@@ -66,8 +55,6 @@ func screenReaderEnv() bool {
 	}
 }
 
-// setDisplay applies d at runtime and persists it. Invalid values become a
-// persistent issue and leave the current preferences untouched.
 func (m *Model) setDisplay(d prefs.Display) tea.Cmd {
 	if screenReaderEnv() {
 		d.ScreenReader = true
@@ -82,11 +69,8 @@ func (m *Model) setDisplay(d prefs.Display) tea.Cmd {
 	return m.savePrefs()
 }
 
-// SetDisplay applies and persists display preferences. Phase B settings
-// dialogs and tests use it; runtime failures are reported as issues.
 func (m *Model) SetDisplay(d prefs.Display) tea.Cmd { return m.setDisplay(d) }
 
-// applyDisplay pushes the display preferences into live model state.
 func (m *Model) applyDisplay() {
 	m.showThinking = m.display.Thinking
 	m.showTools = m.display.Tools
@@ -94,7 +78,6 @@ func (m *Model) applyDisplay() {
 	m.rebuildKeymap()
 }
 
-// applyTheme rebuilds the theme from the preference and terminal background.
 func (m *Model) applyTheme() {
 	dark := m.dark
 	switch m.display.Theme {
@@ -110,14 +93,11 @@ func (m *Model) applyTheme() {
 	m.input.SetTheme(t)
 }
 
-// setTerminalDark records the terminal background and reapplies an auto theme.
 func (m *Model) setTerminalDark(dark bool) {
 	m.dark = dark
 	m.applyTheme()
 }
 
-// rebuildKeymap compiles the configured bindings, falling back to defaults with
-// a visible warning when the configuration is invalid.
 func (m *Model) rebuildKeymap() {
 	keys, err := keymap.From(m.display.Keybindings)
 	if err == nil {
@@ -135,14 +115,11 @@ func (m *Model) rebuildKeymap() {
 	m.keymapIssue = m.addIssue(IssueWarn, "invalid keybindings; using defaults", err.Error(), true, nil)
 }
 
-// KeyHint returns the first key bound to action, for hints and tests.
 func (m *Model) KeyHint(action keymap.Action) string { return m.keys.Hint(action) }
 
-// savePrefs writes the current display preferences asynchronously.
 func (m *Model) savePrefs() tea.Cmd {
 	path, display := m.prefsPath(), m.display
 	if screenReaderEnv() {
-		// The environment is a per-process override; never persist it.
 		display.ScreenReader = false
 	}
 	if path == "" {
@@ -153,9 +130,6 @@ func (m *Model) savePrefs() tea.Cmd {
 	}
 }
 
-// readingWidth clamps the preferred reading column to the terminal. Width 0
-// means the 108 cell default; narrow terminals still get the full available
-// width rather than overflowing.
 func readingWidth(preferred, terminal int) int {
 	available := terminal - 2*sidePadding
 	if available < 1 {

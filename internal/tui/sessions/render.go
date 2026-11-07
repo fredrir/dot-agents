@@ -12,10 +12,9 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// geometry is the layout of the content area for one frame.
 type geometry struct {
 	width, height int
-	header        int // search, project, status lines
+	header        int
 	body          int
 	listWidth     int
 	previewWidth  int
@@ -38,8 +37,6 @@ func (m *Model) geometry(env overlay.Env) geometry {
 	return g
 }
 
-// Render draws the browser into the modal content area. Every returned line fits Env.Width and
-// the slice never exceeds Env.Height. Short and narrow environments degrade to the list only.
 func (m *Model) Render(env overlay.Env) []string {
 	g := m.geometry(env)
 	if g.width <= 0 || g.height <= 0 {
@@ -68,8 +65,6 @@ func (m *Model) searchLine(t *theme.Theme, width int) string {
 	if m.searching {
 		label = m.searchDraft
 	}
-	// Query, draft and rename text are user input; a paste can carry escape
-	// sequences, so only the sanitized single-line form reaches the terminal.
 	label = textsafe.OneLine(label)
 	prefix := "Search: "
 	if label == "" {
@@ -121,8 +116,6 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 
 	if m.err != nil {
 		errorLines := wrap("Error: "+textsafe.Display(m.err.Error()), g.width)
-		// Keep retry discoverable next to the failure: same line when it fits, otherwise
-		// immediately below. ctrl+r is handled whether or not a loader is configured.
 		if len(errorLines) == 0 {
 			errorLines = []string{"Error"}
 		}
@@ -189,7 +182,6 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 	return lines
 }
 
-// visibleOffset scrolls the list the minimum amount needed to keep the selected row visible.
 func (m *Model) visibleOffset(items, height int) int {
 	if items <= 0 || height <= 0 {
 		return 0
@@ -290,7 +282,6 @@ func (m *Model) preview(t *theme.Theme, env overlay.Env, item Item, width int) [
 	return lines
 }
 
-// Footer returns the key hints and page indicator.
 func (m *Model) Footer(env overlay.Env) string {
 	if env.Width <= 0 {
 		return ""
@@ -315,7 +306,6 @@ func (m *Model) Footer(env overlay.Env) string {
 	return t.Faint.Render(fit(page+", "+hints, env.Width))
 }
 
-// Cursor reports the caret while the search field or an inline rename is active.
 func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 	g := m.geometry(env)
 	switch {

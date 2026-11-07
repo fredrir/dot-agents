@@ -1,8 +1,5 @@
 package app
 
-// Phase C: submission helpers shared by plain, attachment and queued-edit
-// paths.
-
 import (
 	"context"
 	"errors"
@@ -12,9 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/client"
 )
 
-// enqueueDisplay records a pending message in the feed and the composer queue
-// indicator. Attachment-only messages use their display label because the
-// agent queue message has no text part.
 func (m *Model) enqueueDisplay(text string) {
 	if text == "" {
 		text = attachmentQueueTag
@@ -40,8 +34,6 @@ func (m *Model) sendToComposer(name, text, composer string) tea.Cmd {
 	}
 }
 
-// childSendSucceeded clears staged files and the draft now that a child agent
-// accepted the message, and records the prompt in global history.
 func (m *Model) childSendSucceeded(msg sendMsg) tea.Cmd {
 	m.receivedDraft(msg.recipient)
 	m.recordTimeline("send", msg.recipient, firstNonEmpty(msg.composer, msg.text), "")

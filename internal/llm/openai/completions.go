@@ -92,8 +92,6 @@ func (p completionsProvider) messages(req llm.Request) []sdk.ChatCompletionMessa
 	return messages
 }
 
-// completionsUser keeps the string content form for text-only parts, so plain
-// prompts serialize exactly as before; images switch to the content array form.
 func completionsUser(parts []llm.Part) sdk.ChatCompletionMessageParamUnion {
 	if !hasImage(parts) {
 		return sdk.UserMessage(joined(parts, llm.PartText))
@@ -194,7 +192,6 @@ func reasoningDelta(fields map[string]respjson.Field) string {
 func completionsUsage(u sdk.CompletionUsage) *llm.Usage {
 	cached := u.PromptTokensDetails.CachedTokens
 	if cached == 0 {
-		// DeepSeek reports cache hits outside prompt_tokens_details.
 		_ = json.Unmarshal([]byte(u.JSON.ExtraFields["prompt_cache_hit_tokens"].Raw()), &cached)
 	}
 	return usage(u.PromptTokens, cached, u.PromptTokensDetails.CacheWriteTokens, u.CompletionTokens)

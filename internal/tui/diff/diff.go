@@ -1,10 +1,3 @@
-// Package diff parses unified diffs and renders them for the transcript and
-// output viewer.
-//
-// The parser understands plain unified diffs ("--- path", "+++ path", "@@"
-// hunks), git-style headers ("diff --git", "index", mode/rename metadata) and
-// the output of the edit tool, which starts with "edited <path>" followed by a
-// blank line and a unified diff.
 package diff
 
 import (
@@ -15,22 +8,14 @@ import (
 	"github.com/fredrir/dot-agents/internal/textsafe"
 )
 
-// Kind classifies a line of a diff.
 type Kind int
 
 const (
-	// Context is an unchanged line inside a hunk.
 	Context Kind = iota
-	// Add is a line added by the change.
 	Add
-	// Del is a line removed by the change.
 	Del
-	// Hunk is an "@@ -a,b +c,d @@" header.
 	Hunk
-	// Header is file-level metadata: "diff --git", "index", "---", "+++", mode
-	// changes and rename/copy information.
 	Header
-	// Meta is a non-diff note such as "\ No newline at end of file".
 	Meta
 )
 
@@ -52,9 +37,6 @@ func (k Kind) String() string {
 	return "unknown"
 }
 
-// Line is one parsed line. OldNo/NewNo are the old and new file line numbers;
-// HasOld/HasNew report whether the corresponding number applies (deletions
-// have no new number, additions have no old number).
 type Line struct {
 	Kind           Kind
 	Text           string
@@ -62,7 +44,6 @@ type Line struct {
 	HasOld, HasNew bool
 }
 
-// File is a single-file diff.
 type File struct {
 	Path           string
 	Lines          []Line
@@ -70,11 +51,8 @@ type File struct {
 	Hunks          int
 }
 
-// Parse parses a diff with no fallback path.
 func Parse(text string) File { return ParseWithPath(text, "") }
 
-// ParseWithPath parses a diff. fallback is used as the path when the diff
-// itself carries no usable path (for example a bare "@@" hunk).
 func ParseWithPath(text, fallback string) File {
 	p := &parser{}
 	lines := splitLines(text)
@@ -88,9 +66,6 @@ func ParseWithPath(text, fallback string) File {
 		lines = lines[1:]
 	}
 	p.parse(lines)
-	// p.path may unquote a git-style quoted path, which can turn a literal
-	// "\x1b" back into an ESC byte. Sanitize the final path, not just the
-	// fallback, so File.Path is always terminal-safe.
 	p.file.Path = textsafe.Sanitize(p.path(textsafe.Sanitize(fallback)))
 	return p.file
 }
@@ -123,9 +98,6 @@ func splitLines(text string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
-	// Escape sequences are removed before classification, so an injected CSI
-	// cannot hide a leading "+", "-" or "+++" or leak into Line.Text. Newlines
-	// were already split, so the number of lines is preserved.
 	for i := range lines {
 		lines[i] = textsafe.Sanitize(lines[i])
 	}
@@ -146,16 +118,12 @@ func (p *parser) parse(lines []string) {
 	}
 }
 
-// hunkLine consumes one line of a hunk body. It reports false when the line no
-// longer belongs to the hunk, in which case the caller parses it as structure.
 func (p *parser) hunkLine(line string, st *scan) bool {
 	switch {
 	case strings.HasPrefix(line, `\`):
-		// "\ No newline at end of file" never counts towards hunk line counts.
 		p.file.Lines = append(p.file.Lines, Line{Kind: Meta, Text: line})
 		return true
 	case line == "":
-		// Some tools strip the leading space from blank context lines.
 		if st.oldLeft <= 0 || st.newLeft <= 0 {
 			return false
 		}
@@ -250,7 +218,6 @@ func (p *parser) headerLine(line string, st *scan) {
 	case strings.HasPrefix(line, `\ `):
 		p.meta(line)
 	case strings.TrimSpace(line) == "":
-		// Blank separators between files carry no information.
 	default:
 		p.meta(line)
 	}
@@ -295,7 +262,6 @@ func (p *parser) hunkHeader(line string, st *scan) bool {
 	return true
 }
 
-// cleanHeaderPath removes a diff timestamp and unquotes git's quoted paths.
 func cleanHeaderPath(raw string) string {
 	path := strings.TrimSpace(raw)
 	if i := strings.IndexByte(path, '\t'); i >= 0 {
@@ -309,7 +275,6 @@ func cleanHeaderPath(raw string) string {
 	return strings.TrimSpace(path)
 }
 
-// splitGitPaths splits "a/foo b/foo" while respecting quoted paths.
 func splitGitPaths(raw string) (string, string, bool) {
 	oldPath, rest, ok := firstPath(strings.TrimSpace(raw))
 	if !ok {
@@ -346,8 +311,6 @@ func firstPath(s string) (path, rest string, ok bool) {
 	return "", "", false
 }
 
-// path picks the most useful name: the edit tool's own path, then the new file
-// header, the old file header, the git header, and finally the fallback.
 func (p *parser) path(fallback string) string {
 	if p.toolPath != "" {
 		return p.toolPath

@@ -16,27 +16,11 @@ import (
 )
 
 const (
-	// maxSnapshotFileBytes skips snapshots of a single large file.
 	maxSnapshotFileBytes = 1 << 20
-	// maxSnapshotTotalBytes keeps all snapshots for one agent bounded.
 	maxSnapshotTotalBytes = 8 << 20
-	// maxSnapshots bounds how many file snapshots are kept; later changes still
-	// get a checkpoint marker, but one that cannot restore files.
 	maxSnapshots = 100
 )
 
-// Checkpoint describes one mutating tool call and, when possible, the file it
-// touched before the change. Index is its position in Agent.Checkpoints.
-//
-// MessageIndex is the index of the assistant reply that issued the call. A
-// rewind that removes this checkpoint truncates the transcript before that
-// reply. One reply can contain several mutating calls; their checkpoints share
-// MessageIndex and rewind as a unit, so selecting any of them undoes the whole
-// reply.
-//
-// Unreversible is set for bash (which can change anything) and for files that
-// could not be snapshotted because they are too large or the memory cap was hit;
-// Detail then holds the command or the reason.
 type Checkpoint struct {
 	Index        int
 	CallID       string
@@ -60,9 +44,6 @@ type checkpoint struct {
 	snapshot *fileSnapshot
 }
 
-// snapshot records the state before a local mutating tool runs. edit and write
-// snapshot the affected file; bash only gets an unreversible marker because its
-// effects cannot be known in advance.
 func (a *Agent) snapshot(call llm.Part) {
 	switch call.Name {
 	case "edit", "write", "bash":
@@ -97,7 +78,6 @@ func (a *Agent) snapshot(call llm.Part) {
 	a.addCheckpoint(cp)
 }
 
-// Checkpoints lists the recorded mutations in call order.
 func (a *Agent) Checkpoints() []Checkpoint {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -138,9 +118,6 @@ func (a *Agent) recountSnapshotsLocked() {
 	}
 }
 
-// messageIndexLocked finds the assistant message that made the call. Rewinding
-// keeps everything before that message, so the reply and every result it caused
-// are removed together and no tool call is left without a result.
 func (a *Agent) messageIndexLocked(callID string) int {
 	if callID != "" {
 		for i, message := range a.messages {
@@ -169,9 +146,6 @@ func captureFile(path string) (*fileSnapshot, string) {
 	case info.Size() > maxSnapshotFileBytes:
 		return nil, fmt.Sprintf("file too large to snapshot (%d bytes); changes cannot be undone", info.Size())
 	}
-	// O_NONBLOCK keeps a FIFO swapped in after the Stat from blocking the
-	// open. The opened file is checked again, and reading is bounded even if
-	// the file grows after the size check.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, "cannot snapshot " + path + ": " + err.Error()
@@ -217,7 +191,6 @@ func snapshotFileKind(mode fs.FileMode) string {
 	}
 }
 
-// resolve mirrors the workspace resolution used by internal/tools.
 func (a *Agent) resolve(path string) string {
 	switch {
 	case path == "":

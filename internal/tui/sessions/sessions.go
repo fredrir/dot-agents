@@ -1,32 +1,3 @@
-// Package sessions implements the conversation browser.
-//
-// The app opens it from the sessions keybinding and keeps it focused until it emits
-// overlay.Close. Items are filled asynchronously (the app can page, search and rename through
-// the kernel) but the modal also works fully local, which makes it easy to test and lets the app
-// use it as a plain picker.
-//
-// # Events
-//
-// Handle returns overlay.Event values with these kinds:
-//
-//   - "open": Value is the selected conversation id. Emitted on enter. The app decides whether
-//     to dismiss the browser and resume that session.
-//   - "search": Value is the committed search query (possibly ""). Emitted on enter while the
-//     search field is focused. When Options.Loader is set the app should show the loader result.
-//   - "filter": Value is the selected project cwd, or "" for all projects. Emitted when the
-//     project filter is cycled with left/right or ctrl+p/ctrl+n.
-//   - "page": Index is the new zero-based page. Emitted when [/], pgup/pgdn changes the page.
-//   - "sessions-retry": asks the app to reload the current query. Emitted on ctrl+r, including
-//     after a load error. When Options.Loader is set the loader command is returned too; the
-//     event is informational and the app must not reload twice.
-//   - "rename": Value is the conversation id and Data is the new name (a string, possibly "")
-//     after trimming. Emitted on enter while renaming; the renamer command is returned too.
-//   - "close": dismiss the browser (esc or q).
-//
-// The events are notifications: the modal already updates its own view optimistically. When
-// Options.Loader is set, the modal returns the loader tea.Cmd for page, search and filter
-// changes; the app delivers the resulting message to SetItems/SetTotal/SetLoading/SetError, so
-// the app must not also reload on those events.
 package sessions
 
 import (
@@ -38,10 +9,8 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 )
 
-// DefaultPageSize is used when Options.PageSize is not positive.
 const DefaultPageSize = 20
 
-// Event kinds emitted by Handle. overlay.Close is used for dismissal.
 const (
 	EventOpen   = "open"
 	EventSearch = "search"
@@ -51,9 +20,6 @@ const (
 	EventRename = "rename"
 )
 
-// Item is one conversation row. Name and Preview are user-facing text; the app derives them
-// from ListConversationsPage (Name, Summary and the opener/first_reply message bodies). Empty
-// names fall back to "Untitled <short id>"; empty previews render as "(no preview)".
 type Item struct {
 	ID        string
 	Name      string
@@ -63,14 +29,11 @@ type Item struct {
 	Messages  int
 }
 
-// Project is one entry in the project filter.
 type Project struct {
 	Cwd           string
 	Conversations int
 }
 
-// Query is the loader request for one page. Project is "" for all projects. Offset is
-// Page*PageSize and Limit is PageSize; the app translates it to the kernel query.
 type Query struct {
 	Search  string
 	Project string
@@ -78,19 +41,6 @@ type Query struct {
 	Limit   int
 }
 
-// Options configures a browser.
-//
-// Items are either every conversation (local pagination) or the current page (server
-// pagination); the modal sorts them by UpdatedAt descending. Items are treated as the current
-// page when Loader is set or when Total is larger than len(Items); otherwise the modal paginates
-// the slice locally. Total is the number of conversations matching the current search and
-// project filters; when it is zero the modal infers the total from Items, which is enough for
-// local mode. Projects populates the project filter. Current is the session id shown with a
-// marker.
-//
-// Loader is called when the page, search or project filter changes; its command result is the
-// app's responsibility (see the package event documentation). Renamer is called when the user
-// commits an inline rename.
 type Options struct {
 	Items    []Item
 	Projects []Project
@@ -101,7 +51,6 @@ type Options struct {
 	Renamer  func(id, name string) tea.Cmd
 }
 
-// Model is the conversation browser overlay. It implements overlay.Modal.
 type Model struct {
 	items    []Item
 	projects []Project
@@ -131,8 +80,6 @@ type Model struct {
 
 var _ overlay.Modal = (*Model)(nil)
 
-// New returns a browser for opts. It copies Items and Projects; later updates go through
-// SetItems, SetProjects, SetTotal, SetLoading and SetError.
 func New(opts Options) *Model {
 	m := &Model{
 		current:  opts.Current,
@@ -149,13 +96,10 @@ func New(opts Options) *Model {
 	return m
 }
 
-// Kind places the browser as a centered dialog.
 func (m *Model) Kind() overlay.Kind { return overlay.Center }
 
-// Title is shown in the modal frame.
 func (m *Model) Title() string { return "Sessions" }
 
-// Current returns the highlighted session id, if any.
 func (m *Model) Current() string {
 	if item, ok := m.Selected(); ok {
 		return item.ID
@@ -163,7 +107,6 @@ func (m *Model) Current() string {
 	return ""
 }
 
-// Selected returns the highlighted conversation.
 func (m *Model) Selected() (Item, bool) {
 	items := m.pageItems()
 	if len(items) == 0 {
@@ -173,22 +116,16 @@ func (m *Model) Selected() (Item, bool) {
 	return items[index], true
 }
 
-// Items returns a copy of the sorted conversations.
 func (m *Model) Items() []Item { return append([]Item(nil), m.items...) }
 
-// Page returns the zero-based current page.
 func (m *Model) Page() int { return m.page }
 
-// Search returns the committed search query (not the field being typed).
 func (m *Model) Search() string { return m.search }
 
-// Project returns the active project filter, or "" for all projects.
 func (m *Model) Project() string { return m.projectFilter }
 
-// Total returns the conversation count used for the page indicator.
 func (m *Model) Total() int { return m.totalCount() }
 
-// Query returns the loader request for the current page and committed filters.
 func (m *Model) Query() Query {
 	return Query{
 		Search:  m.search,
@@ -198,8 +135,6 @@ func (m *Model) Query() Query {
 	}
 }
 
-// SetItems replaces the conversation rows and sorts them by UpdatedAt descending. It also
-// clears the loading and error state: the app calls it when a load finishes.
 func (m *Model) SetItems(items []Item) {
 	previous := ""
 	if item, ok := m.Selected(); ok {
@@ -225,8 +160,6 @@ func (m *Model) SetItems(items []Item) {
 	}
 }
 
-// SetProjects replaces the project filter entries. It keeps the active project when it still
-// exists and otherwise returns to all projects.
 func (m *Model) SetProjects(projects []Project) {
 	m.projects = append([]Project(nil), projects...)
 	sortProjects(m.projects)
@@ -236,8 +169,6 @@ func (m *Model) SetProjects(projects []Project) {
 	}
 }
 
-// SetTotal sets the number of conversations matching the current search and project filters.
-// It is how server pagination knows the page count; zero means "infer from Items".
 func (m *Model) SetTotal(total int) {
 	m.total = max(total, 0)
 	if m.page >= m.pageCount() {
@@ -246,7 +177,6 @@ func (m *Model) SetTotal(total int) {
 	}
 }
 
-// SetLoading toggles the loading state. Loading clears any previous error.
 func (m *Model) SetLoading(loading bool) {
 	m.loading = loading
 	if loading {
@@ -254,7 +184,6 @@ func (m *Model) SetLoading(loading bool) {
 	}
 }
 
-// SetError records a load error. Nil clears it. An error also ends the loading state.
 func (m *Model) SetError(err error) {
 	m.err = err
 	if err != nil {
@@ -262,8 +191,6 @@ func (m *Model) SetError(err error) {
 	}
 }
 
-// Load returns the loader command for the current query, and marks the browser busy. It is
-// convenient for the first fill when the app opens the browser.
 func (m *Model) Load() tea.Cmd {
 	if m.loader == nil {
 		return nil
@@ -273,7 +200,6 @@ func (m *Model) Load() tea.Cmd {
 	return m.loader(m.Query())
 }
 
-// Handle implements overlay.Modal.
 func (m *Model) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
@@ -318,8 +244,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 	case "/":
 		m.searching = true
 		m.searchDraft = m.search
-		// A new query starts at the first page so live filtering never lands on a
-		// page that the shorter result set no longer has.
 		m.page, m.selected, m.offset = 0, 0, 0
 		return overlay.Event{}, nil, true
 	case "enter":
@@ -351,8 +275,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 	case "left", "ctrl+n":
 		return m.cycleProject(-1)
 	case "ctrl+r":
-		// Reload the current page; after a load error this is the retry affordance shown in
-		// the list. Load marks the browser busy and clears the error.
 		return overlay.Event{Kind: EventRetry}, m.Load(), true
 	}
 	return overlay.Event{}, nil, false
@@ -390,7 +312,6 @@ func (m *Model) handleSearchKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bo
 		return overlay.Event{}, nil, true
 	}
 	if msg.Mod&tea.ModCtrl != 0 {
-		// Keep application globals (ctrl+c and friends) alive while searching.
 		return overlay.Event{}, nil, false
 	}
 	return overlay.Event{}, nil, true
@@ -589,7 +510,6 @@ func (m *Model) activeSearch() string {
 	return m.search
 }
 
-// filtered returns every item that matches the committed search and project filter.
 func (m *Model) filtered() []Item {
 	query := strings.ToLower(m.activeSearch())
 	out := make([]Item, 0, len(m.items))
@@ -605,8 +525,6 @@ func (m *Model) filtered() []Item {
 	return out
 }
 
-// pageItems is the visible slice. In local mode the whole history is paginated; in server mode
-// Items already are the current page, so the modal only applies local filters.
 func (m *Model) pageItems() []Item {
 	items := m.filtered()
 	if m.serverPaged() {
@@ -620,10 +538,6 @@ func (m *Model) pageItems() []Item {
 	return items[start:end]
 }
 
-// serverPaged reports whether Items are one page instead of the whole history. Apart from an
-// explicit loader, a Total larger than the supplied rows can only mean partial data, which is
-// the event-driven alternative to Loader: the app reloads after a "page"/"search"/"filter"
-// event and calls SetItems.
 func (m *Model) serverPaged() bool {
 	return m.loader != nil || m.total > len(m.items)
 }
@@ -636,7 +550,6 @@ func (m *Model) totalCount() int {
 		return len(m.pageItems())
 	}
 	if m.activeSearch() != "" || m.projectFilter != "" {
-		// Local mode holds the whole history, so filtering changes the total.
 		return len(m.filtered())
 	}
 	if m.total > 0 {

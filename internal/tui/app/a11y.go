@@ -1,9 +1,5 @@
 package app
 
-// Accessibility commands. The settings panel exposes the same switches; these
-// slash commands keep them discoverable from the palette and help's command
-// list without adding another permanent footer hint.
-
 import (
 	tea "charm.land/bubbletea/v2"
 

@@ -97,7 +97,6 @@ func (k *Kernel) onDialog(ctx context.Context, c *child, request *runtime.Dialog
 	k.wg.Go(func() { k.routeDialog(ctx, id) })
 }
 
-// routeDialog asks a fork of the child first; without a session to fork it goes straight to the parent.
 func (k *Kernel) routeDialog(ctx context.Context, id int64) {
 	dialog, err := k.store.Q().GetDialog(ctx, id)
 	if err != nil {
@@ -181,7 +180,6 @@ func (k *Kernel) stopResponder(ctx context.Context, r *responder) {
 	})
 }
 
-// escalate hands a still-pending dialog to the child's parent agent.
 func (k *Kernel) escalate(ctx context.Context, id int64) {
 	var moved int64
 	err := k.tx(ctx, func(q *storedb.Queries) error {
@@ -317,7 +315,6 @@ func (k *Kernel) applyAnswer(ctx context.Context, dialog storedb.Dialog, args an
 	return ToolResult{Text: protocol.RenderAnswered(dialog.ID), Structured: map[string]any{"answered": true}}, nil
 }
 
-// sendAnswer reaches only the process that raised the dialog; a revived child never sees a stale answer.
 func (k *Kernel) sendAnswer(dialog storedb.Dialog, answer runtime.Answer) {
 	k.mu.Lock()
 	c := k.live[dialog.AgentID]
@@ -357,7 +354,6 @@ func (k *Kernel) closeDialog(ctx context.Context, id int64, status string) {
 	k.journal(ctx, "", "dialog_"+status, map[string]any{"dialog": id})
 }
 
-// cancelDialogs closes an agent's pending dialogs; notify also dismisses them in the still-running process.
 func (k *Kernel) cancelDialogs(ctx context.Context, agentID string, notify bool) {
 	dialogs, err := k.store.Q().ListPendingDialogs(ctx, agentID)
 	if err != nil {
@@ -393,11 +389,6 @@ func (k *Kernel) attachResponder(ctx context.Context, request AttachRequest) (At
 	if dialog.Stage != stageResponder || dialog.ResponderEpoch != request.Caller.Epoch {
 		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "dialog %d responder lease moved", dialog.ID)
 	}
-	// A responder is a fork of the agent that raised the dialog. Binding the
-	// claimed agent id to that dialog stops a sibling which guesses a dialog id
-	// from attaching as its responder.
-	// Older responders attach with only the dialog lease; when an agent id is
-	// present it must match the dialog owner. New clients always send it.
 	if id := request.Caller.AgentID; id != "" && id != dialog.AgentID {
 		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not your dialog", dialog.ID)
 	}

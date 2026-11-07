@@ -91,10 +91,6 @@ func (t bash) Run(ctx context.Context, raw json.RawMessage) Result {
 
 type interruption struct{ text, summary string }
 
-// toolEnvironment keeps the user's normal shell environment but removes every
-// DOT_AGENTS_* entry. Those variables carry the kernel socket, member identity,
-// lease epoch and root token; a tool subprocess must not be able to attach as
-// root or impersonate another agent.
 func toolEnvironment() []string {
 	environ := os.Environ()
 	env := make([]string, 0, len(environ)+1)

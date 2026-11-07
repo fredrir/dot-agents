@@ -34,7 +34,6 @@ const (
 	EventDone
 )
 
-// Event is one step of a stream; the last event is always EventDone, carrying failures as data.
 type Event struct {
 	Kind    EventKind
 	Index   int
@@ -48,7 +47,6 @@ type Provider interface {
 	Stream(ctx context.Context, req Request) iter.Seq[Event]
 }
 
-// Builder assembles a streamed assistant message from provider-keyed fragments.
 type Builder struct {
 	yield   func(Event) bool
 	model   string
@@ -98,7 +96,6 @@ func (b *Builder) Thinking(key, delta string) {
 	b.emit(Event{Kind: EventThinking, Index: i, Delta: delta})
 }
 
-// Signature stores opaque provider state that must be replayed with a thinking part.
 func (b *Builder) Signature(key, id, signature string) {
 	i, _ := b.part(key, PartThinking)
 	b.parts[i].ID = id
@@ -127,7 +124,6 @@ func (b *Builder) Arguments(key, delta string) {
 	b.emit(Event{Kind: EventToolArguments, Index: i, Delta: delta})
 }
 
-// SetArguments replaces streamed arguments with the provider's final value.
 func (b *Builder) SetArguments(key, arguments string) {
 	i, _ := b.part(key, PartToolCall)
 	b.parts[i].Arguments = arguments

@@ -1,17 +1,5 @@
 package app
 
-// Extension seams.
-//
-// Phase B and C features live in their own files in this package and register
-// themselves from init(), so adding a dialog never requires editing app.go,
-// keys.go or commands.go. Every registry is consulted after the phase A
-// built-ins and before the placeholder stubs, which is what lets a feature
-// replace a stub (for example keymap.Preferences) without touching this file.
-//
-// Registration happens once, from init() functions or the test setup, and
-// duplicate registrations panic so two parallel features cannot silently
-// shadow each other.
-
 import (
 	"fmt"
 	"reflect"
@@ -29,35 +17,22 @@ import (
 var (
 	registryMu sync.RWMutex
 
-	// actionHandlers handles keymap actions the core shell does not implement.
 	actionHandlers = map[keymap.Action]func(*Model) tea.Cmd{}
-	// overlayHandlers handles overlay.Event kinds emitted by dialogs.
 	overlayHandlers = map[string]func(*Model, overlay.Event) tea.Cmd{}
-	// pickHandlers handles palette selections by picker kind ("model", "agent", ...).
 	pickHandlers = map[string]func(*Model, palette.Item) tea.Cmd{}
-	// commandHandlers runs slash commands by value.
 	commandHandlers = map[string]func(*Model) tea.Cmd{}
-	// msgHandlers handles feature specific messages by concrete type.
 	msgHandlers = map[reflect.Type]func(*Model, tea.Msg) tea.Cmd{}
-	// featureCommands lists palette items contributed by features, in order.
 	featureCommands []palette.Item
 )
 
-// featureEventHook observes agent events after the shell handled them.
 var featureEventHook func(*Model, agent.Event) tea.Cmd
 
-// featureTeamHook observes roster updates after they are applied.
 var featureTeamHook func(*Model, []client.TeamUpdate) tea.Cmd
 
-// featureModeHook propagates execution mode changes to the agent (phase C).
 var featureModeHook func(*Model, Mode) tea.Cmd
 
-// statusHooks extend the footer with feature status. Left is appended after
-// the model label, right is added to the right hand parts.
 var statusHooks []func(*Model) (left, right string)
 
-// registerEventHook installs the feature event observer. Phase B uses it for
-// approval requests, unread counts and richer timeline entries.
 func registerEventHook(fn func(*Model, agent.Event) tea.Cmd) {
 	if fn == nil {
 		panic("app: registerEventHook: nil handler")
@@ -68,8 +43,6 @@ func registerEventHook(fn func(*Model, agent.Event) tea.Cmd) {
 	featureEventHook = fn
 }
 
-// registerStatus adds a footer status source. Multiple features can register;
-// returned strings are already styled and may be empty.
 func registerStatus(fn func(*Model) (left, right string)) {
 	if fn == nil {
 		panic("app: registerStatus: nil handler")
@@ -85,8 +58,6 @@ func featureStatus() []func(*Model) (left, right string) {
 	return append([]func(*Model) (left, right string)(nil), statusHooks...)
 }
 
-// registerModeHook installs the execution-mode observer. Phase C propagates
-// smart/plan/auto/normal to the running agent here.
 func registerModeHook(fn func(*Model, Mode) tea.Cmd) {
 	if fn == nil {
 		panic("app: registerModeHook: nil handler")
@@ -97,7 +68,6 @@ func registerModeHook(fn func(*Model, Mode) tea.Cmd) {
 	featureModeHook = fn
 }
 
-// registerTeamHook installs the feature roster observer.
 func registerTeamHook(fn func(*Model, []client.TeamUpdate) tea.Cmd) {
 	if fn == nil {
 		panic("app: registerTeamHook: nil handler")
@@ -108,9 +78,6 @@ func registerTeamHook(fn func(*Model, []client.TeamUpdate) tea.Cmd) {
 	featureTeamHook = fn
 }
 
-// registerAction binds a keymap action to a feature handler.
-//
-//	func init() { registerAction(keymap.Help, func(m *Model) tea.Cmd { return m.openHelp() }) }
 func registerAction(action keymap.Action, fn func(*Model) tea.Cmd) {
 	if keymap.Name(action) == "" {
 		panic(fmt.Sprintf("app: registerAction: unknown action %q", action))
@@ -126,14 +93,6 @@ func registerAction(action keymap.Action, fn func(*Model) tea.Cmd) {
 	actionHandlers[action] = fn
 }
 
-// registerOverlay binds an overlay.Event kind to a handler. "close", "pick",
-// "toast" and "retry" are reserved for the shell.
-//
-//	func init() {
-//		registerOverlay("settings-save", func(m *Model, e overlay.Event) tea.Cmd {
-//			return m.applySettings(e.Data)
-//		})
-//	}
 func registerOverlay(kind string, fn func(*Model, overlay.Event) tea.Cmd) {
 	if kind == "" || kind == "close" || kind == "pick" || kind == "toast" || kind == "retry" {
 		panic(fmt.Sprintf("app: registerOverlay: reserved event kind %q", kind))
@@ -149,9 +108,6 @@ func registerOverlay(kind string, fn func(*Model, overlay.Event) tea.Cmd) {
 	overlayHandlers[kind] = fn
 }
 
-// registerPick binds a palette picker kind to a handler. The core kinds
-// "command", "model", "thinking", "agent" and "resume" are always handled
-// first, so features should introduce new kinds.
 func registerPick(kind string, fn func(*Model, palette.Item) tea.Cmd) {
 	switch kind {
 	case "", pickCommand, pickModel, pickThinking, pickAgent, pickResume:
@@ -168,21 +124,12 @@ func registerPick(kind string, fn func(*Model, palette.Item) tea.Cmd) {
 	pickHandlers[kind] = fn
 }
 
-// registerCommands adds palette items. Items whose Value is already present
-// (from the core list or an earlier feature) are skipped, which is how a
-// feature replaces a stub command. Pair it with registerCommand to run it.
 func registerCommands(items ...palette.Item) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	featureCommands = append(featureCommands, items...)
 }
 
-// registerCommand adds a palette item and the handler that runs it.
-//
-//	func init() {
-//		registerCommand(palette.Item{Title: "/settings", Value: "settings"},
-//			func(m *Model) tea.Cmd { return m.openSettings() })
-//	}
 func registerCommand(item palette.Item, fn func(*Model) tea.Cmd) {
 	if item.Value == "" {
 		panic("app: registerCommand: empty value")
@@ -194,8 +141,6 @@ func registerCommand(item palette.Item, fn func(*Model) tea.Cmd) {
 	registerCommandHandler(item.Value, fn)
 }
 
-// registerCommandHandler runs an already listed command (from registerCommands)
-// by value.
 func registerCommandHandler(value string, fn func(*Model) tea.Cmd) {
 	if value == "" {
 		panic("app: registerCommandHandler: empty value")
@@ -211,15 +156,6 @@ func registerCommandHandler(value string, fn func(*Model) tea.Cmd) {
 	commandHandlers[value] = fn
 }
 
-// registerMessage handles feature messages by type.
-//
-//	type settingsLoadedMsg struct{ file config.File }
-//	func init() {
-//		registerMessage(func(m *Model, msg settingsLoadedMsg) tea.Cmd { return m.settingsLoaded(msg) })
-//	}
-//
-// T must be a concrete type (not an interface), because dispatch matches the
-// dynamic type of the message.
 func registerMessage[T any](fn func(*Model, T) tea.Cmd) {
 	typ := reflect.TypeOf((*T)(nil)).Elem()
 	if typ.Kind() == reflect.Interface {
@@ -266,7 +202,6 @@ func commandHandler(value string) func(*Model) tea.Cmd {
 	return commandHandlers[value]
 }
 
-// dispatchMessage runs a registered feature handler for msg.
 func (m *Model) dispatchMessage(msg tea.Msg) (tea.Cmd, bool) {
 	if msg == nil {
 		return nil, false

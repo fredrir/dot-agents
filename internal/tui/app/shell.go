@@ -1,13 +1,5 @@
 package app
 
-// Phase C: direct shell input.
-//
-// A composer value that is a single '!' command runs locally instead of being
-// sent to the model. The command uses the kernel's own bash tool so timeout,
-// process-group termination and output truncation match agent tool calls. The
-// block is appended to the transcript immediately as a running tool and is
-// updated in place when the command finishes; ctrl+c or escape cancels it.
-
 import (
 	"context"
 	"encoding/json"
@@ -29,8 +21,6 @@ func init() {
 	registerMessage(func(m *Model, msg shellDoneMsg) tea.Cmd { return m.onShellDone(msg) })
 }
 
-// shellCommand reports whether value is direct shell input. It deliberately
-// rejects "!!" so history expansion-like input stays a normal prompt.
 func shellCommand(value string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	if !strings.HasPrefix(trimmed, "!") || strings.HasPrefix(trimmed, "!!") {
@@ -39,11 +29,8 @@ func shellCommand(value string) (string, bool) {
 	return strings.TrimPrefix(trimmed, "!"), true
 }
 
-// LocalShellRunning reports whether a direct shell command is still running.
 func (m *Model) LocalShellRunning() bool { return cStateFor(m).shell != nil }
 
-// CancelLocalShell cancels a running direct shell command. The transcript
-// block is marked interrupted when the process exits.
 func (m *Model) CancelLocalShell() {
 	state := cStateFor(m)
 	run := state.shell

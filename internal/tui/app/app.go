@@ -34,7 +34,6 @@ const (
 	wheelLines    = 3
 )
 
-// Deps is everything the TUI needs from the command that started it.
 type Deps struct {
 	Store      *store.Store
 	Catalog    *models.Catalog
@@ -42,22 +41,16 @@ type Deps struct {
 	Cwd        string
 	ConfigDir  string
 	ConfigPath string
-	// ConfigFormat is "json" or "lua", for setup guidance and diagnostics.
 	ConfigFormat string
-	// ConfigWarnings are non-fatal configuration warnings shown as issues.
 	ConfigWarnings []string
 	Executable     string
 	Logger         *slog.Logger
 	Team           string
 	Model          string
 	Thinking       string
-	// Version is shown on the welcome screen; empty means "dev".
 	Version string
-	// Prefs overrides the persisted display preferences, for tests and embedders.
 	Prefs *prefs.Display
-	// ConfigErr records a configuration load failure worth showing in the UI.
 	ConfigErr error
-	// Usage seeds the context meter when no session is attached.
 	Usage llm.Usage
 }
 
@@ -75,8 +68,6 @@ type toast struct {
 	until time.Time
 }
 
-// Model is the root of the TUI: one conversation feed, an optional subagent
-// view, the composer, persistent issues and a stack of dialogs.
 type Model struct {
 	deps Deps
 	ctx  context.Context
@@ -115,20 +106,14 @@ type Model struct {
 	toast        toast
 	opening      bool
 	quitting     bool
-	// focused/focusKnown track terminal focus reports. Completion notices are
-	// suppressed only when focus is known and the window is focused.
 	focused    bool
 	focusKnown bool
-	// dead marks a root session whose kernel connection was lost. It accepts
-	// no further messages until it is reopened.
 	dead bool
 
 	modals       []overlay.Modal
 	modalBox     ui.Rect
 	modalContent ui.Rect
 
-	// highlight wraps rendered transcript lines for search. Phase B search
-	// owns it; nil disables highlighting.
 	highlight func(block transcript.Block, line int, text string) string
 
 	issues         []*issue
@@ -143,15 +128,10 @@ type Model struct {
 	recipient string
 	drafts    map[string]string
 	queued    []string
-	// pending holds prompts the queue action kept out of the agent queue until
-	// the recipient's turn settles (see queueui.go).
 	pending  []queuedPrompt
 	mode     Mode
 	timeline []TimelineEntry
 
-	// historyDraft is the composer text a prompt-history insertion replaced. It
-	// stays the recipient's draft until the composer changes again, so inserting
-	// a prompt never throws the draft away.
 	historyDraft *historyStash
 
 	cursor *tea.Cursor
@@ -185,7 +165,6 @@ type (
 	sessionsMsg struct{ items []palette.Item }
 )
 
-// New builds the TUI model. It never starts a session; Init does that.
 func New(ctx context.Context, deps Deps) *Model {
 	if deps.Version == "" {
 		deps.Version = "dev"
@@ -214,7 +193,6 @@ func (m *Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, m.open(m.deps.Team, m.deps.Model, m.deps.Thinking))
 }
 
-// open boots a session for team, or a new one, closing the current session first.
 func (m *Model) open(team, model, thinking string) tea.Cmd {
 	if model == "" && (m.deps.Catalog == nil || len(m.deps.Catalog.Refs()) == 0) {
 		m.opening = false
@@ -227,9 +205,6 @@ func (m *Model) open(team, model, thinking string) tea.Cmd {
 	m.sessionCwd = ""
 	m.dead = false
 	m.recipient, m.teamID = domainRoot, team
-	// The draft just saved belongs to the recipient the composer was showing;
-	// switch the composer to the root draft now so nothing that follows can
-	// write the old recipient's text into the root slot.
 	m.restoreDraft(domainRoot)
 	m.gen++
 	gen, events := m.gen, newPump[agent.Event]()
@@ -251,9 +226,6 @@ func (m *Model) open(team, model, thinking string) tea.Cmd {
 	}
 }
 
-// conversationCwd returns the stored project of an existing conversation, so a
-// resumed session runs in the directory it belongs to even when the app was
-// launched elsewhere. New conversations keep the launch directory.
 func conversationCwd(ctx context.Context, db *store.Store, team, fallback string) string {
 	if team == "" || db == nil {
 		return fallback
@@ -279,8 +251,6 @@ func (m *Model) detach() {
 }
 
 func (m *Model) attach(s *session.Session) tea.Cmd {
-	// open() already moved the composer to the root draft. Saving here keeps
-	// anything typed while the session was opening.
 	m.saveDraft()
 	m.session, m.opening, m.running, m.teamID = s, false, false, s.Team
 	m.dead = false
@@ -410,9 +380,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.dispatchMessage(msg); handled {
 		return m, cmd
 	}
-	// Feature dialogs can also receive their own asynchronous messages without
-	// the feature wrapping them in a registered message first. Core and
-	// registered handlers above always win.
 	if modal := m.modal(); modal != nil {
 		if cmd, handled := m.handleModal(modal, msg); handled {
 			return m, cmd
@@ -442,9 +409,6 @@ func (m *Model) onSession(msg sessionMsg) tea.Cmd {
 	return m.attach(msg.session)
 }
 
-// onDone handles the agent stopping. A lost connection keeps the transcript
-// on screen with a retry issue instead of quitting, and marks the session dead
-// so it cannot pretend to accept more messages.
 func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	if msg.gen != m.gen || msg.err == nil || m.quitting {
 		return nil
@@ -461,8 +425,6 @@ func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	return tea.Batch(notify, m.animate())
 }
 
-// recordLost writes one "session lost" timeline entry. The agent's lost event
-// usually arrives first; enriching that entry beats showing the same loss twice.
 func (m *Model) recordLost(detail string) {
 	if n := len(m.timeline); n > 0 {
 		last := &m.timeline[n-1]
@@ -476,13 +438,8 @@ func (m *Model) recordLost(detail string) {
 	m.recordTimeline("session", domainRoot, detail, "lost")
 }
 
-// sessionDead reports a root session that lost its kernel connection. It keeps
-// no transcript value but must refuse to swallow new messages silently.
 func (m *Model) sessionDead() bool { return m.dead && m.session != nil }
 
-// refuseDeadSession keeps the composer and draft, explains why nothing was
-// sent, and makes sure a retry issue is available. Reopening the session clears
-// the dead state in open().
 func (m *Model) refuseDeadSession() tea.Cmd {
 	m.saveDraft()
 	if m.latestIssue(func(existing *issue) bool { return existing.text == "kernel connection lost" }) == nil {
@@ -495,9 +452,6 @@ func (m *Model) refuseDeadSession() tea.Cmd {
 	return m.notify("session disconnected, retry the failure to reconnect", toastWarn)
 }
 
-// SessionLost applies a kernel connection loss exactly as the session's done
-// message does. Tests and embedders that own the transport use it to exercise
-// the dead-session path without starting a kernel.
 func (m *Model) SessionLost(err error) tea.Cmd {
 	if err == nil {
 		err = errors.New("connection lost")
@@ -505,19 +459,14 @@ func (m *Model) SessionLost(err error) tea.Cmd {
 	return m.onDone(doneMsg{gen: m.gen, err: err})
 }
 
-// newToast builds a toast with a visible lifetime. Constructing a toastMsg
-// directly without until made toastActive false, so the message never showed.
 func newToast(text string, level toastLevel) toastMsg {
 	return toastMsg{text: text, level: level, until: time.Now().Add(toastFor)}
 }
 
-// notify shows a transient toast in the activity line.
 func (m *Model) notify(text string, level toastLevel) tea.Cmd {
 	return func() tea.Msg { return newToast(text, level) }
 }
 
-// animate keeps a single frame ticker alive while anything on screen moves.
-// Reduced motion disables the ticker entirely; events still repaint.
 func (m *Model) animate() tea.Cmd {
 	if m.ticking || m.display.ReducedMotion || !m.moving() {
 		return nil
@@ -530,8 +479,6 @@ func (m *Model) moving() bool {
 	if m.display.ReducedMotion {
 		return false
 	}
-	// Opening only animates once open() actually started a session command;
-	// models created without Init (tests, embedders) must not tick forever.
 	if m.running || (m.opening && m.gen > 0) || m.agents.working() > 0 || m.toastActive() {
 		return true
 	}
@@ -565,7 +512,6 @@ func (m *Model) quit() tea.Cmd {
 	}
 }
 
-// Shutdown closes a session left open when the program ends without quitting through the UI.
 func (m *Model) Shutdown(ctx context.Context) {
 	m.saveDraft()
 	m.detach()
@@ -576,14 +522,6 @@ func (m *Model) Shutdown(ctx context.Context) {
 	}
 }
 
-// routeModalMouse guards the shell's mouse routing before it reaches the
-// focused dialog. A click or wheel event outside the dialog's box is dropped:
-// the user aimed at the transcript behind it, and a dialog must never act on
-// input it does not cover. Keys and paste still go straight to routeModal.
-//
-// It also rechecks deferred approvals after every handled message: a request
-// queued because a dialog was open can take focus as soon as that dialog closes,
-// without the shell having to know which key closed it.
 func (m *Model) routeModalMouse(msg tea.Msg) (tea.Cmd, bool) {
 	if m.modal() == nil {
 		return nil, false
@@ -605,8 +543,6 @@ func (m *Model) routeModalMouse(msg tea.Msg) (tea.Cmd, bool) {
 	return cmd, handled
 }
 
-// Accessors used by feature files and dialogs.
-
 func (m *Model) store() *store.Store       { return m.deps.Store }
 func (m *Model) catalog() *models.Catalog  { return m.deps.Catalog }
 func (m *Model) layoutPaths() paths.Layout { return m.deps.Layout }
@@ -618,5 +554,4 @@ func (m *Model) cwd() string {
 }
 func (m *Model) currentTeam() string { return m.teamID }
 
-// ConfigDir returns the directory holding settings.json and provider keys.
 func (m *Model) ConfigDir() string { return m.deps.ConfigDir }

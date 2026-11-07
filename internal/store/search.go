@@ -14,10 +14,6 @@ import (
 	sqlite "modernc.org/sqlite"
 )
 
-// Snippet markers returned by SearchTranscripts and SearchSessions. They are
-// control characters because prose almost never contains them, which keeps
-// highlighting unambiguous without an HTML or ANSI dependency in the store.
-// Use PlainSnippet for display that cannot style text.
 const (
 	SnippetOpen     = "\x02"
 	SnippetClose    = "\x03"
@@ -25,46 +21,25 @@ const (
 )
 
 const (
-	// DefaultSearchLimit is the page size when SearchQuery.Limit is zero.
 	DefaultSearchLimit = 50
-	// MaxSearchLimit caps SearchTranscripts page sizes.
 	MaxSearchLimit = 500
-	// DefaultSessionSearchLimit is the page size when SearchSessions limit is zero.
 	DefaultSessionSearchLimit = 20
-	// MaxSessionSearchLimit caps SearchSessions page sizes.
 	MaxSessionSearchLimit = 200
 
-	// MaxRankedMatches bounds the ranking work for a single query. FTS5 has to
-	// score every match before it can order by bm25, so a query matching most
-	// of a large ledger would otherwise take hundreds of milliseconds. When a
-	// query matches more rows, only the newest MaxRankedMatches rows are
-	// ranked; total stays exact and SearchHit.Truncated is set. This keeps the
-	// interactive path under 50ms on a 100k-row ledger while preserving exact
-	// results for every query below the cap.
 	MaxRankedMatches = 10000
 
 	maxSearchTerms   = 32
 	maxSearchRunes   = 8192
 	snippetTokens    = 12
-	searchBodyColumn = 7 // zero-based body column in transcript_fts
+	searchBodyColumn = 7
 )
 
 var (
-	// ErrSearchQueryEmpty means the query had no searchable term. Queries that
-	// contain only exclusions also return it: there is nothing to search in.
 	ErrSearchQueryEmpty = errors.New("search query is empty")
-	// ErrSearchQueryTooComplex means the query exceeded the term or length cap.
 	ErrSearchQueryTooComplex = errors.New("search query is too complex")
-	// ErrSearchQueryInvalid means paging or another argument was out of range.
 	ErrSearchQueryInvalid = errors.New("invalid search query")
 )
 
-// SearchHit is one matched transcript row. Rank is the 1-based position in the
-// ranked result set (offset included); Score is negated bm25, so larger is more
-// relevant. Seq is the jump target inside SessionID. Snippet contains
-// SnippetOpen/SnippetClose around matched tokens. Truncated reports that the
-// query matched more than MaxRankedMatches rows, so only the newest
-// MaxRankedMatches were ranked.
 type SearchHit struct {
 	SessionID string
 	TeamID    string
@@ -79,11 +54,6 @@ type SearchHit struct {
 	Truncated bool
 }
 
-// SearchQuery filters a transcript search. An empty Cwd, Session, Agent or Role
-// disables that filter; After is inclusive and zero means no time filter. Cwd
-// matches teams.cwd exactly. It is compiled into a cwd_key token inside the FTS
-// match, so project filtering happens before ranking instead of as a join over
-// every matched row.
 type SearchQuery struct {
 	Text    string
 	Cwd     string
@@ -95,13 +65,8 @@ type SearchQuery struct {
 	Offset  int
 }
 
-// ConversationHit is one conversation that contains transcript matches. Hits
-// counts matching messages in the conversation, Snippet comes from the
-// best-ranked match, and BestSessionID/BestSeq are its jump target. Truncated
-// reports that only the newest MaxRankedMatches matches were grouped, so Hits
-// is a count within that window rather than an all-time count.
 type ConversationHit struct {
-	SessionID     string // conversation (team) id
+	SessionID     string
 	TeamID        string
 	Cwd           string
 	Name          string
@@ -114,22 +79,10 @@ type ConversationHit struct {
 	Truncated     bool
 }
 
-// PlainSnippet removes highlight markers for plain-text display.
 func PlainSnippet(snippet string) string {
 	return strings.NewReplacer(SnippetOpen, "", SnippetClose, "").Replace(snippet)
 }
 
-// SearchTranscripts searches prose, tool calls and tool results across all
-// transcripts. It returns one page of hits and the total matching row count.
-//
-// Query syntax: whitespace-separated terms are ANDed; "a phrase" is a phrase;
-// -term excludes; term* and "a phrase"* are prefix searches. Everything else,
-// including FTS operators, is treated literally, so user input cannot change
-// the query shape or inject FTS syntax.
-//
-// Results are ordered by bm25 relevance, then newest first, then session/seq.
-// Queries that match more than MaxRankedMatches rows rank only the newest
-// MaxRankedMatches and set SearchHit.Truncated; total remains exact.
 func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]SearchHit, int, error) {
 	match, err := buildMatch(query.Text, query.Cwd)
 	if err != nil {
@@ -141,9 +94,6 @@ func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]Sea
 	}
 	hits, total, err := s.searchTranscripts(ctx, match, query, limit, offset)
 	if err != nil && ftsSyntaxError(err) {
-		// The builder escapes FTS metacharacters, so this is a last-resort path
-		// for an unfamiliar tokenizer or FTS build. Search the literal phrase
-		// instead of failing the caller.
 		if literal, literalErr := literalMatch(query.Text, query.Cwd); literalErr == nil {
 			return s.searchTranscripts(ctx, literal, query, limit, offset)
 		}
@@ -154,11 +104,6 @@ func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]Sea
 func (s *Store) searchTranscripts(ctx context.Context, match string, query SearchQuery, limit, offset int) ([]SearchHit, int, error) {
 	where, filterArgs := transcriptSearchWhere(match, query)
 
-	// The exact total and the ranked window are independent reads, so run the
-	// count concurrently. On a phrase query over a large ledger the count is
-	// several milliseconds of FTS5 position work and would otherwise add to the
-	// rank latency. A buffered channel means an early rank error cannot leak the
-	// goroutine.
 	countCh := make(chan error, 1)
 	var total int64
 	go func() {
@@ -166,11 +111,6 @@ func (s *Store) searchTranscripts(ctx context.Context, match string, query Searc
 			`SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts WHERE `+where, filterArgs...).Scan(&total)
 	}()
 
-	// The recent CTE bounds ranking work and computes bm25 only for the newest
-	// MaxRankedMatches matches. Computing bm25 in the outer SELECT instead would
-	// score every match, because FTS5 cannot join a rowid set back into a MATCH
-	// scan cheaply. The snippet/page columns are fetched separately for the
-	// final page so snippet() does not run for the whole ranked window.
 	rankSQL := `WITH recent AS MATERIALIZED (
 			SELECT transcript_fts.rowid AS rowid,
 				bm25(transcript_fts) AS score,
@@ -224,8 +164,6 @@ func (s *Store) searchTranscripts(ctx context.Context, match string, query Searc
 	for i, rowid := range rowids {
 		page, ok := pages[rowid]
 		if !ok {
-			// A rewind between the rank and page queries removed the row.
-			// Return the remaining hits rather than failing the search.
 			continue
 		}
 		hit := SearchHit{
@@ -246,9 +184,6 @@ func (s *Store) searchTranscripts(ctx context.Context, match string, query Searc
 	return hits, int(total), nil
 }
 
-// transcriptSearchWhere builds the non-text filters. Cwd is part of match: it
-// becomes an exact cwd_key token, so it narrows the FTS candidate set before
-// bm25 instead of joining teams after the match.
 func transcriptSearchWhere(match string, query SearchQuery) (string, []any) {
 	clauses := []string{"transcript_fts MATCH ?"}
 	args := []any{match}
@@ -271,14 +206,6 @@ func transcriptSearchWhere(match string, query SearchQuery) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
-// SearchSessions groups transcript matches by conversation. It returns at most
-// limit conversations, best match first, with the number of matching messages
-// and a snippet/jump target from the best-ranked message. Text uses the same
-// syntax as SearchTranscripts.
-//
-// The same MaxRankedMatches window applies: when a query matches more rows,
-// only the newest MaxRankedMatches are grouped, so Hits is a windowed count and
-// Truncated is set on every returned conversation.
 func (s *Store) SearchSessions(ctx context.Context, text string, limit int) ([]ConversationHit, error) {
 	match, err := buildMatch(text, "")
 	if err != nil {
@@ -298,9 +225,6 @@ func (s *Store) SearchSessions(ctx context.Context, text string, limit int) ([]C
 }
 
 func (s *Store) searchSessions(ctx context.Context, match string, limit int) ([]ConversationHit, error) {
-	// Count and grouping read the same match independently; overlap them like
-	// searchTranscripts so a phrase query's position count does not add to the
-	// grouped latency.
 	countCh := make(chan error, 1)
 	var total int64
 	go func() {
@@ -308,9 +232,6 @@ func (s *Store) searchSessions(ctx context.Context, match string, limit int) ([]
 			`SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts WHERE transcript_fts MATCH ?`, match).Scan(&total)
 	}()
 
-	// recent computes bm25 once for the bounded window. The grouped query then
-	// counts and picks the best row per conversation without re-running MATCH;
-	// snippets are fetched for the final page only.
 	query := `WITH recent AS MATERIALIZED (
 			SELECT transcript_fts.rowid AS rowid,
 			       transcript_fts.team_id AS team_id,
@@ -377,7 +298,6 @@ func (s *Store) searchSessions(ctx context.Context, match string, limit int) ([]
 	return hits, nil
 }
 
-// transcriptPage is the display data for one ranked FTS row.
 type transcriptPage struct {
 	SessionID string
 	TeamID    string
@@ -389,11 +309,6 @@ type transcriptPage struct {
 	Snippet   string
 }
 
-// transcriptPages fetches columns and snippets for one page of ranked rowids.
-// FTS5 only provides snippet() in a SELECT that also has MATCH, but a rowid IN
-// constraint plus MATCH still scans the match doclist. Keeping that scan to a
-// page instead of the whole ranked window is what makes the two-phase read
-// cheaper than the old single query.
 func (s *Store) transcriptPages(ctx context.Context, match string, rowids []int64) (map[int64]transcriptPage, error) {
 	raw, err := json.Marshal(rowids)
 	if err != nil {
@@ -454,11 +369,6 @@ type searchTerm struct {
 	exclude bool
 }
 
-// buildMatch converts user text into an FTS5 MATCH expression that cannot
-// contain user-controlled FTS syntax. See SearchTranscripts for the grammar.
-// cwd, when set, is added as an exact cwd_key token: hex is injective and a
-// single alphanumeric term, so it cannot collide with another project or be
-// interpreted as FTS syntax.
 func buildMatch(text, cwd string) (string, error) {
 	terms, err := parseSearchTerms(text)
 	if err != nil {
@@ -466,9 +376,6 @@ func buildMatch(text, cwd string) (string, error) {
 	}
 	var positives, exclusions []string
 	for _, term := range terms {
-		// Scope every user term to the body column. Without the column filter,
-		// FTS5 would also search cwd_key, so a query like "2f*" would match
-		// every project path instead of prose.
 		literal := "body : " + quotePhrase(term.phrase)
 		if term.prefix {
 			literal += "*"
@@ -514,9 +421,6 @@ func literalMatch(text, cwd string) (string, error) {
 	return match, nil
 }
 
-// cwdKey is the exact FTS token for a project path. hex(cwd) is injective and
-// contains only [0-9a-f], which unicode61 keeps as one case-folded token; the
-// migration backfill and trigger use SQLite's hex() so both agree.
 func cwdKey(cwd string) string {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
@@ -525,9 +429,6 @@ func cwdKey(cwd string) string {
 	return hex.EncodeToString([]byte(cwd))
 }
 
-// parseSearchTerms scans the user grammar. It is deliberately small: quotes
-// make phrases, a leading - or ! excludes, and a trailing * makes a prefix.
-// Everything else is a literal term split on whitespace.
 func parseSearchTerms(text string) ([]searchTerm, error) {
 	runes := []rune(strings.Map(func(r rune) rune {
 		if r == 0 || r == unicode.ReplacementChar {
@@ -580,7 +481,6 @@ func parseSearchTerms(text string) ([]searchTerm, error) {
 		}
 		prefix := false
 		if i < len(runes) && runes[i] == '*' {
-			// A prefix marker after a quoted phrase is not part of the phrase.
 			prefix = true
 			i++
 		}
@@ -617,9 +517,6 @@ func quotePhrase(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-// ftsSyntaxError reports whether err is an FTS5/SQLite syntax failure worth
-// retrying as a literal phrase. SQLITE_ERROR covers FTS5 parse errors; errors
-// from a broken schema will fail the retry too and surface unchanged.
 func ftsSyntaxError(err error) bool {
 	var sqliteErr *sqlite.Error
 	return errors.As(err, &sqliteErr) && sqliteErr.Code() == 1

@@ -25,7 +25,6 @@ const (
 	PartImage      PartKind = "image"
 )
 
-// Origin tells why a user-role message exists; empty means the user typed it.
 type Origin string
 
 const (
@@ -36,8 +35,6 @@ const (
 	OriginNotice   Origin = "notice"
 	OriginUser     Origin = "user"
 	OriginSystem   Origin = "system"
-	// OriginCompaction marks the synthetic summary that replaces messages
-	// before a compaction boundary. It is never persisted as a transcript row.
 	OriginCompaction Origin = "compaction"
 )
 
@@ -51,8 +48,6 @@ const (
 	StopAborted StopReason = "aborted"
 )
 
-// Part is one piece of a message. For PartImage, Text is an https URL or a data
-// URL ("data:image/png;base64,..."), MIMEType and Name describe the file.
 type Part struct {
 	Kind      PartKind `json:"kind"`
 	Text      string   `json:"text,omitempty"`
@@ -91,13 +86,10 @@ func UserText(origin Origin, sender, text string) Message {
 	return Message{Role: RoleUser, Origin: origin, Sender: sender, Parts: []Part{{Kind: PartText, Text: text}}}
 }
 
-// UserContent builds a user message from explicit parts, keeping their order.
 func UserContent(origin Origin, sender string, parts ...Part) Message {
 	return Message{Role: RoleUser, Origin: origin, Sender: sender, Parts: slices.Clone(parts)}
 }
 
-// ImagePart embeds raw image bytes as a data URL part. An empty mimeType is
-// sniffed from data; an empty name is allowed.
 func ImagePart(name, mimeType string, data []byte) Part {
 	if mimeType == "" {
 		mimeType = http.DetectContentType(data)
@@ -110,7 +102,6 @@ func ImagePart(name, mimeType string, data []byte) Part {
 	}
 }
 
-// ImageURLPart references an image by URL (https or data) without copying its bytes.
 func ImageURLPart(name, url string) Part {
 	return Part{Kind: PartImage, Text: url, Name: name}
 }

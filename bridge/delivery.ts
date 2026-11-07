@@ -18,11 +18,6 @@ export function startDelivery(
   session: Session,
   onViews: () => void,
 ): void {
-  // Inbox seqs are global and sparse (tasks are filtered out of pulls), so a
-  // running max watermark is the only bounded dedupe set. Anything at or below
-  // `ackedThrough` was acknowledged and can never be returned again; the small
-  // set only holds messages sent to pi but not yet acked, so it stays bounded
-  // by one pull batch instead of growing for the life of the session.
   let ackedThrough = 0n;
   const delivered = new Set<bigint>();
   let pulling = false;
@@ -63,8 +58,6 @@ export function startDelivery(
           delivered.add(message.seq);
         }
         if (messages.length) {
-          // Ack every returned message, including ones resent after a failed
-          // ack: they are already in pi and must not block the watermark.
           await session.client.ackInbox({
             caller: session.caller,
             seqs: messages.map((message) => message.seq),
@@ -95,7 +88,6 @@ export function startDelivery(
           { signal: session.closed.signal },
         );
         for await (const event of stream) {
-          // A received event proves the kernel is reachable.
           unavailable = 0;
           switch (event.kind.case) {
             case "resync":
@@ -111,7 +103,6 @@ export function startDelivery(
               break;
           }
         }
-        // A cleanly ended stream is not a connection failure.
         unavailable = 0;
       } catch (error) {
         if (session.closed.signal.aborted) return;

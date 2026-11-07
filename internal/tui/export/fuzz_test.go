@@ -19,8 +19,8 @@ func fuzzCleanSeeds() []string {
 		"\x1bPq#0;2;0;0;0#0~~@@\x1b\\ok",
 		"\x1b_Ga=T;f=100\x1b\\after",
 		"a\r\nb\rc",
-		"\x1b[31",             // truncated CSI
-		"\x1b]0;unterminated", // truncated OSC
+		"\x1b[31",
+		"\x1b]0;unterminated",
 		"a\x00b\x07c\x7fd",
 		"a\x9b31mb",
 		"bad \xff\xfe utf8",
@@ -164,7 +164,6 @@ func FuzzFilename(f *testing.F) {
 		case HTML:
 			wantExt = ".html"
 		case Text:
-			// Plain text keeps the default suffix.
 		}
 		if !strings.HasSuffix(name, wantExt) {
 			t.Fatalf("Filename(%q, %d) = %q, want suffix %q", title, formatArg, name, wantExt)

@@ -26,9 +26,6 @@ type Server struct {
 	path     string
 }
 
-// Listen binds handler to an AF_UNIX socket at path. The parent directory is
-// created and tightened to 0700: os.MkdirAll leaves an existing "<home>/run"
-// directory's mode alone, and the socket is only as private as its directory.
 func Listen(path string, handler *Handler) (*Server, error) {
 	if err := paths.Ensure(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("socket dir: %w", err)

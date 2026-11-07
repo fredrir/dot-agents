@@ -1,6 +1,3 @@
-// Package onboarding implements the model configuration wizard shown on first run and from
-// settings. It owns only the dialog: the app saves the config and opens a session when it
-// receives the save event.
 package onboarding
 
 import (
@@ -28,19 +25,10 @@ import (
 
 const keyCommandTimeout = 30 * time.Second
 
-// maskedKey is a fixed-width stand-in for a literal API key. It deliberately
-// does not scale with the secret: the number of dots must not leak the length.
 const maskedKey = "••••••••"
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// Options configures a wizard. File and Key prefill an existing setup; Probe lets the app (or a
-// test) verify a provider without network access. Probe receives the provider snapshot and the
-// resolved API key, matching models.Probe minus the optional model id.
-//
-// Key is the app's already resolved key for the prefilled provider. When the API key field still
-// matches the prefilled value, validation uses Key directly instead of resolving a $ENV or
-// !command spec again. If Key is empty the wizard resolves the spec itself.
 type Options struct {
 	Path  string
 	File  config.File
@@ -78,7 +66,6 @@ var apiChoices = []struct {
 	{config.APICompletions, "OpenAI chat completions"},
 }
 
-// Model is a centered overlay.Modal wizard.
 type Model struct {
 	opts Options
 	path string
@@ -100,7 +87,6 @@ type Model struct {
 	validation validation
 	probeIDs   []string
 	probeErr   error
-	// saveWithoutValidation is the explicit escape hatch on the review page.
 	saveWithoutValidation bool
 
 	seq    int
@@ -121,8 +107,6 @@ type probeMsg struct {
 	fail error
 }
 
-// New builds a wizard prefilled from Options.File. Path defaults to config.DefaultPath when the
-// caller does not provide one.
 func New(opts Options) *Model {
 	if strings.TrimSpace(opts.Path) == "" {
 		if path, err := config.DefaultPath(); err == nil {
@@ -177,16 +161,13 @@ func (m *Model) Kind() overlay.Kind { return overlay.Center }
 
 func (m *Model) Title() string { return "Model setup" }
 
-// Path is the config file the wizard describes; the save event carries the contents for it.
 func (m *Model) Path() string { return m.path }
 
-// Close cancels an in-flight probe. The app may call it when dismissing the modal without an esc.
 func (m *Model) Close() {
 	m.seq++
 	m.cancelProbe()
 }
 
-// Handle implements overlay.Modal. All typing goes through the focused single-line field.
 func (m *Model) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -275,7 +256,6 @@ func (m *Model) key(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 	case pageReview:
 		switch msg.String() {
 		case "r":
-			// Retry validation from review; the retry hint is shown when it failed.
 			if m.validation != validationRunning {
 				return overlay.Event{}, m.startProbe(), true
 			}
@@ -286,7 +266,6 @@ func (m *Model) key(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Event{}, nil, true
 		}
 	default:
-		// Intro and text-field pages have no page-specific keys.
 	}
 	if f := m.field(); f != nil {
 		m.edit(f, msg)
@@ -325,10 +304,9 @@ func (m *Model) edit(f *field, msg tea.KeyPressMsg) {
 		f.insert(text)
 	}
 	if f.text() == before {
-		return // moving the caret or pressing backspace at the start changes nothing
+		return
 	}
 	if f == &m.apiKey {
-		// The app's pre-resolved key no longer describes the field.
 		m.keyPreset = ""
 	}
 	m.invalidate()
@@ -373,8 +351,6 @@ func (m *Model) back() (overlay.Event, tea.Cmd, bool) {
 	return overlay.Event{}, nil, true
 }
 
-// save jumps to the review page from anywhere, then emits the config only when validation has
-// passed or the user explicitly enabled "save without validating".
 func (m *Model) save() (overlay.Event, tea.Cmd, bool) {
 	if m.page != pageReview {
 		if problem, err := m.firstProblem(); err != nil {
@@ -452,7 +428,6 @@ func (m *Model) validatePage(p page) error {
 			return errors.New("enter at least one model id")
 		}
 	default:
-		// Intro, validation and review have no editable fields to validate.
 	}
 	return nil
 }
@@ -495,7 +470,6 @@ func (m *Model) cancelProbe() {
 	}
 }
 
-// invalidate drops a validation that no longer describes the fields on screen.
 func (m *Model) invalidate() {
 	if m.validation != validationIdle {
 		m.seq++
@@ -773,10 +747,6 @@ func (m *Model) Render(env overlay.Env) []string {
 		addTailWrapped(t.Error, "✗ "+m.err)
 	}
 
-	// Status, the validation error and the skip-validation toggle are the
-	// reason the user pressed save; reserve them before optional review lines.
-	// If the reserved block alone is taller than the box, fitReservedTail keeps
-	// the toggle, the error and a cue rather than the leading status prose.
 	visibleBody := len(body)
 	trimmed := false
 	if env.Height > 0 && len(body)+len(tail) > env.Height {
@@ -816,9 +786,6 @@ func (m *Model) Render(env overlay.Env) []string {
 	return out
 }
 
-// fitReservedTail keeps the review toggle and the leading error line visible
-// when the reserved block alone is taller than the box. A cue is included from
-// three rows up; only a two-row box sacrifices the cue instead of the toggle.
 func fitReservedTail(tail []string, height, toggleLine, errorStart int, cue string) []string {
 	if height <= 0 || len(tail) == 0 {
 		return nil
@@ -885,7 +852,6 @@ func (m *Model) Footer(env overlay.Env) string {
 		case validationIdle:
 			hints = append(hints, footerHint{"r validate", 80})
 		default:
-			// A running or finished probe has nothing to retry yet.
 		}
 		hints = append(hints,
 			footerHint{"x skip validation", 50}, footerHint{"shift+tab back", 10}, footerHint{"esc back", 100})
@@ -901,17 +867,11 @@ func (m *Model) Footer(env overlay.Env) string {
 	return t.Faint.Render(fitHints(hints, max(env.Width, 1)))
 }
 
-// footerHint is one key hint. Higher priority hints survive narrow widths; the
-// displayed order stays the order of the slice.
 type footerHint struct {
 	text     string
 	priority int
 }
 
-// fitHints selects hints by priority until they fit width and joins the chosen
-// ones in display order. Esc/back hints get the highest priority so narrow
-// footers never end in a clipped "esc back". When nothing fits, the highest
-// priority hint degrades to "esc".
 func fitHints(hints []footerHint, width int) string {
 	if width <= 0 || len(hints) == 0 {
 		return ""
@@ -928,7 +888,7 @@ func fitHints(hints []footerHint, width int) string {
 	for _, index := range order {
 		cost := xansi.StringWidth(hints[index].text)
 		if used > 0 {
-			cost += 3 // ", "
+			cost += 3
 		}
 		if used+cost <= width {
 			keep[index] = true
@@ -1020,14 +980,11 @@ func (m *Model) maskKey(spec string) string {
 		return ""
 	}
 	if strings.HasPrefix(spec, "$") || strings.HasPrefix(spec, "!") {
-		// References are not secrets; showing them lets the user verify what will be stored.
 		return spec
 	}
 	return maskedKey
 }
 
-// shownKey is the value displayed in the API key field. A literal key is
-// masked by default; ctrl+r reveals it on the key page only.
 func (m *Model) shownKey(spec string) string {
 	if m.revealKey {
 		return spec
@@ -1198,7 +1155,6 @@ func clip(line string, width int) string {
 	return xansi.Truncate(line, width, "…")
 }
 
-// fieldWindow shows a single-line field, scrolling horizontally so the caret stays visible.
 func fieldWindow(shown string, cursor, avail int) (string, int) {
 	if avail <= 0 {
 		return "", 0
@@ -1212,7 +1168,7 @@ func fieldWindow(shown string, cursor, avail int) (string, int) {
 	if cursor >= avail {
 		start = cursor - avail + 1
 		if start > 0 {
-			start++ // the leading ellipsis occupies one cell
+			start++
 		}
 	}
 	start = max(0, min(start, len(runes)-1))
@@ -1235,7 +1191,6 @@ func fieldWindow(shown string, cursor, avail int) (string, int) {
 	return text, max(0, min(caret, lipgloss.Width(text)))
 }
 
-// wrap breaks text into width-sized lines, splitting words longer than width.
 func wrap(text string, width int) []string {
 	if width <= 0 {
 		return nil

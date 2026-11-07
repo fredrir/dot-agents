@@ -1,5 +1,3 @@
--- Minimal dot-agents configuration (Lua 5.5). Start here.
--- Copy to ~/.config/dot-agents/init.lua and edit the provider below.
 return {
   model = "gateway/qwen3-coder",
   providers = {

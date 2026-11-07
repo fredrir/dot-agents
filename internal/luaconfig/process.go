@@ -21,8 +21,6 @@ const (
 	maxStderrBytes = 64 << 10
 )
 
-// evaluate runs one Lua 5.5 process. It returns the JSON document written by the
-// harness, or an error whose text already carries the Lua chunk name and line.
 func evaluate(interpreter, name, configDir string, src []byte) ([]byte, error) {
 	timeout := Timeout
 	if timeout <= 0 {
@@ -50,9 +48,6 @@ func evaluate(interpreter, name, configDir string, src []byte) ([]byte, error) {
 		}
 	}
 
-	// The harness starts with a comment. Lua 5.5 treats an argument beginning
-	// with "-" after -e as another option, so leading whitespace keeps the
-	// chunk argument unambiguous.
 	cmd := exec.CommandContext(ctx, interpreter, "-E", "-e", "\n"+harnessSource)
 	cmd.Env = environment(metadata)
 	cmd.Stdin = bytes.NewReader(src)
@@ -85,9 +80,6 @@ func evaluate(interpreter, name, configDir string, src []byte) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// withName prefixes diagnostics that do not already carry the chunk name. Lua
-// compile/runtime errors start with "name:line:"; harness conversion errors
-// start with a table path such as "providers.ntnu.models[0].id:".
 func withName(name, message string) string {
 	if strings.HasPrefix(message, name+":") || strings.HasPrefix(message, name+" ") {
 		return message
@@ -95,8 +87,6 @@ func withName(name, message string) string {
 	return name + ": " + message
 }
 
-// environment copies the parent environment and replaces the metadata keys so a
-// stale value inherited from a parent process cannot win.
 func environment(overrides map[string]string) []string {
 	env := make([]string, 0, len(os.Environ())+len(overrides))
 	for _, entry := range os.Environ() {
@@ -112,8 +102,6 @@ func environment(overrides map[string]string) []string {
 	return env
 }
 
-// cappedBuffer stores at most limit bytes and reports whether it truncated.
-// It never blocks or errors the child; excess output is drained and discarded.
 type cappedBuffer struct {
 	buffer    bytes.Buffer
 	limit     int

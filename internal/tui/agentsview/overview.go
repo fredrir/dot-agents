@@ -14,13 +14,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// Overview is the team roster modal. Rows are the root agent followed by every
-// descendant in tree order, with the selected agent's details below the list.
-//
-// Keys: j/k or up/down move the selection (wrapping), pgup/pgdown page,
-// home/end or g/G jump, enter opens the selected agent, r returns to the lead
-// without interrupting anyone and esc closes. It intentionally has no
-// interrupt key: interrupting is destructive and belongs in the agent view.
 type Overview struct {
 	rows     []overviewRow
 	unread   map[string]int
@@ -29,8 +22,6 @@ type Overview struct {
 	offset   int
 	page     int
 
-	// version changes with Set so row line caches can be reused between
-	// frames and dropped when the team snapshot changes.
 	version     uint64
 	working     int
 	unreadTotal int
@@ -43,8 +34,6 @@ type overviewRow struct {
 	depth int
 }
 
-// overviewRowCache holds rendered lines for recently visible rows. Width and
-// theme are part of the cache generation because they change every cell.
 type overviewRowCache struct {
 	width   int
 	theme   *theme.Theme
@@ -57,8 +46,6 @@ type overviewCachedRow struct {
 	lines []string
 }
 
-// overviewRowKey covers the per-frame inputs that can change a row without a
-// new team snapshot: selection, unread count, elapsed time and spinner frame.
 type overviewRowKey struct {
 	selected bool
 	unread   int
@@ -74,15 +61,10 @@ type overviewNode struct {
 
 var _ overlay.Modal = (*Overview)(nil)
 
-// NewOverview returns an empty overview. Feed it with Set.
 func NewOverview() *Overview {
 	return &Overview{unread: map[string]int{}, page: 1}
 }
 
-// Set replaces the roster. unread is keyed by agent name (client.AgentView.ID
-// also works); current is the agent the app is currently viewing. When current
-// changes the selection follows it, otherwise the user's selection survives
-// team updates.
 func (o *Overview) Set(views []client.AgentView, unread map[string]int, current string) {
 	previous := ""
 	if view, ok := o.Selected(); ok {
@@ -105,7 +87,6 @@ func (o *Overview) Set(views []client.AgentView, unread map[string]int, current 
 
 	switch {
 	case jumped && current == "":
-		// Empty current means the app is back on the lead's transcript.
 		o.selected = 0
 	case jumped:
 		if index, ok := o.index(current); ok {
@@ -126,7 +107,6 @@ func (o *Overview) Set(views []client.AgentView, unread map[string]int, current 
 	}
 }
 
-// Selected reports the highlighted agent.
 func (o *Overview) Selected() (client.AgentView, bool) {
 	if o.selected < 0 || o.selected >= len(o.rows) {
 		return client.AgentView{}, false
@@ -153,8 +133,6 @@ func (o *Overview) unreadFor(view client.AgentView) int {
 	return o.unread[view.ID]
 }
 
-// recount caches the header totals and the empty-state decision. Both depend
-// only on the roster and unread map, so a frame never scans every row.
 func (o *Overview) recount() {
 	o.working, o.unreadTotal, o.hasTeam = 0, 0, false
 	for _, row := range o.rows {
@@ -168,15 +146,10 @@ func (o *Overview) recount() {
 	}
 }
 
-// Kind places the roster as a centered dialog.
 func (o *Overview) Kind() overlay.Kind { return overlay.Center }
 
-// Title is shown in the modal frame.
 func (o *Overview) Title() string { return "Agents" }
 
-// Handle routes keys and wheel input. Returned event kinds are "open"
-// (Value is the selected agent name), "return" (hand back to the lead without
-// interrupting) and "close".
 func (o *Overview) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -221,10 +194,8 @@ func (o *Overview) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Event{}, nil, false
 		}
 	case tea.MouseClickMsg:
-		// Swallow clicks so they never reach the transcript behind the modal.
 		return overlay.Event{}, nil, true
 	case tea.PasteMsg:
-		// The overview has no text input; paste must not leak to the composer.
 		return overlay.Event{}, nil, true
 	}
 	return overlay.Event{}, nil, false
@@ -247,8 +218,6 @@ func (o *Overview) jump(index int) {
 	o.selected = min(max(index, 0), len(o.rows)-1)
 }
 
-// Render draws at most Env.Height lines of at most Env.Width cells. The
-// selected row is kept inside the visible window as the terminal is resized.
 func (o *Overview) Render(env overlay.Env) []string {
 	width, height := env.Width, env.Height
 	if width <= 0 || height <= 0 {
@@ -281,15 +250,11 @@ func (o *Overview) Render(env overlay.Env) []string {
 		listLines = max(height-headerLines-detailLines, 1)
 	}
 
-	// Wide rows are one line tall and narrow rows are two, so the window
-	// geometry is known without rendering every row first.
 	rowLines := 1
 	if width < 44 {
 		rowLines = 2
 	}
 	offset := o.visibleOffset(listLines, rowLines)
-	// offset is the viewport anchor used to keep the next frame's scroll
-	// minimal as the selection moves; selection itself is never touched here.
 	o.offset = offset
 	o.page = max(1, listLines)
 
@@ -322,9 +287,6 @@ func (o *Overview) Render(env overlay.Env) []string {
 	return lines
 }
 
-// visibleOffset chooses the first row so the selected block is fully visible
-// in listLines, scrolling the minimum amount. All rows have the same height,
-// so this is arithmetic instead of walking every visible block.
 func (o *Overview) visibleOffset(listLines, rowLines int) int {
 	if len(o.rows) == 0 || rowLines <= 0 {
 		return 0
@@ -346,8 +308,6 @@ func (o *Overview) visibleOffset(listLines, rowLines int) int {
 	return offset
 }
 
-// renderRowCached materializes one row and remembers it for the next frame.
-// Only the visible window is rendered; the cache is bounded by the window.
 func (o *Overview) renderRowCached(t *theme.Theme, env overlay.Env, index int, selected bool, width, listLines int) []string {
 	row := o.rows[index]
 	if o.cache.version != o.version || o.cache.width != width || o.cache.theme != t {
@@ -369,8 +329,6 @@ func (o *Overview) renderRowCached(t *theme.Theme, env overlay.Env, index int, s
 	return lines
 }
 
-// CacheStats reports the virtualized rendering cache. Render populates it with
-// the visible window only.
 func (o *Overview) CacheStats() CacheStats {
 	lines := 0
 	for _, block := range o.cache.cache.data {
@@ -462,7 +420,7 @@ func (o *Overview) renderRow(t *theme.Theme, env overlay.Env, row overviewRow, s
 	if width >= 60 {
 		tokensWidth = 6
 	}
-	separators := 2 // left→elapsed, elapsed→unread
+	separators := 2
 	if activityWidth > 0 {
 		separators++
 	}
@@ -695,7 +653,6 @@ func plural(n int, noun string) string {
 	return noun + "s"
 }
 
-// Footer is the hint row under the modal.
 func (o *Overview) Footer(env overlay.Env) string {
 	if env.Width <= 0 {
 		return ""
@@ -717,12 +674,8 @@ func (o *Overview) Footer(env overlay.Env) string {
 	return fit(t.Faint.Render(hints), env.Width)
 }
 
-// Cursor reports no caret; the overview is not a text input.
 func (o *Overview) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
 
-// buildOverviewRows reconstructs tree order from Parent/Depth, tolerant of
-// arbitrary input order. Siblings are ordered by start time and then name so
-// refreshes never reshuffle the list.
 func buildOverviewRows(views []client.AgentView) []overviewRow {
 	if len(views) == 0 {
 		return nil
@@ -747,8 +700,6 @@ func buildOverviewRows(views []client.AgentView) []overviewRow {
 		}
 		roots = append(roots, node)
 	}
-	// Siblings keep the order the app supplied (team updates are already in
-	// spawn/tree order); only lift the root above unparented stragglers.
 	sort.SliceStable(roots, func(i, j int) bool {
 		return roots[i].view.Depth == 0 && roots[j].view.Depth != 0
 	})

@@ -1,19 +1,5 @@
 package app
 
-// Phase B3: rewind dialog.
-//
-// Rewind targets come from the agent's file checkpoints plus safe conversation
-// boundaries from Agent.ConversationTargets. Two modes are offered:
-//
-//   - conversation only calls Agent.RewindConversation, which truncates the
-//     in-memory and persisted transcript and leaves the workspace alone.
-//   - code + conversation calls Session.Rewind (Agent.RewindContext), which
-//     restores every snapshotted file changed after the checkpoint and
-//     truncates the transcript to the checkpoint boundary.
-//
-// A failed rewind keeps the current screen and posts a persistent, retryable
-// issue.
-
 import (
 	"context"
 	"errors"
@@ -30,19 +16,13 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// RewindMode selects whether the workspace is restored too.
 type RewindMode string
 
 const (
-	// RewindConversationOnly truncates the transcript and keeps current files.
 	RewindConversationOnly RewindMode = "conversation"
-	// RewindCodeAndConversation restores files and truncates the transcript.
 	RewindCodeAndConversation RewindMode = "code"
 )
 
-// RewindTarget is one selectable row in the rewind dialog. Index is the
-// checkpoint passed to Session.Rewind (-1 means before all of them); Keep is
-// the message count passed to Agent.RewindConversation.
 type RewindTarget struct {
 	Index        int
 	Keep         int
@@ -58,8 +38,6 @@ type RewindTarget struct {
 	Reason       string
 }
 
-// RewindApplyFunc starts a rewind and returns the command that reports its
-// result. Tests inject a fake to exercise the dialog without an agent.
 type RewindApplyFunc func(target RewindTarget, mode RewindMode) tea.Cmd
 
 const (
@@ -69,11 +47,6 @@ const (
 	rewindPickLimit      = 12
 )
 
-// RewindTargets builds the picker rows. Checkpoints are newest first so the
-// most likely undo is at the top; recent safe conversation boundaries follow.
-// boundaries are the indexes from Agent.ConversationTargets (each value is the
-// message count kept when rewinding to that user turn, the final one is the end
-// of the conversation).
 func RewindTargets(checkpoints []agent.Checkpoint, messages []llm.Message, boundaries []int) []RewindTarget {
 	targets := make([]RewindTarget, 0, len(checkpoints)+len(boundaries)+1)
 	for i := len(checkpoints) - 1; i >= 0; i-- {
@@ -98,8 +71,6 @@ func RewindTargets(checkpoints []agent.Checkpoint, messages []llm.Message, bound
 		})
 	}
 
-	// Newest conversation boundary first, skipping duplicates and the end of
-	// the conversation (which changes nothing).
 	added := 0
 	seen := map[int]bool{}
 	for i := len(boundaries) - 1; i >= 0 && added < rewindPickLimit; i-- {
@@ -109,8 +80,6 @@ func RewindTargets(checkpoints []agent.Checkpoint, messages []llm.Message, bound
 		}
 		seen[keep] = true
 		if keep >= len(messages) {
-			// The end of the conversation is a no-op boundary; omit it so the
-			// newest real rewind target is selected by default.
 			continue
 		}
 		target := RewindTarget{Kind: rewindKindMessage, Keep: keep, Message: keep}
@@ -121,8 +90,6 @@ func RewindTargets(checkpoints []agent.Checkpoint, messages []llm.Message, bound
 		}
 		target.Index = b3CheckpointAt(checkpoints, keep)
 		if target.Index >= len(checkpoints)-1 && len(checkpoints) > 0 {
-			// No checkpoint after this turn: code + conversation only needs to
-			// truncate the transcript.
 			target.Index = len(checkpoints) - 1
 		}
 		if len(checkpoints) == 0 {
@@ -134,9 +101,6 @@ func RewindTargets(checkpoints []agent.Checkpoint, messages []llm.Message, bound
 	return targets
 }
 
-// b3CheckpointAt maps a conversation boundary to the checkpoint that keeps the
-// matching messages. It returns -1 when the first checkpoint is already after
-// the boundary.
 func b3CheckpointAt(checkpoints []agent.Checkpoint, keep int) int {
 	for i, checkpoint := range checkpoints {
 		if checkpoint.MessageIndex > keep {
@@ -162,8 +126,6 @@ func b3CheckpointPreview(target RewindTarget) string {
 	return strings.Join(parts, " ")
 }
 
-// OpenRewind shows the picker with an injected apply function. It is the test
-// seam; the alt+w action uses openRewindPicker.
 func (m *Model) OpenRewind(targets []RewindTarget, apply RewindApplyFunc) tea.Cmd {
 	return m.pushModal(&rewindModal{targets: targets, apply: apply})
 }
@@ -245,7 +207,6 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return r.beginConfirm(RewindCodeAndConversation)
 		case "enter":
 			if r.confirm {
-				// Enter only opens the confirmation; applying is y/C.
 				r.confirm = false
 				return overlay.Event{}, nil, true
 			}
@@ -262,7 +223,6 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Event{}, nil, true
 		case "esc":
 			if r.confirm {
-				// Back to the list. Closing the whole picker is a second esc.
 				r.confirm = false
 				return overlay.Event{}, nil, true
 			}
@@ -291,8 +251,6 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	return overlay.Event{}, nil, false
 }
 
-// beginConfirm opens the second step. Nothing is applied until the confirm
-// page, so Enter on the list can never destroy files by accident.
 func (r *rewindModal) beginConfirm(mode RewindMode) (overlay.Event, tea.Cmd, bool) {
 	if len(r.targets) == 0 || r.apply == nil {
 		return overlay.Event{}, nil, true
@@ -305,7 +263,6 @@ func (r *rewindModal) beginConfirm(mode RewindMode) (overlay.Event, tea.Cmd, boo
 	return overlay.Event{}, nil, true
 }
 
-// StatusLine is the one-line fallback when the confirm page cannot draw.
 func (r *rewindModal) StatusLine(width int) string {
 	if r.confirm {
 		return "confirm rewind, y confirm, esc cancel"
@@ -313,17 +270,14 @@ func (r *rewindModal) StatusLine(width int) string {
 	return "rewind: enter choose, esc cancel"
 }
 
-// Scroll moves the selected row; the shell forwards wheel and pgup/pgdn here
-// when the dialog declines them.
 func (r *rewindModal) Scroll(delta int) {
 	if !r.confirm {
 		r.move(delta)
 	}
 }
 
-// click selects the list row under the translated content Y coordinate.
 func (r *rewindModal) click(y int) {
-	row := y - 1 // the first content line is the header
+	row := y - 1
 	if row < 0 || row >= r.listHeight {
 		return
 	}
@@ -428,9 +382,6 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 	return lines
 }
 
-// renderConfirm is the second step. It states exactly what changes, names the
-// irreversible part, and defaults to cancel: only y (or a deliberate c/C) on
-// this page applies the rewind.
 func (r *rewindModal) renderConfirm(env overlay.Env, t *theme.Theme) []string {
 	width, height := env.Width, env.Height
 	target := r.targets[r.selected]
@@ -604,7 +555,6 @@ func b3Plural(n int, noun string) string {
 	return noun + "s"
 }
 
-// rewindDoneMsg reports an async rewind result to the UI.
 type rewindDoneMsg struct {
 	target RewindTarget
 	mode   RewindMode
@@ -634,10 +584,6 @@ func b3ApplyRewind(ctx context.Context, s *session.Session, target RewindTarget,
 	if target.Kind != rewindKindMessage {
 		return s.Rewind(ctx, target.Index)
 	}
-	// A conversation target can sit between checkpoints. Truncate to the exact
-	// safe boundary first, then restore code up to the checkpoint before it; the
-	// checkpoint truncation is clamped to what is left, so it cannot re-add
-	// messages the user wanted removed.
 	conversation, err := s.Agent.RewindConversation(ctx, target.Keep)
 	if err != nil {
 		return conversation, err

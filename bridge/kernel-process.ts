@@ -107,7 +107,6 @@ export class KernelProcess {
     });
   }
 
-  // Closing stdin tells the kernel its root is gone; it stops children and exits.
   async stop(): Promise<void> {
     if (this.child.exitCode !== null || this.child.signalCode !== null) return;
     const exited = new Promise<void>((resolve) =>

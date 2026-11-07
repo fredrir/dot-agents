@@ -1,31 +1,3 @@
-// Package prefs persists the TUI's display preferences.
-//
-// Preferences live in one JSON file (the app chooses the path, for example
-// ~/.pi/agent/dot-agents/display.json). A missing file is not an error: [Load] returns
-// [Defaults]. Malformed JSON and invalid values for known fields are errors, while unknown
-// fields are ignored so a newer version can add settings without breaking older ones.
-//
-// Width 0 means "use the terminal width". Any other width is clamped to MinWidth..MaxWidth.
-// Theme is "auto", "dark" or "light" (case and surrounding space are normalized).
-// Mouse and AltScreen default to true when absent from the file; ScreenReader defaults to false.
-// Keybindings stores keymap overrides only; this package preserves them but does not validate
-// them, keymap.From does that.
-//
-// Example file:
-//
-//	{
-//	  "theme": "dark",
-//	  "width": 120,
-//	  "compact": false,
-//	  "reducedMotion": false,
-//	  "thinking": true,
-//	  "tools": false,
-//	  "notifications": true,
-//	  "mouse": true,
-//	  "altScreen": true,
-//	  "screenReader": false,
-//	  "keybindings": {"send": ["ctrl+enter"]}
-//	}
 package prefs
 
 import (
@@ -39,24 +11,17 @@ import (
 	"strings"
 )
 
-// utf8BOM is the byte order mark some editors write; JSON does not allow it.
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 const (
-	// ThemeAuto follows the terminal's light/dark background.
 	ThemeAuto = "auto"
-	// ThemeDark forces the dark palette.
 	ThemeDark = "dark"
-	// ThemeLight forces the light palette.
 	ThemeLight = "light"
 
-	// MinWidth is the smallest explicit transcript width.
 	MinWidth = 60
-	// MaxWidth is the largest explicit transcript width.
 	MaxWidth = 200
 )
 
-// Display is the persistent TUI appearance and layout state.
 type Display struct {
 	Theme         string `json:"theme"`
 	Width         int    `json:"width"`
@@ -65,17 +30,12 @@ type Display struct {
 	Thinking      bool   `json:"thinking"`
 	Tools         bool   `json:"tools"`
 	Notifications bool   `json:"notifications"`
-	// Mouse enables mouse reporting; AltScreen uses the alternate screen.
-	// ScreenReader switches to the linear, labelled, non-animated presentation.
 	Mouse        bool                `json:"mouse"`
 	AltScreen    bool                `json:"altScreen"`
 	ScreenReader bool                `json:"screenReader"`
 	Keybindings  map[string][]string `json:"keybindings"`
 }
 
-// Defaults returns the preferences used before anything is saved: automatic theme, terminal
-// width, thinking and tools hidden, notifications on, mouse and alternate screen on, and the
-// screen-reader presentation off.
 func Defaults() Display {
 	return Display{
 		Theme:         ThemeAuto,
@@ -86,9 +46,6 @@ func Defaults() Display {
 	}
 }
 
-// Load reads path. A missing file returns [Defaults] and a nil error. Unknown JSON fields are
-// ignored; known fields with the wrong type and invalid values are errors. The returned
-// Display is normalized (theme lower-cased, width clamped).
 func Load(path string) (Display, error) {
 	if strings.TrimSpace(path) == "" {
 		return Display{}, errors.New("prefs: empty path")
@@ -101,12 +58,7 @@ func Load(path string) (Display, error) {
 		return Display{}, fmt.Errorf("prefs: read %s: %w", path, err)
 	}
 
-	// Start from the defaults so absent booleans and absent fields keep their default value
-	// instead of decaying into Go zero values.
 	display := Defaults()
-	// Editors on Windows commonly save JSON with a UTF-8 BOM. encoding/json
-	// rejects it, so strip it before decoding (and before TrimSpace, which does
-	// not treat U+FEFF as whitespace).
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, utf8BOM))
 	if bytes.Equal(trimmed, []byte("null")) {
 		return display, nil
@@ -121,8 +73,6 @@ func Load(path string) (Display, error) {
 	return display, nil
 }
 
-// Validate normalizes and checks d. The returned Display has a canonical theme and a width of
-// either 0 or MinWidth..MaxWidth. On error the returned Display is empty.
 func Validate(d Display) (Display, error) {
 	d.Theme = strings.ToLower(strings.TrimSpace(d.Theme))
 	switch d.Theme {
@@ -134,10 +84,6 @@ func Validate(d Display) (Display, error) {
 	return d, nil
 }
 
-// Save validates d, then atomically writes it to path. Parent directories are created with
-// mode 0700 and the file is written through a temporary file renamed into place with mode
-// 0600, so readers never observe a partial file. Validation happens before anything is
-// created or overwritten.
 func Save(path string, d Display) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("prefs: empty path")

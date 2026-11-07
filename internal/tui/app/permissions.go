@@ -1,23 +1,5 @@
 package app
 
-// Phase B3: the permission dialog for tool calls the policy asks about.
-//
-// The agent emits EventApprovalRequested and blocks until Decide answers it.
-// The shell leaves Agent.Approvals nil, so this dialog is the only way an
-// interactive session can continue. Requests are queued: one dialog is shown at
-// a time, and resolving it advances to the next pending request. Switching the
-// agent to auto or plan settles the queue inside the agent; the resolved events
-// close the dialogs here.
-//
-// Approval keyboard contract:
-//   - y allows once, a allows always (scoped when the agent derived a pattern),
-//     n/esc denies. Enter never allows implicitly.
-//   - The dialog has an explicit three-way selection that starts on Deny.
-//     tab/left/right move it; enter activates the selected row. D denies and
-//     prefills the composer with a short rejection note.
-//   - A request does not steal focus while the composer has a draft or another
-//     dialog is open. It stays queued with a footer badge; /permissions opens it.
-
 import (
 	"fmt"
 	"strings"
@@ -99,8 +81,6 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		case "D":
 			return p.answer("deny-note"), nil, true
 		case "1", "2", "3":
-			// Screen-reader mode numbers the choices; the number selects and
-			// Enter (on the selected row) is the deliberate confirmation.
 			if p.accessible {
 				switch msg.String() {
 				case "1":
@@ -121,8 +101,6 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		case "enter":
 			return p.answer(p.choice.action()), nil, true
 		case "ctrl+m", "alt+m":
-			// The shell switches modes through an explicit event; a focused
-			// dialog never leaks a declined key into the app key handler.
 			return overlay.Event{Kind: "permission-mode", Action: "cycle"}, nil, true
 		case "ctrl+p", "alt+p":
 			return overlay.Event{Kind: "permission-mode", Value: string(ModePlan)}, nil, true
@@ -139,7 +117,6 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			p.scroll = max(p.scroll-8, 0)
 			return overlay.Event{}, nil, true
 		}
-		// A focused permission dialog must never leak typing to the composer.
 		return overlay.Event{}, nil, true
 	case tea.PasteMsg:
 		return overlay.Event{}, nil, true
@@ -153,15 +130,11 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		}
 		return overlay.Event{}, nil, true
 	case tea.MouseClickMsg:
-		// The approval body has no selectable rows; keep the click inside the
-		// dialog so it cannot reach the transcript behind it.
 		return overlay.Event{}, nil, true
 	}
 	return overlay.Event{}, nil, false
 }
 
-// Scroll moves the preview by delta lines; the shell forwards wheel and
-// pgup/pgdn here when the dialog declines them.
 func (p *permissionModal) Scroll(delta int) {
 	p.scroll = max(p.scroll+delta, 0)
 }
@@ -210,8 +183,6 @@ func b3PermissionAnswer(m *Model, event overlay.Event) tea.Cmd {
 	return m.animate()
 }
 
-// permissionDenialNote is a starting point for telling the model why the call
-// was denied. It is only placed in the composer, never sent automatically.
 func permissionDenialNote(request agent.ApprovalRequest) string {
 	tool := b3OneLine(request.Tool)
 	if label := b3OneLine(request.Label); label != "" {
@@ -220,8 +191,6 @@ func permissionDenialNote(request agent.ApprovalRequest) string {
 	return "I denied " + tool + ". Please propose a safer alternative or explain what you need."
 }
 
-// decidePermission answers the agent. Tests inject a decider; the real path
-// goes through the live root agent.
 func (m *Model) decidePermission(callID string, decision agent.Decision) {
 	state := b3StateFor(m)
 	if state.permissionDecide != nil {
@@ -234,34 +203,23 @@ func (m *Model) decidePermission(callID string, decision agent.Decision) {
 	m.session.Agent.Decide(callID, decision)
 }
 
-// SetPermissionDecider overrides where decisions are sent. It is a test and
-// embedding seam; nil restores the live agent path.
 func (m *Model) SetPermissionDecider(fn func(callID string, decision agent.Decision)) {
 	b3StateFor(m).permissionDecide = fn
 }
 
-// PendingPermissions lists unresolved requests in arrival order.
 func (m *Model) PendingPermissions() []agent.ApprovalRequest {
 	state := b3StateFor(m)
 	return append([]agent.ApprovalRequest(nil), state.approvals...)
 }
 
-// PendingPermissionCount reports how many tool calls wait for a decision.
 func (m *Model) PendingPermissionCount() int { return len(b3StateFor(m).approvals) }
 
-// PermissionNeeded reports whether a dialog or queued request needs the user.
 func (m *Model) PermissionNeeded() bool { return len(b3StateFor(m).approvals) > 0 }
 
-// permissionCanTakeFocus keeps an approval from interrupting a draft or a
-// dialog the user is already working in. The request stays queued and the
-// footer badge plus /permissions remain available.
 func (m *Model) permissionCanTakeFocus() bool {
 	return strings.TrimSpace(m.Composer()) == "" && m.modal() == nil
 }
 
-// syncPermissionModal keeps exactly one permission dialog, for the oldest
-// queued request, on top of whatever else is open. It defers focus while the
-// composer has text or another dialog is focused.
 func (m *Model) syncPermissionModal() {
 	state := b3StateFor(m)
 	current, isPermission := m.modal().(*permissionModal)
@@ -303,7 +261,6 @@ func b3PermissionRequested(m *Model, request *agent.ApprovalRequest) tea.Cmd {
 		label += " " + b3OneLine(request.Label)
 	}
 	if count := len(state.approvals); count > 1 {
-		// Do not reveal a queued request's label before its dialog is shown.
 		m.activity = fmt.Sprintf("permission needed (+%d pending)", count-1)
 	} else {
 		m.activity = "permission needed: " + label
@@ -357,8 +314,6 @@ func b3PermissionResolved(m *Model, request *agent.ApprovalRequest, decision age
 	return tea.Batch(cmds...)
 }
 
-// reconcilePermissions replaces the queue from the live agent after a redraw,
-// attach or mode switch. The agent is the source of truth.
 func (m *Model) reconcilePermissions() {
 	if m.session == nil || m.session.Agent == nil {
 		return
@@ -372,7 +327,6 @@ func (m *Model) reconcilePermissions() {
 	}
 }
 
-// PermissionHelp explains the approval behavior for mode.
 func PermissionHelp(mode Mode) string {
 	text := "no pending permission requests, "
 	switch mode {
@@ -388,8 +342,6 @@ func PermissionHelp(mode Mode) string {
 	return text
 }
 
-// permissionsCommand reopens the pending dialog, or lists the standing grants
-// so the user can inspect and revoke them.
 func (m *Model) permissionsCommand() tea.Cmd {
 	m.reconcilePermissions()
 	if m.PendingPermissionCount() > 0 {
@@ -408,9 +360,6 @@ func (m *Model) permissionsCommand() tea.Cmd {
 	return m.pushModal(newPermissionGrantsModal(m.Mode(), grants, revoke, clear))
 }
 
-// permissionGrantsModal lists standing approvals and lets the user revoke one
-// or clear them all. Grants are in-memory agent state, so the list disappears
-// when the session ends.
 type permissionGrantsModal struct {
 	mode     Mode
 	grants   []agent.Grant
@@ -591,8 +540,6 @@ func (g *permissionGrantsModal) Cursor(overlay.Env) (overlay.Cursor, bool) {
 	return overlay.Cursor{}, false
 }
 
-// grantScope renders the scope an AllowAlways created. An empty pattern is a
-// tool-wide grant; scoped tools never get one by accident.
 func grantScope(grant agent.Grant) string {
 	if grant.Pattern != "" {
 		return grant.Pattern
@@ -600,7 +547,6 @@ func grantScope(grant agent.Grant) string {
 	return "(tool-wide)"
 }
 
-// grantScopeLine explains exactly what a would create.
 func grantScopeLine(request agent.ApprovalRequest) string {
 	tool := b3OneLine(request.Tool)
 	if pattern := b3OneLine(request.Pattern); pattern != "" {
@@ -625,8 +571,6 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 	}
 	p.accessible = env.Accessible
 	if env.Height == 1 {
-		// No room for a box or a selection row: a single status line still
-		// tells the user which call is waiting and which keys answer it.
 		return []string{b3Fit(t.Warning.Render(p.StatusLine(width)), width)}
 	}
 	class := p.request.Class
@@ -639,7 +583,6 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 	case agent.ToolClassReadOnly:
 		classStyle = t.Success
 	case agent.ToolClassOther:
-		// Other tools keep the neutral muted style.
 	}
 	label := b3OneLine(p.request.Label)
 	if label == "" {
@@ -657,9 +600,6 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 		lines = append(lines, b3Fit(t.Accent.Bold(true).Render("▸ ")+t.Text.Bold(true).Render(b3OneLine(p.request.Tool))+
 			"  "+classStyle.Render(class.String()), width))
 	}
-	// The consent summary and the choice row are pinned: on a short terminal
-	// they take precedence over the scrollable preview, and the choice row is
-	// never clipped away while the dialog has at least two content rows.
 	lines = append(lines, b3Fit(t.Muted.Render(summary), width))
 	lines = append(lines, b3Fit(p.choiceLine(t, width), width))
 
@@ -728,8 +668,6 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 	return lines
 }
 
-// StatusLine is the one-line fallback used when the terminal cannot show a
-// dialog body. It names the tool, the target and the safe answer keys.
 func (p *permissionModal) StatusLine(width int) string {
 	tool := b3OneLine(p.request.Tool)
 	label := b3OneLine(p.request.Label)
@@ -770,9 +708,6 @@ func (p *permissionModal) StatusLine(width int) string {
 	}
 }
 
-// permissionFooterStatus replaces the normal footer when the focused approval
-// cannot draw its consent summary and choice row. It keeps the pending request
-// and the answer keys visible instead of trapping keys in an invisible dialog.
 func (m *Model) permissionFooterStatus(width int) (string, bool) {
 	permission, ok := m.modal().(*permissionModal)
 	if !ok || width <= 0 {
@@ -803,9 +738,6 @@ func (m *Model) permissionFooterStatus(width int) (string, bool) {
 	return b3Fit(t.Warning.Render(permission.StatusLine(width)), width), true
 }
 
-// choiceLine shows the explicit selection. It starts on deny, so enter is
-// always a safe answer until the user deliberately moves it. Screen-reader
-// mode numbers the choices and drops the marker glyph.
 func (p *permissionModal) choiceLine(t *theme.Theme, width int) string {
 	choices := []permissionChoice{permissionAllowOnce, permissionAlways, permissionDeny}
 	if p.accessible {
@@ -851,8 +783,6 @@ func (p *permissionModal) choiceLine(t *theme.Theme, width int) string {
 	if width >= 20 {
 		return t.Muted.Render("y allow a all n deny")
 	}
-	// Below 20 cells the frozen always choice cannot fit alongside allow and
-	// deny; keep both safety-critical words and leave the a key in the footer.
 	return t.Muted.Render("y allow n deny")
 }
 

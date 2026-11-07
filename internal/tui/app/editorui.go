@@ -1,12 +1,5 @@
 package app
 
-// Phase C: external editor.
-//
-// keymap.Editor writes the composer to a private temp file and suspends the
-// TUI while the configured editor runs through tea.ExecProcess. The callback
-// reads the file and returns EditorFinishedMsg; applying it replaces the
-// composer as one undoable step and persists the draft.
-
 import (
 	"os"
 	"os/exec"
@@ -16,8 +9,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
 )
 
-// EditorFinishedMsg reports an editor run. Text is the edited file contents and
-// Err is a launch or read failure; tests can deliver it directly.
 type EditorFinishedMsg struct {
 	Text string
 	Err  error
@@ -29,11 +20,8 @@ func init() {
 	registerMessage(func(m *Model, msg EditorFinishedMsg) tea.Cmd { return m.onEditorFinished(msg) })
 }
 
-// OpenEditor starts the external editor for the current composer. It is
-// exported for tests; the alt+v action calls the same method.
 func (m *Model) OpenEditor() tea.Cmd { return m.openEditor() }
 
-// EditorTempPath is the temp file created by the last OpenEditor call.
 func (m *Model) EditorTempPath() string { return m.input.EditorPath() }
 
 func (m *Model) openEditor() tea.Cmd {

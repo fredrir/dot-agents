@@ -6,11 +6,6 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
-// renderStreaming is the fast path for growing prose. It walks the document
-// once, styles the common block and inline constructs, and wraps to the target
-// width. It is not a Markdown parser: tables are flattened, nested structures
-// are simplified and syntax highlighting is deferred to the committed render.
-// Its job is to keep streaming smooth without showing raw Markdown markers.
 func (r *Renderer) renderStreaming(text string, width int) []string {
 	width = max(width, 10)
 	sourceLines := strings.Split(text, "\n")
@@ -29,7 +24,7 @@ func (r *Renderer) renderStreaming(text string, width int) []string {
 		inFence      bool
 		fenceChar    byte
 		fenceLen     int
-		continuation string // prefix for a wrapped list item's later lines
+		continuation string
 	)
 
 	for _, raw := range sourceLines {
@@ -206,7 +201,7 @@ func (r *Renderer) tableLine(cells []string, width int) []string {
 type listEntry struct {
 	marker  string
 	content string
-	task    int // 0 none, 1 unchecked, 2 checked
+	task    int
 }
 
 func (r *Renderer) listPrefix(indent string, item listEntry) (first, rest string) {
@@ -409,9 +404,6 @@ func prefixLines(lines []string, first, rest string) []string {
 	return out
 }
 
-// truncateANSI clips a styled line without leaving a style open. xansi.Truncate
-// stops copying before it reaches the closing escapes, so a truncated styled
-// line would otherwise bleed colour into the next transcript row.
 func truncateANSI(line string, width int) string {
 	if xansi.StringWidth(line) <= width {
 		return line

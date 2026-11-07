@@ -15,12 +15,10 @@ type (
 
 func Area(x, y, w, h int) Rect { return uv.Rect(x, y, max(w, 0), max(h, 0)) }
 
-// DrawFunc adapts a function to a Drawable window.
 type DrawFunc func(scr Screen, area Rect)
 
 func (f DrawFunc) Draw(scr Screen, area Rect) { f(scr, area) }
 
-// Lines is pre-rendered content drawn top-down and clipped to its area.
 type Lines []string
 
 func (l Lines) Draw(scr Screen, area Rect) {
@@ -41,12 +39,10 @@ func Line(scr Screen, area Rect, line string) {
 	text.Draw(scr, area)
 }
 
-// Text is a single styled string drawn into its area.
 type Text string
 
 func (t Text) Draw(scr Screen, area Rect) { Lines(strings.Split(string(t), "\n")).Draw(scr, area) }
 
-// Split cuts area into stacked rows; a negative height takes what the fixed rows leave.
 func Split(area Rect, heights ...int) []Rect {
 	fixed, flex := 0, -1
 	for i, h := range heights {
@@ -69,7 +65,6 @@ func Split(area Rect, heights ...int) []Rect {
 	return rows
 }
 
-// Inset shrinks area horizontally by pad on both sides.
 func Inset(area Rect, pad int) Rect {
 	if area.Dx() <= 2*pad {
 		return area
@@ -82,7 +77,6 @@ type Layer struct {
 	View Drawable
 }
 
-// Frame composites layers in order onto a reusable cell canvas.
 type Frame struct {
 	canvas *lipgloss.Canvas
 }

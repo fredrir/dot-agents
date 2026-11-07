@@ -14,10 +14,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/runtime/subprocess"
 )
 
-// TestSendWaitsForReady pins the startup ordering Start must tolerate: the
-// child's stdout reader is already running when subprocess.Start returns, so a
-// dialog can be answered before Start publishes proc. send must block on ready
-// instead of dereferencing a nil proc.
 func TestSendWaitsForReady(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "records.jsonl")
 	child, err := subprocess.Start(exec.Command("/bin/sh", "-c", `cat > "$1"`, "sh", out), func([]byte) {})
@@ -35,8 +31,6 @@ func TestSendWaitsForReady(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	// Publishing proc and closing ready is what Start does once subprocess.Start
-	// has returned; the blocked answer must resume and reach the child.
 	p.proc = child
 	close(p.ready)
 	select {
@@ -60,8 +54,6 @@ func TestSendWaitsForReady(t *testing.T) {
 	}
 }
 
-// TestSendReportsStartupFailure gives a caller that outlived a failed Start a
-// deterministic error instead of a nil dereference.
 func TestSendReportsStartupFailure(t *testing.T) {
 	failed := errors.New("exec: no such file")
 	p := &process{events: make(chan runtime.Event, eventBuffer), ready: make(chan struct{}), startErr: failed}

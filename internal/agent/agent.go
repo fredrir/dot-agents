@@ -32,21 +32,10 @@ type Options struct {
 	Approvals  Approvals
 	Observer   func(Event)
 	Logger     *slog.Logger
-	// ApprovalTimeout bounds how long a tool call waits for a decision. Zero
-	// uses defaultApprovalTimeout (ten minutes).
 	ApprovalTimeout time.Duration
-	// ReadOnlyWorkers bounds how many read-only tool calls from one reply run at
-	// the same time. Zero uses the default and one keeps the sequential path;
-	// calls that can mutate or delegate always run one at a time.
 	ReadOnlyWorkers int
-	// ContextWindow is the fallback window when a resolved model declares none.
-	// Zero uses defaultContextWindow (128k).
 	ContextWindow int64
-	// ReserveTokens overrides the context kept free before auto-compaction.
-	// Zero uses max(16k, window/10).
 	ReserveTokens int64
-	// KeepTokens overrides how many recent tokens stay exact after compaction.
-	// Zero uses 20k.
 	KeepTokens int64
 }
 
@@ -89,9 +78,6 @@ type Agent struct {
 	fatal           error
 	stop            context.CancelFunc
 
-	// Context governor state. Messages stay append-only; compaction is a
-	// model-facing summary plus a boundary, so Messages and rewind keep the
-	// full ledger.
 	contextWindow int64
 	reserveTokens int64
 	keepTokens    int64
@@ -154,7 +140,6 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	return a, nil
 }
 
-// Run drives turns until ctx ends or the lease is lost.
 func (a *Agent) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -193,7 +178,6 @@ func (a *Agent) introduce(ctx context.Context) error {
 
 func isIdentity(message llm.Message) bool { return message.Origin == llm.OriginIdentity }
 
-// Submit queues input; a working agent sees it at its next step and an idle one starts a turn.
 func (a *Agent) Submit(message llm.Message) {
 	if message.Time == 0 {
 		message.Time = time.Now().UnixMilli()
@@ -208,7 +192,6 @@ func (a *Agent) Submit(message llm.Message) {
 	a.wake()
 }
 
-// Abort stops the current turn and hands typed input that never reached the model back to the caller.
 func (a *Agent) Abort() {
 	a.mu.Lock()
 	if a.cancel == nil {
@@ -309,7 +292,6 @@ func (a *Agent) failure() error {
 	return a.fatal
 }
 
-// commit appends messages to the transcript, persisting even when the turn was aborted.
 func (a *Agent) commit(ctx context.Context, messages ...llm.Message) error {
 	for i := range messages {
 		if messages[i].Time == 0 {

@@ -1,14 +1,5 @@
 package app
 
-// Phase C: per-recipient draft persistence.
-//
-// The in-memory map on Model stays the source of truth while the app runs;
-// every save is mirrored to input's per-key draft file so drafts survive a
-// restart. Files live under <layout.Home>/drafts (falling back to the user
-// config directory). Typing schedules one debounced write instead of touching
-// the disk per keystroke, and drafts are only deleted when a message is
-// actually submitted or the composer is explicitly cleared.
-
 import (
 	"os"
 	"path/filepath"
@@ -35,8 +26,6 @@ func init() {
 	registerMessage(func(m *Model, msg draftSavedMsg) tea.Cmd { return m.onDraftSaved(msg) })
 }
 
-// setupInput configures the composer's draft directory, completion root and
-// startup draft once the model exists. It is called by New before Init.
 func (m *Model) setupInput() {
 	m.input.SetCwd(m.cwd())
 	m.input.SetDraftDir(m.draftDir())
@@ -55,21 +44,14 @@ func (m *Model) draftDir() string {
 	return filepath.Join(dir, "dot-agents", "drafts")
 }
 
-// DraftDir reports where recipient drafts are persisted. It is empty when
-// neither the layout nor the user config directory could be resolved.
 func (m *Model) DraftDir() string { return m.draftDir() }
 
-// inputUpdate forwards a message to the composer and schedules the debounced
-// draft save when the text changed. It is the only path typing takes into the
-// composer, so a key never writes a draft file directly.
 func (m *Model) inputUpdate(msg tea.Msg) tea.Cmd {
 	before := m.input.Value()
 	cmd := m.input.Update(msg)
 	if m.input.Value() == before || m.input.Editing() {
 		return cmd
 	}
-	// Clearing the draft is one of the moments a deferred approval may take
-	// focus (submitting and closing a dialog are the others).
 	if m.input.Value() == "" {
 		m.syncPermissionModal()
 	}
@@ -96,8 +78,6 @@ func (m *Model) onDraftTick(msg draftTickMsg) tea.Cmd {
 	if int64(msg.seq) != state.draftSeq.Load() || msg.key != m.Recipient() || m.input.Editing() {
 		return nil
 	}
-	// Capture plain values before returning the command: input.Model embeds a
-	// textarea and must never be copied into another goroutine.
 	key, value := msg.key, m.input.Value()
 	row, col := m.input.Line(), m.input.Column()
 	if m.input.DraftDir() == "" {
@@ -120,8 +100,6 @@ func (m *Model) onDraftTick(msg draftTickMsg) tea.Cmd {
 		if int64(msg.seq) != state.draftSeq.Load() {
 			return nil
 		}
-		// SaveDraftValue takes the key, value and cursor explicitly and never
-		// reads the composer, so this write is safe off the UI goroutine.
 		return draftSavedMsg{key: key, value: value, err: m.input.SaveDraftValue(key, value, row, col)}
 	}
 }
@@ -142,10 +120,6 @@ func (m *Model) onDraftSaved(msg draftSavedMsg) tea.Cmd {
 	return nil
 }
 
-// persistDraft mirrors value into the in-memory map and the draft file. An
-// empty value removes both: the composer is empty because the user cleared it
-// or submitted it, not because a draft should be forgotten. Callers that
-// must not delete a saved draft skip saving.
 func (m *Model) persistDraft(key, value string) {
 	if m.drafts == nil {
 		m.drafts = map[string]string{}
@@ -172,9 +146,6 @@ func (m *Model) persistDraft(key, value string) {
 	}
 }
 
-// clearDraftFor removes both the in-memory and persisted draft for one
-// recipient. It is only called after a successful handoff to the agent or
-// shell.
 func (m *Model) clearDraftFor(key string) {
 	key = normalRecipient(key)
 	if m.drafts != nil {
@@ -186,8 +157,6 @@ func (m *Model) clearDraftFor(key string) {
 	}
 }
 
-// loadRecipientDraft resets the composer and restores key's draft from disk,
-// falling back to the in-memory copy if the file is missing or unreadable.
 func (m *Model) loadRecipientDraft(key string) {
 	key = normalRecipient(key)
 	m.input.Reset()

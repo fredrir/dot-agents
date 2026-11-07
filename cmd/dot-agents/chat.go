@@ -29,13 +29,9 @@ type chatCmd struct {
 func (c *chatCmd) Run(e env) (err error) {
 	source, configErr := configsource.Load(c.Config)
 	if configErr != nil {
-		// Keep the TUI alive so the welcome screen and issue banner can explain
-		// the problem, offer setup, and let the user edit the file.
 		fmt.Fprintf(os.Stderr, "dot-agents: configuration error: %s\n", oneLine(configErr.Error()))
 	}
 	if source.Path != "" {
-		// Native children inherit this, so they find AGENTS.md/CLAUDE.md beside
-		// the same configuration. Only the path is exported, never provider keys.
 		if err := os.Setenv(config.EnvConfig, source.Path); err != nil {
 			return err
 		}
@@ -81,8 +77,6 @@ func (c *chatCmd) Run(e env) (err error) {
 	if configErr != nil {
 		catalog = models.New(config.File{}, nil)
 	} else if c.Model != "" || source.File.Model != "" {
-		// Resolve the default key before the TUI owns the terminal, since key
-		// commands may prompt. A broken config is reported inside the TUI instead.
 		if _, err := catalog.Resolve(c.Model); err != nil {
 			return err
 		}
@@ -103,9 +97,6 @@ func (c *chatCmd) Run(e env) (err error) {
 	})
 }
 
-// loadDisplay reads display.json when it exists. A missing file is normal; a
-// malformed one becomes a configuration warning and is ignored, matching the
-// app's previous behavior of falling back to defaults.
 func loadDisplay(path string) (*prefs.Display, []string) {
 	if path == "" {
 		return nil, nil

@@ -18,22 +18,12 @@ import (
 const (
 	cachedWidths = 4
 
-	// DefaultCacheEntries and DefaultCacheBytes bound the committed document
-	// cache. Rendered prose for the visible transcript is kept across frames,
-	// resizes and theme changes (a theme change builds a new Renderer), so the
-	// cache is deliberately small: old off-screen messages are re-rendered if
-	// the user scrolls back rather than pinning the whole history.
 	DefaultCacheEntries = 64
 	DefaultCacheBytes   = 8 << 20
 
-	// streamFullRenderLimit is the size below which a streaming block still
-	// uses glamour. Small deltas are cheap to render completely, and full
-	// rendering avoids a visible formatting jump when the message commits.
 	streamFullRenderLimit = 1 << 10
 )
 
-// CacheStats reports document cache activity. It exists mainly for tests and
-// benchmarks; the counters are monotonic until ResetStats.
 type CacheStats struct {
 	Hits      uint64
 	Misses    uint64
@@ -45,9 +35,6 @@ type CacheStats struct {
 	ByteLimit  int
 }
 
-// cacheKey identifies one rendered document. The style identity is part of the
-// key even though the cache is per Renderer: a future Renderer that swaps its
-// style config in place must not serve stale lines.
 type cacheKey struct {
 	hash    uint64
 	length  int
@@ -61,9 +48,6 @@ type cacheEntry struct {
 	bytes int
 }
 
-// Renderer renders Markdown with the theme, caching one glamour renderer per
-// width and the rendered lines of committed documents. A Renderer is safe for
-// concurrent use, though the TUI normally calls it from one goroutine.
 type Renderer struct {
 	mu sync.Mutex
 
@@ -105,10 +89,6 @@ func New(t *theme.Theme) *Renderer {
 	return r
 }
 
-// Render renders committed Markdown, returning lines that the caller owns and
-// may modify. Identical text at the same width and style is served from the
-// bounded LRU cache, so redrawing, resizing back and forth or toggling a theme
-// does not invoke glamour again.
 func (r *Renderer) Render(text string, width int) []string {
 	text = normalize(text)
 	if text == "" {
@@ -134,19 +114,9 @@ func (r *Renderer) Render(text string, width int) []string {
 	r.misses++
 	lines := r.render(text, width)
 	r.store(key, lines)
-	// The cached copy is immutable; hand the caller its own slice header so a
-	// block or viewport that edits lines cannot corrupt later renders.
 	return cloneLines(lines)
 }
 
-// RenderStreaming renders a still-growing message. It avoids a full glamour
-// parse for large documents and produces readable, width-safe lines for the
-// common Markdown constructs. Once the message commits, callers use Render so
-// the final output gets complete glamour formatting (tables, syntax
-// highlighting, nested lists and exact spacing).
-//
-// Small documents still go through glamour: they are cheap, and keeping them
-// fully formatted avoids a visible jump on commit.
 func (r *Renderer) RenderStreaming(text string, width int) []string {
 	text = normalize(text)
 	if text == "" {
@@ -157,22 +127,17 @@ func (r *Renderer) RenderStreaming(text string, width int) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(text) <= streamFullRenderLimit {
-		// Do not fill the committed cache with every intermediate delta.
 		return r.render(text, width)
 	}
 	return r.renderStreaming(text, width)
 }
 
-// ResetCache drops every cached document, for benchmarks and tests.
 func (r *Renderer) ResetCache() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.resetCache()
 }
 
-// SetCacheLimits changes the document cache bounds. Non-positive values
-// restore the defaults. Existing entries are evicted immediately when the new
-// limits are smaller.
 func (r *Renderer) SetCacheLimits(entries, bytes int) {
 	if entries <= 0 {
 		entries = DefaultCacheEntries
@@ -186,7 +151,6 @@ func (r *Renderer) SetCacheLimits(entries, bytes int) {
 	r.trim()
 }
 
-// CacheStats reports hit/miss counters and current cache occupancy.
 func (r *Renderer) CacheStats() CacheStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -201,7 +165,6 @@ func (r *Renderer) CacheStats() CacheStats {
 	}
 }
 
-// ResetStats zeroes hit/miss counters without dropping cached lines.
 func (r *Renderer) ResetStats() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -225,8 +188,6 @@ func (r *Renderer) store(key cacheKey, lines []string) {
 		return
 	}
 	bytes := linesBytes(lines)
-	// A single huge document is still served uncached: caching it would blow
-	// the byte budget and immediately evict every useful entry.
 	if bytes > r.byteLimit {
 		return
 	}
@@ -273,8 +234,6 @@ func (r *Renderer) renderer(width int) *glamour.TermRenderer {
 	renderer, err := glamour.NewTermRenderer(
 		glamour.WithStyles(r.style),
 		glamour.WithWordWrap(width),
-		// glamour defaults to chroma's terminal256 formatter, which would
-		// emit 256-color SGR even on a 16-color or monochrome terminal.
 		glamour.WithChromaFormatter(r.chromaFormatter),
 	)
 	if err != nil {
@@ -307,8 +266,6 @@ func cloneLines(lines []string) []string {
 }
 
 func linesBytes(lines []string) int {
-	// Rough accounting: string bytes plus the slice header and one word of
-	// overhead per retained line. Exactness is not important, bounded memory is.
 	total := len(lines) * 24
 	for _, line := range lines {
 		total += len(line)
@@ -319,11 +276,6 @@ func linesBytes(lines []string) int {
 func styleID(t *theme.Theme, seed maphash.Seed) uint64 {
 	var h maphash.Hash
 	h.SetSeed(seed)
-	// The key has to cover everything that changes the emitted SGR: the render
-	// palette values, the light/dark choice and the profile itself (which also
-	// selects the chroma formatter). NoColor is covered by the empty palette but
-	// is hashed explicitly so a future palette tweak cannot silently make a
-	// colored and a monochrome renderer share cached lines.
 	p := t.RenderPalette
 	for _, value := range []string{
 		p.Text, p.Muted, p.Faint, p.Rule, p.Surface, p.Selected,
@@ -361,13 +313,6 @@ func trimBlank(lines []string) []string {
 	return lines[start:end]
 }
 
-// chromaFormatter returns the richest chroma formatter that stays inside the
-// theme's color profile. Chroma's "terminal16"/"terminal256"/"terminal16m"
-// formatters emit 4-bit/8-bit/24-bit SGR respectively, so passing the formatter
-// that matches the profile is what keeps syntax highlighting from leaking
-// truecolor into a degraded terminal. Monochrome disables highlighting: the
-// "noop" formatter writes plain tokens, and style() also clears the chroma
-// theme so glamour skips tokenising the fence entirely.
 func chromaFormatter(t *theme.Theme) string {
 	if !t.ColorEnabled() {
 		return "noop"
@@ -376,8 +321,6 @@ func chromaFormatter(t *theme.Theme) string {
 	case colorprofile.ANSI256:
 		return "terminal256"
 	case colorprofile.ANSI:
-		// chroma's plain "terminal" formatter only has 8 colors; the profile
-		// supports 16, so keep the bright variants available.
 		return "terminal16"
 	default:
 		return "terminal16m"
@@ -385,8 +328,6 @@ func chromaFormatter(t *theme.Theme) string {
 }
 
 func style(t *theme.Theme) ansi.StyleConfig {
-	// Colors come from the effective render palette: hex for truecolor,
-	// indexes for ANSI/ANSI256 and nothing at all when colors are disabled.
 	p := t.RenderPalette
 	colorEnabled := t.ColorEnabled()
 	color := func(value string) *string {
@@ -402,8 +343,6 @@ func style(t *theme.Theme) ansi.StyleConfig {
 		chroma = "github"
 	}
 	if !colorEnabled {
-		// glamour only runs chroma when the block has a theme; an empty theme
-		// renders the fence with the CodeBlock style and no escapes.
 		chroma = ""
 	}
 	return ansi.StyleConfig{

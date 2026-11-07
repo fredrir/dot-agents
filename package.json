@@ -9,14 +9,13 @@
     "gen": "buf generate && go tool -modfile=tools.mod sqlc generate",
     "build": "go build -o bin/dot-agents ./cmd/dot-agents",
     "lint": "oxlint --type-aware index.ts bridge/*.ts && bun check && go tool -modfile=tools.mod golangci-lint run ./...",
-    "test": "go test ./tests/...",
     "format": "prettier --write . && go tool -modfile=tools.mod golangci-lint fmt"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@connectrpc/connect": "^2.3.0",
     "@connectrpc/connect-node": "^2.3.0",
-    "es-toolkit": "^1.53.1"
+    "es-toolkit": "^1.53.2"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.75.0",

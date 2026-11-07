@@ -10,7 +10,6 @@ import (
 
 const inboxRetry = time.Second
 
-// deliver turns kernel inbox messages into queued input, acking only what reached the queue.
 func (a *Agent) deliver(ctx context.Context) {
 	delivered := map[int64]bool{}
 	for {
@@ -44,10 +43,6 @@ func (a *Agent) deliver(ctx context.Context) {
 	}
 }
 
-// inboxGroup collects messages of one kind from one sender. A burst of ten
-// notices from the same child, or a run of updates from it, becomes one model
-// message instead of ten. Different senders stay in separate messages so each
-// keeps its Sender label in the transcript.
 type inboxGroup struct {
 	kind   string
 	sender string
@@ -60,8 +55,6 @@ type inboxPull struct {
 	seqs []int64
 }
 
-// groupInbox groups one pull by kind and sender, keeps first-seen order and
-// marks every included seq as delivered. seqs are in pull (database) order.
 func groupInbox(messages []InboxMessage, delivered map[int64]bool) []inboxPull {
 	groups := make([]inboxGroup, 0, len(messages))
 	index := make(map[[2]string]int, len(messages))

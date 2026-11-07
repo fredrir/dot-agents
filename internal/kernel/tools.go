@@ -47,7 +47,6 @@ func (k *Kernel) handlers() map[string]handler {
 	}
 }
 
-// CallTool returns model-facing failures as error results and infrastructure failures as errors.
 func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error) {
 	if call.Caller.DialogID != 0 {
 		return modelFacing(k.callAsResponder(ctx, call))
@@ -95,9 +94,6 @@ func (k *Kernel) capResult(agentID, tool string, result ToolResult) ToolResult {
 	return result
 }
 
-// planBlocked enforces plan mode in the kernel itself, so a pi child without a
-// ModeSetter or a direct RPC caller cannot mutate state or delegate around the
-// in-process agent policy. Read-only tools still run; unknown tools are denied.
 func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
 	if k.Mode() != ModePlan {
 		return ToolResult{}, false

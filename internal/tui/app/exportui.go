@@ -1,9 +1,5 @@
 package app
 
-// Transcript export dialog: choose Markdown, plain text or HTML, confirm the
-// destination directory and write the conversation with the export package.
-// The dialog stays open on failure so the error and retry path remain visible.
-
 import (
 	"bytes"
 	"fmt"
@@ -41,7 +37,6 @@ func init() {
 	registerMessage(func(m *Model, msg exportWrittenMsg) tea.Cmd { return m.onExportWritten(msg) })
 }
 
-// exportWrittenMsg reports an export rendered and written off the UI thread.
 type exportWrittenMsg struct {
 	event  overlay.Event
 	dialog *exportDialog
@@ -49,7 +44,6 @@ type exportWrittenMsg struct {
 	err    error
 }
 
-// b2ExportRequest is the payload of the "export-write" overlay event.
 type b2ExportRequest struct {
 	Format          export.Format
 	Dir             string
@@ -217,7 +211,6 @@ func (d *exportDialog) toggle() {
 		d.includeTools = !d.includeTools
 	case exportRowPath:
 	case exportRowCount:
-		// Sentinel; move/click clamp to the last real row.
 	}
 }
 
@@ -361,8 +354,6 @@ func (m *Model) onExportWrite(event overlay.Event) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	// Snapshot everything the export needs before leaving Update; rendering and
-	// the file write then happen in a Cmd rather than blocking the UI.
 	width := request.Width
 	if width <= 0 {
 		width = 80
@@ -400,8 +391,6 @@ func (m *Model) onExportWritten(msg exportWrittenMsg) tea.Cmd {
 	return m.notify("exported to "+msg.path, toastInfo)
 }
 
-// writeTranscriptExport renders a pre-captured transcript snapshot and writes
-// it atomically: directories 0700, file 0600.
 func writeTranscriptExport(request b2ExportRequest, title string, blocks []transcript.Block, ctx transcript.Context, cwd string) (string, error) {
 	destination := strings.TrimSpace(request.Dir)
 	if destination == "" {
@@ -437,8 +426,6 @@ func writeTranscriptExport(request b2ExportRequest, title string, blocks []trans
 	return path, nil
 }
 
-// b2ExportFilePath treats destination as a directory unless it already names a
-// file or carries one of the export extensions.
 func b2ExportFilePath(destination, title string, format export.Format) (string, error) {
 	info, err := os.Stat(destination)
 	switch {

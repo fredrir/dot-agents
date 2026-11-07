@@ -15,8 +15,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-// Entry kinds understood by Timeline. Unknown kinds still render with a
-// neutral icon.
 const (
 	KindDelegation = "delegation"
 	KindMessage    = "message"
@@ -25,8 +23,6 @@ const (
 	KindError      = "error"
 )
 
-// Entry is one timeline event. Unread is an optional extra beyond the app
-// contract and draws the unread marker.
 type Entry struct {
 	At     time.Time
 	Kind   string
@@ -36,16 +32,6 @@ type Entry struct {
 	Unread bool
 }
 
-// Timeline is the full-screen chronological activity feed. Entries are sorted
-// by time; the view follows the newest entry until the user scrolls up.
-//
-// Rendering is virtualized: SetEntries versions the feed, line counts are
-// cached per entry/width and rendered lines are cached for the visible window
-// only. Render never changes filter, follow or offset state; those move in
-// Handle, SetEntries and SetFilter.
-//
-// Keys: j/k or up/down scroll a line, pgup/pgdown page, home/end (or g/G) jump,
-// tab cycles all agents → each agent, shift+tab cycles back and esc closes.
 type Timeline struct {
 	entries    []Entry
 	agents     []string
@@ -59,9 +45,6 @@ type Timeline struct {
 	layout  timelineLayout
 }
 
-// timelineLayout caches everything derived from entries, width and theme.
-// counts is indexed by entry (line count at layout.width); prefix is the
-// cumulative line offset of every visible entry under the current filter.
 type timelineLayout struct {
 	width       int
 	theme       *theme.Theme
@@ -80,13 +63,10 @@ type timelineLayout struct {
 
 var _ overlay.Modal = (*Timeline)(nil)
 
-// NewTimeline returns an empty timeline that follows new entries.
 func NewTimeline() *Timeline {
 	return &Timeline{follow: true, offset: -1, page: 1}
 }
 
-// SetEntries replaces the feed, sorting a copy chronologically. When the view
-// is following the tail it stays pinned to the newest entry.
 func (t *Timeline) SetEntries(entries []Entry) {
 	t.entries = append([]Entry(nil), entries...)
 	sort.SliceStable(t.entries, func(i, j int) bool { return t.entries[i].At.Before(t.entries[j].At) })
@@ -103,8 +83,6 @@ func (t *Timeline) SetEntries(entries []Entry) {
 	t.layout.cache.reset()
 }
 
-// SetAgents sets the filter order. Agents that only appear in entries are
-// appended in first-seen order so the filter is never incomplete.
 func (t *Timeline) SetAgents(names []string) {
 	t.agents = t.agents[:0]
 	seen := map[string]bool{}
@@ -122,7 +100,6 @@ func (t *Timeline) SetAgents(names []string) {
 	}
 }
 
-// Filter returns "all" or the agent currently filtered.
 func (t *Timeline) Filter() string {
 	if t.filterName == "" {
 		return "all"
@@ -130,7 +107,6 @@ func (t *Timeline) Filter() string {
 	return t.filterName
 }
 
-// SetFilter narrows the feed to one agent. An empty name (or "all") clears it.
 func (t *Timeline) SetFilter(name string) {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "all" || !t.hasAgent(name) {
@@ -143,13 +119,10 @@ func (t *Timeline) SetFilter(name string) {
 	t.follow, t.offset = true, -1
 }
 
-// Kind fills the transcript area.
 func (t *Timeline) Kind() overlay.Kind { return overlay.Full }
 
-// Title is shown in the modal frame.
 func (t *Timeline) Title() string { return "Timeline" }
 
-// Handle routes keys and wheel input. Timeline only emits "close".
 func (t *Timeline) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -193,10 +166,8 @@ func (t *Timeline) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Event{}, nil, false
 		}
 	case tea.MouseClickMsg:
-		// Swallow clicks so they never reach the transcript behind the modal.
 		return overlay.Event{}, nil, true
 	case tea.PasteMsg:
-		// The timeline has no text input; paste must not leak to the composer.
 		return overlay.Event{}, nil, true
 	}
 	return overlay.Event{}, nil, false
@@ -258,8 +229,6 @@ func (t *Timeline) agentNames() []string {
 	return out
 }
 
-// timelineGeometry splits Env.Height into the header row and the scrollable
-// list rows. It is height only, never width.
 func timelineGeometry(height int) (headerLines, listLines int) {
 	if height >= 3 {
 		headerLines = 1
@@ -267,8 +236,6 @@ func timelineGeometry(height int) (headerLines, listLines int) {
 	return headerLines, max(height-headerLines, 1)
 }
 
-// layoutFor returns the cached layout, rebuilding only the parts invalidated
-// by SetEntries, a width change, a theme change or a filter change.
 func (t *Timeline) layoutFor(width int, th *theme.Theme) *timelineLayout {
 	l := &t.layout
 	if l.version != t.version {
@@ -331,8 +298,6 @@ func (t *Timeline) buildFilter(l *timelineLayout) {
 	l.filterValid = true
 	l.prefixValid = false
 	if t.filterName == "" {
-		// A nil filtered slice means "all entries"; it keeps the common path
-		// allocation free.
 		l.filtered = nil
 		return
 	}
@@ -348,7 +313,6 @@ func (t *Timeline) buildFilter(l *timelineLayout) {
 	}
 }
 
-// visibleCount is the number of entries the current filter lets through.
 func (l *timelineLayout) visibleCount(t *Timeline) int {
 	if l.filtered != nil {
 		return len(l.filtered)
@@ -356,8 +320,6 @@ func (l *timelineLayout) visibleCount(t *Timeline) int {
 	return len(t.entries)
 }
 
-// entryIndex maps a visible index to an entry index, without copying entries
-// for the unfiltered case.
 func (l *timelineLayout) entryIndex(visible int) int {
 	if l.filtered != nil {
 		return l.filtered[visible]
@@ -365,9 +327,6 @@ func (l *timelineLayout) entryIndex(visible int) int {
 	return visible
 }
 
-// effectiveOffset is the line offset Render shows this frame. Following always
-// pins the window to the tail; otherwise the stored offset is clamped without
-// rewriting it, so a resize cannot silently change the user's position.
 func (t *Timeline) effectiveOffset(maxOffset int) int {
 	if t.follow || t.offset < 0 {
 		return maxOffset
@@ -375,9 +334,6 @@ func (t *Timeline) effectiveOffset(maxOffset int) int {
 	return min(max(t.offset, 0), maxOffset)
 }
 
-// Render draws at most Env.Height lines of at most Env.Width cells. Only the
-// entries intersecting the visible window are rendered; everything else comes
-// from per-entry line counts. Scrolling is line based and survives resizes.
 func (t *Timeline) Render(env overlay.Env) []string {
 	width, height := env.Width, env.Height
 	if width <= 0 || height <= 0 {
@@ -403,16 +359,11 @@ func (t *Timeline) Render(env overlay.Env) []string {
 	}
 
 	maxOffset := max(layout.total-listLines, 0)
-	// Only layout metrics used by Handle are stored. t.offset and t.follow are
-	// never written here; effectiveOffset clamps locally, so a frame cannot
-	// silently move the user's scroll position.
 	t.maxOffset = maxOffset
 	t.page = listLines
 
 	offset := t.effectiveOffset(maxOffset)
 	end := min(offset+listLines, layout.total)
-	// The first visible entry is the one whose cumulative start is at or
-	// before offset.
 	first := sort.Search(len(layout.prefix), func(i int) bool { return layout.prefix[i] > offset }) - 1
 	if first < 0 {
 		first = 0
@@ -448,8 +399,6 @@ func (t *Timeline) entryLinesCached(layout *timelineLayout, index int, th *theme
 	return block
 }
 
-// CacheStats reports the virtualized rendering cache. Render populates it with
-// the visible window only.
 func (t *Timeline) CacheStats() CacheStats {
 	entries := len(t.entries)
 	if t.layout.filterValid && t.layout.filterName == t.filterName && t.layout.filtered != nil {
@@ -498,9 +447,6 @@ func (t *Timeline) emptyLines(th *theme.Theme, width, height int) []string {
 	return lines
 }
 
-// entryChrome is the measured, style-free layout of one entry. Render uses it
-// to build the prefix and the measurement pass uses it to count wrapped lines
-// without materializing styled strings, which keeps both paths in sync.
 type entryChrome struct {
 	kind        string
 	tag         string
@@ -522,8 +468,6 @@ func entryChromeFor(entry Entry, width int) entryChrome {
 	return buildEntryChrome(entry, width, true)
 }
 
-// measureEntryChrome skips formatting the timestamp; line counts only need its
-// cell width, so the cold measurement pass allocates nothing per entry.
 func measureEntryChrome(entry Entry, width int) entryChrome {
 	return buildEntryChrome(entry, width, false)
 }
@@ -541,9 +485,9 @@ func buildEntryChrome(entry Entry, width int, render bool) entryChrome {
 	if c.agent == "" {
 		c.agent = "system"
 	}
-	timeBase := 8 // "--:--:--" or "15:04:05"
+	timeBase := 8
 	if !entry.At.IsZero() && width < 40 {
-		timeBase = 5 // "15:04"
+		timeBase = 5
 	}
 	timeCol := min(timeBase, max(width/3, 3))
 	if render {
@@ -597,10 +541,6 @@ func buildEntryChrome(entry Entry, width int, render bool) entryChrome {
 	return c
 }
 
-// entryPrefixWidth measures the styled prefix row. Parts are joined by single
-// spaces: marker, time, glyph and then the optional agent, kind and status
-// columns. Keeping this arithmetic out of a closure avoids one allocation per
-// entry in the cold measurement pass.
 func entryPrefixWidth(timeCol, agentCol, kindCol, tagCol int, wide, withAgent, withKind, withTag bool) int {
 	parts, cells := 3, 1+timeCol+1
 	if withAgent {
@@ -627,9 +567,6 @@ func asciiString(text string) bool {
 	return true
 }
 
-// entryLineCount mirrors entryLines' wrapping decisions and returns the number
-// of screen lines the entry occupies. It is the only work Render does for
-// entries outside the visible window.
 func entryLineCount(entry Entry, width int) int {
 	chrome := measureEntryChrome(entry, width)
 	text := textsafe.OneLine(entry.Text)
@@ -646,11 +583,6 @@ func entryLineCount(entry Entry, width int) int {
 	return wrapped
 }
 
-// wrappedLineCount counts the lines wrapPlain would produce without splitting
-// the wrapped text into a slice. Plain ASCII text (the common case) is walked
-// in one pass with the same greedy word-wrap rules as xansi.Wrap, so measuring
-// 100k entries allocates nothing. Anything with wide characters or ANSI falls
-// back to the real wrapper to stay exact.
 func wrappedLineCount(text string, width int) int {
 	if width <= 0 || text == "" {
 		return 0
@@ -658,14 +590,9 @@ func wrappedLineCount(text string, width int) int {
 	if lines := asciiWrapLines(text, width); lines >= 0 {
 		return lines
 	}
-	// Wide characters, tabs and ANSI need the real wrapper to stay exact.
 	return strings.Count(xansi.Wrap(strings.ReplaceAll(text, "\t", "    "), width, ""), "\n") + 1
 }
 
-// asciiWrapLines mirrors xansi.Wrap for printable ASCII without breakpoints.
-// It models the same word/space buffers as widths and counts line breaks. It
-// returns -1 as soon as the text needs the slower ANSI/grapheme-aware wrapper;
-// the common case walks the bytes once without allocating.
 func asciiWrapLines(text string, width int) int {
 	lines, curWidth, wordLen, spaceWidth := 1, 0, 0, 0
 	flushWord := func() {
@@ -811,8 +738,6 @@ func entryStatusStyle(th *theme.Theme, status string) lipgloss.Style {
 	}
 }
 
-// entryKind normalizes common spellings so the app can record spawn events
-// without matching this package's constants exactly.
 func entryKind(kind string) string {
 	switch foldStatus(kind) {
 	case KindDelegation, "delegate", "spawn", "subagent":
@@ -846,15 +771,10 @@ func kindLabel(kind string) string {
 		if kind == "" {
 			return "event"
 		}
-		// Unknown kinds come from app data and can carry control characters;
-		// the label is terminal-facing.
 		return textsafe.OneLine(kind)
 	}
 }
 
-// entryUnread accepts either the explicit Unread flag or a Status of
-// "unread", so apps that already model unread state in Status integrate
-// without an extra field.
 func entryUnread(entry Entry) bool {
 	return entry.Unread || strings.Contains(foldStatus(entry.Status), "unread")
 }
@@ -866,9 +786,6 @@ func entryNoun(n int) string {
 	return "entries"
 }
 
-// Footer is the hint row under the timeline. When the feed is taller than the
-// window it also shows how many lines are hidden above and below, so scrolling
-// is visible.
 func (t *Timeline) Footer(env overlay.Env) string {
 	if env.Width <= 0 {
 		return ""
@@ -886,15 +803,11 @@ func (t *Timeline) Footer(env overlay.Env) string {
 		hints = "esc"
 	}
 	if position := t.scrollPosition(th, env); position != "" {
-		// Keep the position visible and let the hint side truncate first.
 		return fit(spread(th.Accent.Render(position), th.Faint.Render(hints), env.Width), env.Width)
 	}
 	return fit(th.Faint.Render(hints), env.Width)
 }
 
-// scrollPosition summarizes the hidden visual lines when content exceeds the
-// window: "↑ 12 more", "↓ 34 more" or "↑12 ↓34" in the middle. It derives the
-// viewport from the same cached layout Render uses and never mutates state.
 func (t *Timeline) scrollPosition(th *theme.Theme, env overlay.Env) string {
 	if env.Height <= 0 {
 		return ""
@@ -920,5 +833,4 @@ func (t *Timeline) scrollPosition(th *theme.Theme, env overlay.Env) string {
 	}
 }
 
-// Cursor reports no caret; the timeline is not a text input.
 func (t *Timeline) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }

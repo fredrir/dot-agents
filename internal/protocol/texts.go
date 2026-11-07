@@ -1,19 +1,17 @@
 package protocol
 
-// Model-facing text below is copied verbatim from DeepSeek Harness (MIT, see NOTICE).
-
 const (
 	subagentFreshDescription = "Delegate a self-contained task to a subagent (a separate agent that works in its own context) " +
-		"to offload focused, independent work — research, a scoped " +
-		"implementation, an analysis — so it does not consume this conversation's context. The subagent " +
+		"to offload focused, independent work research, a scoped " +
+		"implementation, an analysis so it does not consume this conversation's context. The subagent " +
 		"returns its result, not its intermediate steps."
 	subagentFreshPrompt = "The complete, self-contained task for the subagent. It does not share this " +
 		"conversation's context, so include everything it needs."
 
 	subagentForkDescription = "Delegate a task to a subagent that inherits this conversation: a child agent seeded with all " +
 		"completed turns so far (it does not see the current in-flight turn). Use this when the subtask " +
-		"builds on this conversation's context — a follow-up analysis, " +
-		"a review, a continuation — without consuming this conversation's context for the work itself. " +
+		"builds on this conversation's context a follow-up analysis, " +
+		"a review, a continuation without consuming this conversation's context for the work itself. " +
 		"You receive its result, not its intermediate steps."
 	subagentForkPrompt = "The task for the subagent. It already sees this conversation's completed turns, so build on them " +
 		"freely and state only what is new."
@@ -97,8 +95,6 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	closingMissing           = "It left no closing message."
 	closingHeader            = "Its closing message:"
 )
-
-// Text below is dot-agents' own and kept factual.
 
 const (
 	answerDialogText      = "Answer a pending extension dialog. The agent whose extension opened it resumes with your answer. For select, value must be one of the options; for confirm, set confirmed; for input and editor, set value. Set cancel to dismiss it instead."

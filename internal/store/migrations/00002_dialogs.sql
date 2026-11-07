@@ -1,4 +1,3 @@
--- +goose Up
 CREATE TABLE dialogs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     team_id         TEXT    NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
@@ -19,5 +18,4 @@ CREATE TABLE dialogs (
 
 CREATE INDEX dialogs_pending ON dialogs (agent_id) WHERE status = 'pending';
 
--- +goose Down
 DROP TABLE dialogs;

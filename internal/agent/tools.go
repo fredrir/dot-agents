@@ -99,7 +99,6 @@ func (a *Agent) execute(ctx context.Context, call llm.Part) (llm.Message, error)
 	return llm.ToolResult(call, result.Text, result.Summary, result.IsError), nil
 }
 
-// kernelFailure shows the model a failed kernel call as a tool error, except a lost lease, which stops the agent.
 func kernelFailure(ctx context.Context, call llm.Part, err error) (llm.Message, error) {
 	switch {
 	case errors.Is(err, ErrLost):
@@ -156,7 +155,6 @@ func hasTyped(queue []llm.Message) bool {
 	return false
 }
 
-// fork snapshots the completed turns, everything before the reply that made the call, into a new session.
 func (a *Agent) fork(ctx context.Context, callID string) (string, error) {
 	a.mu.Lock()
 	cut := slices.IndexFunc(a.messages, func(message llm.Message) bool {

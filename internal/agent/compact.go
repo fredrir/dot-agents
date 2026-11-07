@@ -13,65 +13,30 @@ import (
 )
 
 const (
-	// defaultContextWindow is used when neither the model nor Options declares
-	// a context window. Overflow recovery still catches a provider that is
-	// smaller than this default.
 	defaultContextWindow int64 = 128_000
-	// minReserveTokens keeps room for the next reply and the provider's own
-	// request overhead even on large windows.
 	minReserveTokens int64 = 16_000
-	// reserveDivisor is the fraction of the window kept free (10%).
 	reserveDivisor int64 = 10
-	// defaultKeepTokens is how much recent conversation stays exact.
 	defaultKeepTokens int64 = 20_000
-	// minCompactMessages avoids spending a summary call on a conversation too
-	// short to have a meaningful older prefix.
 	minCompactMessages = 4
-	// maxKeepTurns bounds how many recent user turns stay exact even when they
-	// fit comfortably in keepTokens.
 	maxKeepTurns = 3
-	// summaryMaxTokens caps the compaction reply. Providers that also cap
-	// max_tokens below this value use their own limit.
 	summaryMaxTokens int64 = 2_048
-	// summaryMaxChars is the hard character cap applied after the stream, in
-	// case a provider ignores max_tokens (about 2k tokens).
 	summaryMaxChars = 8 * 1024
-	// minSummaryInputTokens keeps a summary request useful on models with a
-	// small configured window; the request is best-effort and overflow
-	// recovery still applies.
 	minSummaryInputTokens int64 = 8_000
-	// summaryInstructionTokens approximates the instruction appended to a
-	// summary request when budgeting its input.
 	summaryInstructionTokens int64 = 1_000
-	// perMessageTokens and perPartTokens approximate framing overhead.
 	perMessageTokens int64 = 4
 	perPartTokens    int64 = 2
-	// imageTokens approximates the provider-side cost of one image without
-	// counting its data URL characters (which would be wildly conservative).
 	imageTokens int64 = 1_600
 )
 
-// ErrNothingToCompact reports that a manual Compact call had no older prefix
-// that could be summarized safely.
 var ErrNothingToCompact = errors.New("nothing to compact")
 
-// ContextSource identifies how a ContextEstimate was produced.
 type ContextSource string
 
 const (
-	// ContextSourceChars is a conservative chars/4 estimate of the whole
-	// request. It is used on resume and whenever the last provider usage does
-	// not describe the current compacted view.
 	ContextSourceChars ContextSource = "chars"
-	// ContextSourceUsage starts from the last provider usage and adds chars/4
-	// for messages committed since that reply.
 	ContextSourceUsage ContextSource = "usage+chars"
 )
 
-// ContextEstimate is the governor's view of the next model request. Tokens is
-// the authoritative value; System, Tools and Messages are a best-effort
-// breakdown used by /context. A zero Window means no model window is known and
-// auto-compaction falls back to defaultContextWindow instead.
 type ContextEstimate struct {
 	Tokens        int64
 	Source        ContextSource
@@ -87,13 +52,10 @@ type ContextEstimate struct {
 	SummaryTokens int64
 }
 
-// Triggered reports whether the estimate exceeds the auto-compaction limit.
 func (e ContextEstimate) Triggered() bool {
 	return e.Window > 0 && e.Tokens > e.Limit
 }
 
-// CompactionInfo describes one applied or persisted compaction. Summary is the
-// model-facing summary body; Marker is the identity/pin notice prepended to it.
 type CompactionInfo struct {
 	Summary      string
 	Marker       string
@@ -106,10 +68,6 @@ type CompactionInfo struct {
 	CreatedAt    int64
 }
 
-// CompactionRecord is the durable part of a compaction. FirstKeptSeq is the
-// 1-based transcript seq of the first message that remains exact;
-// FirstKeptTime fingerprints that message so a stale record from before a
-// rewind can be ignored.
 type CompactionRecord struct {
 	Summary       string
 	Marker        string
@@ -120,10 +78,6 @@ type CompactionRecord struct {
 	CreatedAt     int64
 }
 
-// CompactionStore is an optional Host extension. Hosts that own the transcript
-// store implement it so resume can rebuild the summary boundary and undo can
-// walk back through earlier summaries. Hosts without it still compact in
-// memory; the full transcript remains the source of truth.
 type CompactionStore interface {
 	SaveCompaction(ctx context.Context, session string, record CompactionRecord) error
 	LoadCompaction(ctx context.Context, session string) (CompactionRecord, bool, error)
@@ -131,9 +85,6 @@ type CompactionStore interface {
 	ClearCompactions(ctx context.Context, session string) error
 }
 
-// CompactionRecorder is an optional Host extension. The kernel implements it:
-// it journals the summary and returns the identity/pin marker that the bridge
-// and native agents re-inject. A host without it still gets a fallback marker.
 type CompactionRecorder interface {
 	RecordCompaction(ctx context.Context, tokensBefore int64, summary, firstKeptEntryID string) (string, error)
 }
@@ -163,18 +114,12 @@ func (c *compactionState) text() string {
 	}
 }
 
-// ContextEstimate returns the governor's estimate for the next model request.
-// It is O(1) after the first call for a stable transcript and model: per-message
-// character counts and their prefix sums are cached and extended on append.
 func (a *Agent) ContextEstimate() ContextEstimate {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.estimateLocked(a.model)
 }
 
-// Compaction returns the last applied compaction, if any. The summary is not a
-// transcript row; full history remains available from Messages for display,
-// rewind and export.
 func (a *Agent) Compaction() (CompactionInfo, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -186,10 +131,6 @@ func (a *Agent) Compaction() (CompactionInfo, bool) {
 	return info, true
 }
 
-// Compact applies a compaction now, even below the automatic threshold. It
-// refuses while a turn is running. The result is also reported as
-// EventCompacted. ErrNothingToCompact means the history was too short or had no
-// safe older prefix.
 func (a *Agent) Compact(ctx context.Context) (CompactionInfo, error) {
 	a.mu.Lock()
 	running := a.running
@@ -207,9 +148,6 @@ func (a *Agent) Compact(ctx context.Context) (CompactionInfo, error) {
 	return info, nil
 }
 
-// UndoCompaction removes the newest compaction. When the host persists
-// compactions, the previous summary boundary is restored; otherwise the agent
-// returns to the full transcript. It refuses while a turn is running.
 func (a *Agent) UndoCompaction(ctx context.Context) (bool, error) {
 	a.mu.Lock()
 	if a.running {
@@ -244,9 +182,6 @@ func (a *Agent) UndoCompaction(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// loadCompaction restores the newest persisted boundary after New loaded the
-// full transcript. A record whose boundary message no longer matches (rewind
-// reused the seq) is ignored rather than skipping messages.
 func (a *Agent) loadCompaction(ctx context.Context) {
 	store, ok := a.host.(CompactionStore)
 	if !ok {
@@ -299,8 +234,6 @@ func compactionStateFromRecord(history []llm.Message, record CompactionRecord) (
 	return state, true
 }
 
-// maybeCompact applies threshold compaction before a request. force bypasses
-// the threshold (overflow recovery) but still requires a safe older prefix.
 func (a *Agent) maybeCompact(ctx context.Context, force bool) (bool, error) {
 	_, compacted, err := a.compact(ctx, force)
 	return compacted, err
@@ -329,8 +262,6 @@ func (a *Agent) compact(ctx context.Context, force bool) (CompactionInfo, bool, 
 		a.mu.Unlock()
 		return CompactionInfo{}, false, nil
 	case !force && a.compaction != nil && lastCount == len(history) && lastAt == start:
-		// The previous compaction summarized everything it safely could and no
-		// new message arrived; do not immediately compact again.
 		a.mu.Unlock()
 		return CompactionInfo{}, false, nil
 	case len(history) < minCompactMessages:
@@ -426,9 +357,6 @@ func (a *Agent) persistCompaction(ctx context.Context, record CompactionRecord) 
 	}
 }
 
-// compactionMarker asks the host for the identity/pin marker. The kernel
-// journals the compaction and returns the same marker the bridge re-injects;
-// hosts without the hook get a marker built from the attachment identity.
 func (a *Agent) compactionMarker(ctx context.Context, tokensBefore int64, summary string, firstKeptSeq int64, identity string) string {
 	if recorder, ok := a.host.(CompactionRecorder); ok {
 		marker, err := recorder.RecordCompaction(ctx, tokensBefore, summary, strconv.FormatInt(firstKeptSeq, 10))
@@ -470,8 +398,6 @@ func (a *Agent) dropCompactionLocked() bool {
 	return true
 }
 
-// clearPersistedCompaction removes every persisted summary boundary after a
-// rewind moved back into the summarized region.
 func (a *Agent) clearPersistedCompaction(ctx context.Context) error {
 	store, ok := a.host.(CompactionStore)
 	if !ok {
@@ -483,11 +409,6 @@ func (a *Agent) clearPersistedCompaction(ctx context.Context) error {
 	return nil
 }
 
-// planCompactionLocked chooses the first message that stays exact. Normal cuts
-// land on a user-turn boundary and keep at most three recent turns within
-// keepTokens. When even the newest turn is too large, the turn itself is split
-// at a safe message (never a tool result) so its tail stays exact and the
-// prompt/goal is captured by the summary.
 func (a *Agent) planCompactionLocked(history []llm.Message, ref string) (int, bool) {
 	start, _ := a.compactionStartLocked()
 	prefix := a.tokenPrefixLocked(ref)
@@ -505,7 +426,6 @@ func (a *Agent) planCompactionLocked(history []llm.Message, ref string) (int, bo
 		return 0, false
 	}
 
-	// Prefer the oldest of the last maxKeepTurns turn starts whose suffix fits.
 	firstAllowed := max(1, len(turns)-maxKeepTurns)
 	if len(turns) == 1 {
 		firstAllowed = 0
@@ -529,9 +449,6 @@ func (a *Agent) planCompactionLocked(history []llm.Message, ref string) (int, bo
 		return candidate, true
 	}
 
-	// The candidate turn alone exceeds the keep budget. Keep its newest safe
-	// tail; the summary request still contains its user prompt and earlier
-	// tool work.
 	for i := candidate + 1; i < len(history); i++ {
 		if safeCut(history, i, ref) && prefix[len(history)]-prefix[i] <= keepBudget {
 			if i > start && i < len(history) {
@@ -547,10 +464,6 @@ func (a *Agent) planCompactionLocked(history []llm.Message, ref string) (int, bo
 	return 0, false
 }
 
-// summaryInputStartLocked chooses where the summarize request starts. It keeps
-// the newest prefix messages that fit the summary budget; an existing summary
-// already covers anything older, and a note tells the model when messages were
-// omitted on a first compaction.
 func (a *Agent) summaryInputStartLocked(history []llm.Message, model llm.Model, start, keepStart int) int {
 	prefix := a.tokenPrefixLocked(model.Ref)
 	window := a.effectiveWindow(model)
@@ -588,9 +501,6 @@ func isTurnBoundary(message llm.Message) bool {
 	}
 }
 
-// safeCut reports whether a kept range may start at index i without beginning
-// with an orphan tool result. Empty messages are dropped from requests, so the
-// first included message is what matters.
 func safeCut(history []llm.Message, i int, ref string) bool {
 	for ; i < len(history); i++ {
 		if messageTokens(history[i], ref) == 0 {
@@ -619,8 +529,6 @@ func (a *Agent) summarize(ctx context.Context, model llm.Model, thinking string,
 		case llm.EventDone:
 			final = event.Message
 		case llm.EventPayload, llm.EventThinking, llm.EventToolCall, llm.EventToolArguments:
-			// The summary stream is text-only; tool proposals are ignored and
-			// never executed.
 		}
 	}
 	if ctx.Err() != nil {
@@ -685,8 +593,6 @@ func (a *Agent) effectiveKeepTokens() int64 {
 	return defaultKeepTokens
 }
 
-// estimateLocked builds the context estimate from cached per-message token
-// counts. It must be called with a.mu held.
 func (a *Agent) estimateLocked(model llm.Model) ContextEstimate {
 	window := a.effectiveWindow(model)
 	reserve := a.effectiveReserve(window)
@@ -715,9 +621,6 @@ func (a *Agent) estimateLocked(model llm.Model) ContextEstimate {
 	return estimate
 }
 
-// tokenPrefixLocked returns prefix sums of per-message token estimates for the
-// current transcript and model. The cache is extended on append and rebuilt
-// after a model change or rewind.
 func (a *Agent) tokenPrefixLocked(ref string) []int64 {
 	if a.tokenRef != ref || len(a.tokenTokens) > len(a.messages) {
 		a.rebuildTokensLocked(ref)
@@ -781,7 +684,6 @@ func messageTokens(message llm.Message, ref string) int64 {
 		case llm.PartToolResult:
 			chars = len(part.Text)
 		case llm.PartImage:
-			// Handled above; kept for an exhaustive switch.
 		}
 		if chars == 0 {
 			continue
@@ -795,8 +697,6 @@ func messageTokens(message llm.Message, ref string) int64 {
 	return total
 }
 
-// textTokens is the conservative chars/4 estimate used for text that has no
-// provider usage. Images are handled separately.
 func textTokens(text string) int64 {
 	return int64((len(text) + 3) / 4)
 }
@@ -809,10 +709,6 @@ func toolTokens(specs []llm.ToolSpec) int64 {
 	return total
 }
 
-// isContextLengthError classifies provider errors that mean the request was
-// too large for the model window. It is deliberately narrower than a generic
-// "too long" check so rate limits and max_tokens mistakes do not trigger a
-// summary request.
 func isContextLengthError(text string) bool {
 	lower := strings.ToLower(text)
 	for _, marker := range []string{

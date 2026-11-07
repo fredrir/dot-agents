@@ -24,16 +24,12 @@ func (m *Model) View() tea.View {
 	if m.display.ScreenReader || !m.display.Mouse {
 		view.MouseMode = tea.MouseModeNone
 	}
-	// Focus reporting lets the notification transport suppress completion
-	// alerts while the user is already looking at the window.
 	view.ReportFocus = true
 	view.WindowTitle = "dot-agents"
 	view.Cursor = m.cursor
 	return view
 }
 
-// spinnerGlyph is the static activity marker in screen-reader mode. Braille
-// spinner frames are visual noise there, so the character never changes.
 func (m *Model) spinnerGlyph() string {
 	if m.display.ScreenReader {
 		return "…"
@@ -41,7 +37,6 @@ func (m *Model) spinnerGlyph() string {
 	return transcript.Spinner(m.spinnerFrame())
 }
 
-// spinnerFrame is 0 under reduced motion so nothing animates continuously.
 func (m *Model) spinnerFrame() int {
 	if m.display.ReducedMotion {
 		return 0
@@ -51,7 +46,6 @@ func (m *Model) spinnerFrame() int {
 
 func (m *Model) now() time.Time { return time.Now() }
 
-// renderContext is the transcript context shared by every feed on screen.
 func (m *Model) renderContext(width int) transcript.Context {
 	return transcript.Context{
 		Width: width, Theme: m.theme, Markdown: m.md, Thinking: m.showThinking, Tools: m.showTools,
@@ -66,10 +60,6 @@ func (m *Model) render() string {
 		return ""
 	}
 	m.input.SetWidth(readingWidth(m.display.Width, m.width))
-	// A short terminal can give the composer fewer rows than its natural
-	// textarea height. Clamp the textarea first; it repositions its viewport so
-	// the caret stays on a visible row, then layout is recomputed from the
-	// clamped height.
 	for range 2 {
 		rows := m.layout().Composer.Dy()
 		if rows <= 0 || rows >= m.input.Height() {
@@ -108,9 +98,6 @@ func (m *Model) render() string {
 		layers = append(layers, layer)
 		m.cursor = cursor
 	} else if cursor := m.input.Cursor(); cursor != nil && !area.Composer.Empty() && m.input.Height() <= area.Composer.Dy() {
-		// Clamp to the composer even if a header row or a reflow made the
-		// textarea report an offset outside the box. A composer with no
-		// textarea row draws no cursor at all.
 		cursor.X = clamp(cursor.X, 0, max(area.Composer.Dx()-1, 0))
 		cursor.Y = clamp(cursor.Y, 0, max(area.Composer.Dy()-1, 0))
 		cursor.X += area.Composer.Min.X
@@ -128,15 +115,8 @@ func (m *Model) drawBody(scr ui.Screen, area ui.Rect) {
 	m.viewport().Draw(scr, area, m.blocks(), m.renderContext(area.Dx()))
 }
 
-// welcomeVisible reports whether the empty root feed owns the body. The
-// welcome screen and the activity row share this so the opening state is named
-// once.
 func (m *Model) welcomeVisible() bool { return m.child == nil && m.feed.Empty() }
 
-// drawFailureBanner draws the persistent issues and always gives the newest
-// row a +N marker when older issues do not fit. It mirrors drawFailures (which
-// owns the click bookkeeping) but keeps the hidden count visible at short
-// heights, where a silently truncated banner would hide a failure.
 func (m *Model) drawFailureBanner(scr ui.Screen, area ui.Rect) {
 	m.failuresArea = area
 	m.failureRows = m.failureRows[:0]
@@ -152,9 +132,6 @@ func (m *Model) drawFailureBanner(scr ui.Screen, area ui.Rect) {
 	}
 }
 
-// issueBannerLine is issueLine with an optional +N tail. The retry hint stays
-// visible by truncating the message first, because a retry key that vanishes
-// at narrow widths is a keyboard trap.
 func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 	t := m.theme
 	glyph, style := t.Muted.Render("●"), t.Muted
@@ -167,7 +144,7 @@ func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 	}
 	text := b3OneLine(existing.text)
 	if existing.detail != "" {
-		text += " — " + b3OneLine(existing.detail)
+		text += "" + b3OneLine(existing.detail)
 	}
 	left := glyph + " " + style.Render(text)
 	var tails []string
@@ -179,8 +156,6 @@ func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 	if more > 0 {
 		tails = append(tails, fmt.Sprintf("+%d", more))
 		if width < 20 {
-			// At very narrow widths the count matters more than the retry
-			// hint; the failure itself remains visible above the status line.
 			tails = []string{fmt.Sprintf("+%d", more)}
 		}
 	}
@@ -197,15 +172,12 @@ func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 	return spread(left, right, width)
 }
 
-// drawWelcome fills an empty root feed with the welcome screen: opening, no
-// model configured, or a fresh conversation.
 func (m *Model) drawWelcome(scr ui.Screen, area ui.Rect) {
 	m.input.SetWidth(area.Dx())
 	lines := welcome.Render(m.theme, m.welcomeStatus(), area.Dx(), area.Dy(), m.welcomeControls())
 	ui.Lines(lines).Draw(scr, area)
 }
 
-// activityLine shows what is happening now. The footer stays stable.
 func (m *Model) activityLine(width int) string {
 	t := m.theme
 	if hint := m.completionHint(width); hint != "" {
@@ -222,8 +194,6 @@ func (m *Model) activityLine(width int) string {
 		left = t.Agent.Render(m.spinnerGlyph()) + " " + t.Agent.Render(b3OneLine(view.Name)) +
 			" " + t.Muted.Render(b3OneLine(firstNonEmpty(view.CurrentTool, view.Status)))
 	case m.opening && !m.welcomeVisible():
-		// The welcome screen names the opening state already; the activity row
-		// stays quiet until there is a transcript to report on.
 		left = t.Accent.Render(m.spinnerGlyph()) + " " + t.Faint.Render("opening session")
 	case m.toastActive():
 		style := t.Muted
@@ -238,7 +208,6 @@ func (m *Model) activityLine(width int) string {
 	case m.PermissionNeeded():
 		left = t.Warning.Render(firstNonEmpty(m.activity, "permission needed"))
 	}
-	// Queue depth lives only on the composer's top rule now.
 	var right []string
 	if m.viewport().More() {
 		right = append(right, t.Faint.Render("↓ more"))
@@ -250,7 +219,6 @@ func (m *Model) toastActive() bool {
 	return m.toast.text != "" && time.Now().Before(m.toast.until)
 }
 
-// topRule labels the composer with its recipient, status and queue depth.
 func (m *Model) topRule(width int) string {
 	t := m.theme
 	left := t.Accent.Render("→ ") + t.Text.Render(b3OneLine(m.Recipient()))
@@ -267,8 +235,6 @@ func (m *Model) topRule(width int) string {
 	return m.ruleLine(width, left, right)
 }
 
-// modeBadge styles the visible execution mode. Smart and auto are autonomous
-// so they use the accent; plan warns; manual stays muted.
 func (m *Model) modeBadge() string {
 	switch m.Mode() {
 	case ModePlan:
@@ -280,9 +246,6 @@ func (m *Model) modeBadge() string {
 	}
 }
 
-// bottomRule shows only contextual shortcuts. Idle hints live on the welcome
-// screen and in help; the rule stays quiet otherwise. Mode and queue depth are
-// already on the top rule, so they never repeat here.
 func (m *Model) bottomRule(width int) string {
 	t := m.theme
 	hints := m.hintParts()
@@ -291,7 +254,6 @@ func (m *Model) bottomRule(width int) string {
 	}
 	left := t.Faint.Render(strings.Join(hints, ", "))
 	if lipgloss.Width(left) > width {
-		// Keep the highest-priority hint instead of dropping every hint.
 		first := xansi.Truncate(hints[0], max(width-2, 1), "…")
 		return m.ruleLine(width, t.Faint.Render(first), "")
 	}
@@ -335,8 +297,6 @@ func (m *Model) hintParts() []string {
 	return compact
 }
 
-// ruleLine draws a horizontal rule with embedded left and right labels,
-// exactly width cells wide when there is room.
 func (m *Model) ruleLine(width int, left, right string) string {
 	if width <= 0 {
 		return ""
@@ -357,9 +317,6 @@ func (m *Model) ruleLine(width int, left, right string) string {
 	return rule.Render("─ ") + left + rule.Render(" "+strings.Repeat("─", fill)+" ") + right + rule.Render(" ─")
 }
 
-// footer always shows the model and thinking level on the left and contextual
-// status on the right. Mode and queue depth are not repeated here, and the
-// context meter only appears once it is close to the limit.
 func (m *Model) footer(width int) string {
 	if status, ok := m.permissionFooterStatus(width); ok {
 		return status
@@ -394,8 +351,6 @@ func (m *Model) footerLeft() string {
 	return left
 }
 
-// modelLabel is the model name and thinking level from the live session or the
-// configured defaults.
 func (m *Model) modelLabel() (string, string) {
 	if m.session != nil {
 		status := m.session.Agent.Status()
@@ -464,11 +419,7 @@ func (m *Model) contextWindow() int64 {
 	return 0
 }
 
-// welcomeStatus describes the empty screen from catalog, session and roster.
 func (m *Model) welcomeStatus() welcome.Status {
-	// Every field except the build version and the root agent name comes from
-	// configuration, the filesystem or the kernel; sanitize at the boundary so
-	// the welcome screen can never render an escape sequence.
 	status := welcome.Status{
 		Cwd: b3OneLine(m.cwd()), ConfigPath: b3OneLine(m.configPath()), Agent: domainRoot,
 		Version: m.version(), Session: b3OneLine(m.teamID), Working: m.opening,
@@ -486,8 +437,6 @@ func (m *Model) welcomeStatus() welcome.Status {
 		status.Thinking = b3OneLine(live.Thinking)
 		status.Model = b3OneLine(live.Model.Name)
 		status.Session = b3OneLine(m.session.Team)
-		// Session warnings already become issues in open(); the welcome screen
-		// does not repeat them.
 	}
 	if ref == "" {
 		ref = m.defaultRef()
@@ -515,8 +464,6 @@ func (m *Model) welcomeStatus() welcome.Status {
 	return status
 }
 
-// welcomeControls are the live key hints for the action row: send, help and
-// the first-run setup key, plus cancel while a session is opening.
 func (m *Model) welcomeControls() []welcome.Control {
 	return []welcome.Control{
 		{Keys: b3OneLine(m.keys.Hint(keymap.Send)), Label: "send"},
@@ -526,7 +473,6 @@ func (m *Model) welcomeControls() []welcome.Control {
 	}
 }
 
-// fitParts joins right side parts while they fit, then spreads.
 func fitParts(left string, right []string, separator string, width int) string {
 	for len(right) > 0 {
 		joined := strings.Join(right, separator)
@@ -553,11 +499,6 @@ func plural(n int, noun string) string {
 	return compact(int64(n)) + " " + noun + "s"
 }
 
-// oneLine flattens text for modal border labels. It deliberately preserves
-// ANSI styling: borderLabel applies its own style to the result, and every
-// title/footer that reaches it is either static app text or already sanitized
-// (for example output.New sanitizes the viewer title). Untrusted app text goes
-// through b3OneLine instead.
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func firstNonEmpty(values ...string) string {

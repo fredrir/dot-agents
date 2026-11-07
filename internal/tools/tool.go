@@ -18,7 +18,6 @@ type Result struct {
 
 type Tool interface {
 	Spec() llm.ToolSpec
-	// Label is the one-line subject shown next to the tool name, such as a path or command.
 	Label(args json.RawMessage) string
 	Run(ctx context.Context, args json.RawMessage) Result
 }
@@ -27,9 +26,6 @@ type Workspace struct {
 	Cwd   string
 	Spill string
 
-	// shellCache is the resolved POSIX shell shared by every tool built from
-	// this Workspace. It is a pointer so copying Workspace by value (Core hands
-	// one to each tool) keeps a single resolution.
 	shellCache *shellCache
 }
 

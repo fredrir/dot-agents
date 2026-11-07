@@ -1,4 +1,3 @@
--- +goose Up
 CREATE TABLE transcripts (
     session_id TEXT    NOT NULL,
     seq        INTEGER NOT NULL,
@@ -13,5 +12,4 @@ CREATE TABLE transcripts (
 
 CREATE INDEX transcripts_team ON transcripts (team_id);
 
--- +goose Down
 DROP TABLE transcripts;

@@ -9,10 +9,8 @@ import (
 	"syscall"
 )
 
-// errNotRegular marks a path whose final target is not a regular file.
 var errNotRegular = errors.New("not a regular file")
 
-// nonRegularError describes why a path cannot be read or replaced as a file.
 type nonRegularError struct {
 	kind string
 }
@@ -21,7 +19,6 @@ func (e *nonRegularError) Error() string { return "not a regular file (" + e.kin
 
 func (e *nonRegularError) Unwrap() error { return errNotRegular }
 
-// fileTooLargeError reports a file above the tool's read limit.
 type fileTooLargeError struct {
 	size int64
 	max  int64
@@ -31,9 +28,6 @@ func (e *fileTooLargeError) Error() string {
 	return fmt.Sprintf("file is %d bytes; limit is %d bytes", e.size, e.max)
 }
 
-// regularFile returns path's metadata after following symlinks. Only regular
-// files are accepted: opening a directory, FIFO, socket or device can block or
-// stream without end, and none of them is meaningful input for a text tool.
 func regularFile(path string) (os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -45,9 +39,6 @@ func regularFile(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// openRegular opens path for reading and checks the opened file again, which
-// narrows the Stat/open race. O_NONBLOCK keeps a FIFO swapped in after the
-// Stat from hanging the open itself; it has no effect on regular files.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -65,9 +56,6 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return file, info, nil
 }
 
-// readRegularFile reads a regular file of at most max bytes. The size check
-// before reading rejects huge files without allocating for them, and the
-// LimitReader bounds the read when the file grows after the check.
 func readRegularFile(path string, max int64) ([]byte, error) {
 	info, err := regularFile(path)
 	if err != nil {

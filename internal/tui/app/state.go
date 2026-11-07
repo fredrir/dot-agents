@@ -7,27 +7,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Mode is the visible execution mode. Phase C wires enforcement in the agent;
-// phase A stores and displays it.
 type Mode string
 
 const (
-	// ModeSmart is the default: it works autonomously inside the workspace and
-	// asks at the boundary, for unparseable bash and for unknown tools.
 	ModeSmart Mode = "smart"
-	// ModeNormal asks for approval before every mutating, delegating or
-	// unclassified tool.
 	ModeNormal Mode = "normal"
-	// ModePlan denies mutations and asks the agent to present a plan.
 	ModePlan Mode = "plan"
-	// ModeAuto allows mutating tools without approval.
 	ModeAuto Mode = "auto"
 )
 
 func (m Mode) String() string { return string(m) }
 
-// Mode reports the current execution mode. A model created without an
-// explicit mode starts in smart, matching the agent and kernel defaults.
 func (m *Model) Mode() Mode {
 	if m.mode == "" {
 		return ModeSmart
@@ -35,7 +25,6 @@ func (m *Model) Mode() Mode {
 	return m.mode
 }
 
-// SetMode changes the execution mode and displays it.
 func (m *Model) SetMode(mode Mode) tea.Cmd { return m.setMode(mode) }
 
 func (m *Model) setMode(mode Mode) tea.Cmd {
@@ -53,9 +42,6 @@ func (m *Model) setMode(mode Mode) tea.Cmd {
 	return notify
 }
 
-// cycleMode walks smart → plan → auto → normal → smart. Smart is the safe
-// default, plan is the hard-stop next to it, auto is the explicit trust
-// shortcut, and normal keeps the old prompt-heavy behavior one step away.
 func (m *Model) cycleMode() tea.Cmd {
 	next := ModeSmart
 	switch m.Mode() {
@@ -71,8 +57,6 @@ func (m *Model) cycleMode() tea.Cmd {
 	return m.setMode(next)
 }
 
-// TimelineEntry is one notable event in the conversation timeline. Phase C
-// replaces the in-memory list with the timeline dialog's data source.
 type TimelineEntry struct {
 	At     time.Time
 	Kind   string
@@ -81,8 +65,6 @@ type TimelineEntry struct {
 	Status string
 }
 
-// recordTimeline appends a timeline entry. Keeping the data here means phase C
-// only has to render it; the recording sites do not change.
 func (m *Model) recordTimeline(kind, agent, text, status string) {
 	entry := TimelineEntry{At: time.Now(), Kind: kind, Agent: agent, Text: text, Status: status}
 	m.timeline = append(m.timeline, entry)
@@ -91,12 +73,10 @@ func (m *Model) recordTimeline(kind, agent, text, status string) {
 	}
 }
 
-// Timeline returns a copy of the recorded timeline.
 func (m *Model) Timeline() []TimelineEntry {
 	return append([]TimelineEntry(nil), m.timeline...)
 }
 
-// Notification describes an event worth surfacing outside the TUI.
 type Notification struct {
 	Kind  string
 	Title string
@@ -105,8 +85,6 @@ type Notification struct {
 
 var notificationHook func(*Model, Notification) tea.Cmd
 
-// registerNotification installs the phase C notification transport. It
-// returns a tea.Cmd so the transport can emit tea.RawMsg escape sequences.
 func registerNotification(fn func(*Model, Notification) tea.Cmd) {
 	if fn == nil {
 		panic("app: registerNotification: nil handler")
@@ -117,9 +95,6 @@ func registerNotification(fn func(*Model, Notification) tea.Cmd) {
 	notificationHook = fn
 }
 
-// notifyEvent lets the phase C notification package observe turn completion.
-// Callers batch the returned command so terminal bells and OSC sequences reach
-// the renderer.
 func (m *Model) notifyEvent(event Notification) tea.Cmd {
 	if notificationHook == nil {
 		return nil
@@ -132,7 +107,6 @@ const (
 	domainRoot    = "lead"
 )
 
-// Recipient reports who the composer sends to: the root agent or a child.
 func (m *Model) Recipient() string {
 	recipient := strings.TrimSpace(m.recipient)
 	if recipient == "" {
@@ -141,8 +115,6 @@ func (m *Model) Recipient() string {
 	return recipient
 }
 
-// SetRecipient switches who new messages go to without changing the viewed
-// transcript, preserving a draft per recipient.
 func (m *Model) SetRecipient(name string) tea.Cmd { return m.switchRecipient(name, false) }
 
 func normalRecipient(name string) string {
@@ -153,8 +125,6 @@ func normalRecipient(name string) string {
 	return name
 }
 
-// switchRecipient saves the current draft, restores the draft of name and,
-// when view is true, shows that agent's transcript.
 func (m *Model) switchRecipient(name string, view bool) tea.Cmd {
 	name = normalRecipient(name)
 	if name == m.Recipient() && (!view || m.viewingAgent(name)) {
@@ -169,7 +139,6 @@ func (m *Model) switchRecipient(name string, view bool) tea.Cmd {
 	return nil
 }
 
-// viewingAgent reports whether the feed on screen belongs to name.
 func (m *Model) viewingAgent(name string) bool {
 	if name == domainRoot {
 		return m.child == nil
@@ -177,16 +146,10 @@ func (m *Model) viewingAgent(name string) bool {
 	return m.child != nil && m.child.name == name
 }
 
-// returnToLead switches both the recipient and the viewed transcript back to
-// the root agent without interrupting any child.
 func (m *Model) returnToLead() tea.Cmd {
 	return m.switchRecipient(domainRoot, true)
 }
 
-// saveDraft stores the composer value for the current recipient, writing the
-// per-recipient draft file as well as the in-memory copy. A prompt-history
-// insertion parks the draft it replaced here: while the composer still holds
-// the inserted prompt unchanged, the old draft stays the saved one.
 func (m *Model) saveDraft() {
 	key, value := m.Recipient(), m.input.Value()
 	if stash := m.historyDraft; stash != nil {
@@ -203,13 +166,10 @@ func (m *Model) saveDraft() {
 	m.persistDraft(key, value)
 }
 
-// restoreDraft loads the draft for name from disk (falling back to memory),
-// replacing the composer contents.
 func (m *Model) restoreDraft(name string) {
 	m.loadRecipientDraft(name)
 }
 
-// Drafts returns a copy of every recipient draft.
 func (m *Model) Drafts() map[string]string {
 	drafts := make(map[string]string, len(m.drafts))
 	for name, draft := range m.drafts {
@@ -218,10 +178,8 @@ func (m *Model) Drafts() map[string]string {
 	return drafts
 }
 
-// Composer is the current composer text, for tests and feature dialogs.
 func (m *Model) Composer() string { return m.input.Value() }
 
-// SetComposer replaces the composer text, for tests and feature dialogs.
 func (m *Model) SetComposer(text string) {
 	if text == "" {
 		m.input.Reset()
@@ -230,8 +188,6 @@ func (m *Model) SetComposer(text string) {
 	m.input.SetValue(text)
 }
 
-// restoreComposer puts text back after a failed send without clobbering newer
-// typing. Existing text keeps its position at the end.
 func (m *Model) restoreComposer(text string) {
 	current := strings.TrimSpace(m.input.Value())
 	switch {
@@ -243,14 +199,11 @@ func (m *Model) restoreComposer(text string) {
 	}
 }
 
-// enqueue records a typed message waiting for the root agent and shows it in the
-// transcript as pending.
 func (m *Model) enqueue(text string) {
 	m.queued = append(m.queued, text)
 	m.feed.Queue(text)
 }
 
-// unqueue drops messages the agent handed back.
 func (m *Model) unqueue(texts []string) {
 	for _, text := range texts {
 		for i, queued := range m.queued {
@@ -263,17 +216,12 @@ func (m *Model) unqueue(texts []string) {
 	m.feed.Unqueue(texts)
 }
 
-// queueEdit pulls the newest queued typed message back into the composer for
-// editing. Phase C replaces the old in-memory-only implementation with one
-// that also removes the message from the live agent queue.
 func (m *Model) queueEdit() tea.Cmd {
 	return m.beginQueueEdit()
 }
 
-// Queue returns a copy of the queued typed messages.
 func (m *Model) Queue() []string { return append([]string(nil), m.queued...) }
 
-// recipientWorking reports whether the recipient has an active turn.
 func (m *Model) recipientWorking() bool {
 	if m.session == nil {
 		return false
@@ -285,7 +233,6 @@ func (m *Model) recipientWorking() bool {
 	return ok && view.Working()
 }
 
-// recipientStatus is the short status shown on the composer top rule.
 func (m *Model) recipientStatus() string {
 	if m.Recipient() == domainRoot {
 		switch {
@@ -310,7 +257,6 @@ func (m *Model) recipientStatus() string {
 	return ""
 }
 
-// interruptRecipient stops only the agent the composer targets.
 func (m *Model) interruptRecipient() tea.Cmd {
 	if m.session == nil {
 		return nil

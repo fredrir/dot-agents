@@ -86,8 +86,6 @@ func (p responsesProvider) input(messages []llm.Message) responses.ResponseInput
 	return items
 }
 
-// responsesUser keeps the string content form for text-only parts, so plain
-// prompts serialize exactly as before; images switch to the input content list.
 func responsesUser(parts []llm.Part) *responses.EasyInputMessageParam {
 	message := &responses.EasyInputMessageParam{
 		Type:    responses.EasyInputMessageTypeMessage,

@@ -19,16 +19,11 @@ import (
 )
 
 const (
-	// probeTimeout bounds a model-list request and the minimal completion Check sends.
 	probeTimeout = 10 * time.Second
-	// probeBodyLimit keeps a misbehaving endpoint from streaming an unbounded body into memory.
 	probeBodyLimit = 4 << 20
-	// errorBodyLimit is how much of a failed response body an error carries.
 	errorBodyLimit = 300
 )
 
-// HTTPError is a non-2xx answer from a provider endpoint. Check uses it to tell "this provider
-// has no model list endpoint" (404/405) apart from authentication and server errors.
 type HTTPError struct {
 	Method     string
 	URL        string
@@ -45,14 +40,6 @@ func (e *HTTPError) Error() string {
 	return message
 }
 
-// Probe lists the models an OpenAI-compatible provider exposes at GET {baseURL}/models.
-//
-// The base URL is used exactly as configured: a trailing slash is tolerated, and an existing
-// /v1 path is preserved rather than added or removed. apiKey is sent as a bearer token when it
-// is not empty; provider.Headers are applied last so a provider can override any header.
-//
-// modelID is optional context for error messages. Listing never depends on it; Check uses the
-// returned ids to decide whether it needs to make a completion request.
 func Probe(ctx context.Context, provider config.Provider, apiKey, modelID string) ([]string, error) {
 	endpoint, err := endpointURL(provider.BaseURL, "models")
 	if err != nil {
@@ -89,12 +76,6 @@ func Probe(ctx context.Context, provider config.Provider, apiKey, modelID string
 	return slices.Compact(ids), nil
 }
 
-// Check verifies that a provider, key and model work together.
-//
-// It first asks the provider for its model list. A listed model is accepted without spending a
-// completion. When the model is not listed, or the provider has no list endpoint (404/405), a
-// one-token, non-streaming request proves the endpoint, auth and model id. All other list
-// failures (for example 401) are reported directly.
 func Check(ctx context.Context, provider config.Provider, apiKey, modelID string) error {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
@@ -111,7 +92,6 @@ func Check(ctx context.Context, provider config.Provider, apiKey, modelID string
 			return nil
 		}
 	case errors.As(err, &failure) && (failure.StatusCode == http.StatusNotFound || failure.StatusCode == http.StatusMethodNotAllowed):
-		// The provider has no model list endpoint; the completion below is the real test.
 	default:
 		return fmt.Errorf("list models: %w", err)
 	}
@@ -121,7 +101,6 @@ func Check(ctx context.Context, provider config.Provider, apiKey, modelID string
 	return nil
 }
 
-// testCompletion sends the smallest sensible non-streaming request for the provider's API.
 func testCompletion(ctx context.Context, provider config.Provider, apiKey, modelID string) error {
 	path := "chat/completions"
 	body := map[string]any{
@@ -226,7 +205,6 @@ func responseError(method, endpoint string, res *http.Response, data []byte) *HT
 	}
 }
 
-// shortBody collapses whitespace and clips a response body for a one-line error.
 func shortBody(data []byte) string {
 	text := strings.Join(strings.Fields(string(data)), " ")
 	runes := []rune(text)

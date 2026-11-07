@@ -22,8 +22,6 @@ import (
 
 const (
 	maxGrepMatches = 200
-	// maxGrepLineRunes bounds one matching line. A grep hit is a pointer, not
-	// the line itself; the model can read the file when it needs more.
 	maxGrepLineRunes = 400
 	maxScanLineSize  = 16 << 20
 )
@@ -79,8 +77,6 @@ func (t grep) Run(ctx context.Context, raw json.RawMessage) Result {
 	return t.result(matches)
 }
 
-// result joins matches under the workspace model-facing cap, so a broad grep
-// spills instead of sending thousands of lines to the model.
 func (t grep) result(matches []string) Result {
 	if len(matches) == 0 {
 		return Result{Text: "no matches", Summary: plural(0, "match", "matches")}

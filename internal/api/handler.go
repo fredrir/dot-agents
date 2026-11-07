@@ -44,10 +44,6 @@ func caller(c *v1.Caller) kernel.Caller {
 	return kernel.Caller{AgentID: c.GetAgentId(), Epoch: c.GetLeaseEpoch(), DialogID: c.GetDialogId()}
 }
 
-// authenticatedCaller resolves the claimed lease. A caller that claims the root
-// agent must also present the root token: the id and epoch are observable and
-// guessable, the token is not. Every RPC that takes a Caller goes through this
-// check, so a member cannot act as root even with a forged caller.
 func (h *Handler) authenticatedCaller(header http.Header, c *v1.Caller) (kernel.Caller, error) {
 	who := caller(c)
 	if h.kernel.IsRootAgent(who.AgentID) && h.rootAuthenticated(header) != nil {
@@ -94,8 +90,6 @@ func (h *Handler) Attach(ctx context.Context, req *connect.Request[v1.AttachRequ
 		Root:      msg.GetRoot() != nil,
 		RootToken: req.Header().Get(kernel.RootTokenHeader),
 	}
-	// Root settings, bridge and launcher fields in the proto are legacy and
-	// intentionally ignored: trusted configuration comes from Kernel.Options.
 	result, err := h.kernel.Attach(ctx, request)
 	if err != nil {
 		return nil, toConnect(err)
@@ -123,8 +117,6 @@ func (h *Handler) Subscribe(ctx context.Context, req *connect.Request[v1.Subscri
 	if err != nil {
 		return toConnect(err)
 	}
-	// Team-wide events expose every agent id. Only the token-authenticated
-	// root may see them, so a member cannot learn an id to impersonate.
 	team := req.Msg.GetTeam()
 	if team && h.rootAuthenticated(req.Header()) != nil {
 		return toConnect(domain.Errorf(domain.CodeUnauthorized, "team events require the root token"))
@@ -318,8 +310,6 @@ func (h *Handler) Snapshot(ctx context.Context, req *connect.Request[v1.Snapshot
 	if err != nil {
 		return nil, toConnect(err)
 	}
-	// Agent ids are lease identifiers. Only the root may learn them; members
-	// address each other by name, so a redacted view is still useful.
 	if h.rootAuthenticated(req.Header()) != nil {
 		for i := range views {
 			views[i].ID = ""
@@ -328,9 +318,6 @@ func (h *Handler) Snapshot(ctx context.Context, req *connect.Request[v1.Snapshot
 	return connect.NewResponse(&v1.SnapshotResponse{Agents: agentViews(views)}), nil
 }
 
-// rootAuthenticated reports whether the request carries the kernel's root
-// token. The token is the only proof of root that does not depend on state a
-// member could observe.
 func (h *Handler) rootAuthenticated(header http.Header) error {
 	return h.kernel.AuthorizeRootToken(header.Get(kernel.RootTokenHeader))
 }

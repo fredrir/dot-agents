@@ -21,10 +21,6 @@ const (
 
 var apis = []string{APIResponses, APICompletions}
 
-// utf8BOM is the byte order mark some editors (and Windows tools) write at the
-// start of a file. JSON does not allow it, so it is stripped before decoding,
-// matching the Lua loader. A UTF-16 BOM is left alone: the decode error names
-// the file and the offending byte far better than a guessed re-encoding.
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 type File struct {
@@ -151,7 +147,6 @@ func (p Provider) validate(name string) []error {
 	return problems
 }
 
-// Lookup resolves a "provider/model" reference; model ids may contain slashes.
 func (f File) Lookup(ref string) (Provider, Model, error) {
 	name, id, ok := strings.Cut(ref, "/")
 	if !ok || id == "" {

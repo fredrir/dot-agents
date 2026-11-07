@@ -32,37 +32,20 @@ type Context struct {
 	Frame    int
 	Now      time.Time
 
-	// Compact selects the compact display mode: blocks drop their separating
-	// gap lines and tool previews shrink to the compact size. State (running,
-	// failed, interrupted) is never hidden by compact mode.
 	Compact bool
-	// Highlight, when set, wraps one rendered line of a block for transcript
-	// search. The viewport applies it after rendering, to the rendered line
-	// with its ANSI styling intact (callbacks strip for matching and splice
-	// styles back in). block is the block being drawn and line is the
-	// zero-based index of the line inside that block's Render result; gap
-	// separator rows are not passed. The returned string replaces the line.
 	Highlight func(block Block, line int, text string) string
-	// Accessible selects the linear screen-reader presentation: explicit role
-	// labels instead of bars/glyphs and static text instead of spinners.
 	Accessible bool
 }
 
 type Block interface {
 	Render(c Context) []string
 	Version() uint64
-	// Animated blocks re-render every frame, for spinners and throttled streaming.
 	Animated() bool
-	// Compact blocks sit flush against neighbouring compact blocks.
 	Compact() bool
 }
 
-// plainTheme backs a zero-value Context. Its zero lipgloss styles render
-// unstyled text, so blocks stay width-safe without a caller-supplied theme.
 var plainTheme = &theme.Theme{}
 
-// themeOrDefault returns the context theme, substituting a plain one for a
-// zero-value Context so Render never dereferences a nil theme.
 func (c Context) themeOrDefault() *theme.Theme {
 	if c.Theme != nil {
 		return c.Theme
@@ -70,8 +53,6 @@ func (c Context) themeOrDefault() *theme.Theme {
 	return plainTheme
 }
 
-// renderMarkdown renders committed Markdown, falling back to plain wrapping
-// when the caller supplied no renderer (a zero-value Context).
 func (c Context) renderMarkdown(text string, width int) []string {
 	if c.Markdown == nil {
 		return wrap(text, width)
@@ -79,7 +60,6 @@ func (c Context) renderMarkdown(text string, width int) []string {
 	return c.Markdown.Render(text, width)
 }
 
-// renderStreamingMarkdown is renderMarkdown for a still-growing message.
 func (c Context) renderStreamingMarkdown(text string, width int) []string {
 	if c.Markdown == nil {
 		return wrap(text, width)
@@ -96,15 +76,8 @@ type versioned struct{ version uint64 }
 func (v *versioned) Version() uint64 { return v.version }
 func (v *versioned) bump()           { v.version++ }
 
-// sanitizeText removes terminal escape sequences from multi-line text while
-// preserving every newline. textsafe.Sanitize consumes a malformed string
-// sequence to the end of its input, so a truncated OSC/DCS in one line would
-// otherwise swallow the following lines; sanitizing line by line keeps the
-// line count stable, and the introducer is gone before the next line.
 func sanitizeText(text string) string { return sanitizeLinesWith(text, textsafe.Sanitize) }
 
-// sanitizeDisplayText is sanitizeText for human-facing text: it also drops
-// dangerous Unicode format controls (bidi overrides, zero-width spaces).
 func sanitizeDisplayText(text string) string { return sanitizeLinesWith(text, textsafe.Display) }
 
 func sanitizeLinesWith(text string, clean func(string) string) string {
@@ -157,14 +130,10 @@ func flip(override **bool, global bool) {
 	*override = &next
 }
 
-// Attachment is a non-text piece of a user message. URL carries the actual
-// image/file reference (an https URL or a data URL); it is for the app to use
-// and is never printed in the transcript.
 type Attachment struct {
 	Name     string
 	MIMEType string
 	URL      string
-	// Size is the decoded size in bytes when known (approximate for data URLs).
 	Size    int64
 	IsImage bool
 }
@@ -204,8 +173,6 @@ func (b *User) Render(c Context) []string {
 		return append(lines, b.attachmentLines(c, width)...)
 	}
 	width := max(c.Width-2, 1)
-	// Keep the historical single bar line for an empty message with no
-	// attachments; an attachment-only message renders just its chips.
 	if body != "" || len(b.Attachments) == 0 {
 		for _, line := range wrap(body, width) {
 			lines = append(lines, bar.Render(userBar)+text.Render(line))
@@ -214,8 +181,6 @@ func (b *User) Render(c Context) []string {
 	return append(lines, b.attachmentLines(c, width)...)
 }
 
-// attachmentLines renders compact, dimmed chips after the message text.
-// Image data URLs never reach the transcript: only the name is shown.
 func (b *User) attachmentLines(c Context, width int) []string {
 	t := c.themeOrDefault()
 	bar := t.Bar
@@ -278,9 +243,6 @@ func (b *Prose) Append(delta string) {
 }
 
 func (b *Prose) Render(c Context) []string {
-	// No new delta and no width change: reuse the last render even when the
-	// throttle window has elapsed. The viewport asks animated blocks to draw
-	// every frame, but prose only changes when a delta arrives.
 	if b.renderedSet && b.markdown == c.Markdown && b.width == c.Width &&
 		b.renderedVersion == b.version && b.renderedStreaming == b.Streaming &&
 		b.renderedAccessible == c.Accessible {
@@ -289,9 +251,6 @@ func (b *Prose) Render(c Context) []string {
 	if b.Streaming && b.renderedSet && b.width == c.Width && c.Now.Sub(b.at) < streamThrottle {
 		return b.rendered
 	}
-	// Source text is model-controlled: strip terminal escapes (and Unicode
-	// format controls) before Markdown sees it. Sanitizing happens only on a
-	// cache miss, so repeated frames and resizes stay cheap.
 	text := sanitizeDisplayText(b.Text)
 	renderWidth := c.Width
 	if c.Accessible {
@@ -299,8 +258,6 @@ func (b *Prose) Render(c Context) []string {
 	}
 	var lines []string
 	if b.Streaming {
-		// Growing messages use the fast path; the committed render below is
-		// what gives the final message complete glamour formatting.
 		lines = c.renderStreamingMarkdown(text, renderWidth)
 	} else {
 		lines = c.renderMarkdown(text, renderWidth)
@@ -328,8 +285,6 @@ type Thinking struct {
 	Took      time.Duration
 	Open      *bool
 
-	// cleanText caches the sanitized body for the current version so an
-	// animated thinking block does not rescan the whole text every frame.
 	cleanText    string
 	cleanVersion uint64
 	cleanLen     int
@@ -388,9 +343,6 @@ func (b *Thinking) Render(c Context) []string {
 	return append([]string{header}, body...)
 }
 
-// sanitizedText returns the thinking body without terminal escape sequences.
-// The cache is keyed by version, so streaming frames reuse one sanitize pass
-// per delta while the text keeps growing.
 func (b *Thinking) sanitizedText() string {
 	if b.cleanSet && b.cleanVersion == b.Version() && b.cleanLen == len(b.Text) {
 		return b.cleanText

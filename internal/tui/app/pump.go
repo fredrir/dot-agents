@@ -6,7 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// pump buffers events from background goroutines without ever blocking them, handing batches to the UI.
 type pump[T any] struct {
 	mu     sync.Mutex
 	items  []T

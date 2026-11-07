@@ -179,7 +179,6 @@ func toolNames(raw json.RawMessage) []string {
 	return names
 }
 
-// Rows scales character counts to the provider-reported input tokens when known, else estimates them.
 func Rows(breakdown Breakdown, inputTokens int64) []Row {
 	rows := make([]Row, 0, len(breakdown.Categories))
 	for _, category := range breakdown.Categories {

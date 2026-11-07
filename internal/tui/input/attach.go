@@ -21,9 +21,6 @@ const (
 	attachmentNameRunes    = 64
 )
 
-// Attachment is a file staged with the prompt. Preview holds a short text
-// snippet for text-like files; images use the MIME type and the "image" chip
-// label instead.
 type Attachment struct {
 	Path    string
 	Name    string
@@ -32,9 +29,6 @@ type Attachment struct {
 	Preview string
 }
 
-// AddAttachment stages path. Only regular files are accepted; duplicates
-// (including hard links and symlinks to the same file) are ignored. Large
-// files are read for at most a small preview prefix.
 func (m *Model) AddAttachment(path string) error {
 	clean, info, head, err := inspectAttachment(path)
 	if err != nil {
@@ -57,23 +51,17 @@ func (m *Model) AddAttachment(path string) error {
 	return nil
 }
 
-// sameAttachment reports whether path names the same file as info. It lets
-// hard links and differently spelled symlink paths dedupe by identity instead
-// of by string equality.
 func sameAttachment(path string, info os.FileInfo) bool {
 	other, err := os.Stat(path)
 	return err == nil && os.SameFile(other, info)
 }
 
-// Attachments returns a copy of the staged files.
 func (m *Model) Attachments() []Attachment {
 	out := make([]Attachment, len(m.attachments))
 	copy(out, m.attachments)
 	return out
 }
 
-// RemoveAttachment drops the attachment at index. Out-of-range indexes are a
-// no-op.
 func (m *Model) RemoveAttachment(index int) {
 	if index < 0 || index >= len(m.attachments) {
 		return
@@ -81,10 +69,8 @@ func (m *Model) RemoveAttachment(index int) {
 	m.attachments = append(m.attachments[:index], m.attachments[index+1:]...)
 }
 
-// ClearAttachments drops every staged file without touching the text value.
 func (m *Model) ClearAttachments() { m.attachments = nil }
 
-// attachmentLines lays out compact chips above the text, wrapping to width.
 func (m *Model) attachmentLines(width int) []string {
 	if len(m.attachments) == 0 {
 		return nil
@@ -121,11 +107,6 @@ func (m *Model) attachmentLines(width int) []string {
 	return lines
 }
 
-// inspectAttachment validates path and reads a bounded preview. Non-regular
-// files (directories, FIFOs, sockets, devices) are rejected from Stat before
-// any open, so /dev/null and a writer-less FIFO can never block or be staged.
-// The opened file is checked again to narrow the Stat/open race, and
-// O_NONBLOCK keeps a quickly swapped FIFO from hanging the open itself.
 func inspectAttachment(path string) (string, os.FileInfo, []byte, error) {
 	expanded, err := paths.ExpandHome(path)
 	if err != nil {
@@ -174,10 +155,6 @@ func nonRegularAttachmentError(path string, info os.FileInfo) error {
 	return fmt.Errorf("input: attachment %q %s", path, kind)
 }
 
-// sanitizeAttachmentName makes a display name safe for a single rendered row:
-// ANSI escapes are stripped, control characters (newline, tab, ESC) become a
-// single space, runs of whitespace collapse, and the result is truncated. This
-// keeps View line count, Height and Cursor offsets in agreement.
 func sanitizeAttachmentName(name string) string {
 	name = xansi.Strip(name)
 	var b strings.Builder
@@ -228,7 +205,6 @@ func isImageFile(path string) bool {
 	return false
 }
 
-// textPreview keeps the first printable line-ish snippet of head.
 func textPreview(head []byte) string {
 	if len(head) == 0 {
 		return ""
@@ -244,7 +220,6 @@ func textPreview(head []byte) string {
 				lastSpace = true
 			}
 		case unicode.IsControl(r):
-			// skip
 		case unicode.IsSpace(r):
 			if !lastSpace {
 				b.WriteByte(' ')

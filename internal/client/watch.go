@@ -14,7 +14,6 @@ import (
 
 type opener func(ctx context.Context) (*connect.ServerStreamForClient[v1.SubscribeResponse], error)
 
-// watch keeps one subscription open and turns every inbox event into a wakeup; each (re)subscribe also wakes.
 type watch struct {
 	once   sync.Once
 	signal chan struct{}
@@ -64,8 +63,6 @@ func (w *watch) run(ctx context.Context, open opener) {
 		stream, err := open(ctx)
 		if err == nil {
 			for stream.Receive() {
-				// A delivered event proves the subscription works; the next
-				// failure starts a fresh backoff.
 				unavailable = 0
 				w.notify()
 			}

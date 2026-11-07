@@ -34,7 +34,6 @@ type messagePart struct {
 	Text string `json:"text"`
 }
 
-// text returns the message's prose, excluding thinking, tool calls and results.
 func (m messageHeader) text() string {
 	if len(m.Parts) == 0 {
 		return ""
@@ -52,8 +51,6 @@ func (m messageHeader) text() string {
 	return strings.Join(texts, "\n")
 }
 
-// human reports whether the user-role message is something the human typed or
-// attached, rather than an identity prompt, task, notice or other delivery.
 func (m messageHeader) human() bool {
 	return m.Role == "user" && (m.Origin == "" || m.Origin == "user")
 }
@@ -64,8 +61,6 @@ type transcriptMetadata struct {
 	assistantSummary string
 }
 
-// AppendTranscript stores opaque messages for a native session; the kernel reads
-// their role, origin and prose to name and preview the conversation.
 func (k *Kernel) AppendTranscript(ctx context.Context, caller Caller, session string, messages []json.RawMessage) (int64, error) {
 	session = strings.TrimSpace(session)
 	if session == "" {
@@ -106,9 +101,6 @@ func (k *Kernel) AppendTranscript(ctx context.Context, caller Caller, session st
 	return last, err
 }
 
-// metadataOfTranscript derives the name and preview candidates from the first
-// human opener and the first assistant prose in one append batch. Only the root
-// session describes the conversation; child sessions share the team row.
 func (k *Kernel) metadataOfTranscript(session string, messages []messageHeader) transcriptMetadata {
 	if session != k.team {
 		return transcriptMetadata{}
@@ -130,9 +122,6 @@ func (k *Kernel) metadataOfTranscript(session string, messages []messageHeader) 
 	return metadata
 }
 
-// recordTranscriptMetadata fills the conversation name and preview without ever
-// overwriting a manual name. The opener preview is later promoted to the first
-// assistant reply; a preview the user changed no longer matches that opener.
 func (k *Kernel) recordTranscriptMetadata(ctx context.Context, q *storedb.Queries, metadata transcriptMetadata) error {
 	if metadata.name != "" {
 		if err := q.SetTeamNameIfEmpty(ctx, storedb.SetTeamNameIfEmptyParams{ID: k.team, Name: metadata.name}); err != nil {
@@ -163,7 +152,6 @@ func (k *Kernel) recordTranscriptMetadata(ctx context.Context, q *storedb.Querie
 	return nil
 }
 
-// firstHumanText returns the opener the human wrote, or "" before they write one.
 func (k *Kernel) firstHumanText(ctx context.Context, q *storedb.Queries) (string, error) {
 	body, err := q.FirstHumanMessage(ctx, storedb.FirstHumanMessageParams{SessionID: k.team, TeamID: k.team})
 	if store.NotFound(err) {
@@ -174,14 +162,11 @@ func (k *Kernel) firstHumanText(ctx context.Context, q *storedb.Queries) (string
 	}
 	var message messageHeader
 	if err := json.Unmarshal([]byte(body), &message); err != nil {
-		// A body written by an older build is not a reason to fail naming.
 		return "", nil //nolint:nilerr // unparseable opener means no opener
 	}
 	return message.text(), nil
 }
 
-// backfillTranscriptMetadata names conversations that predate automatic naming.
-// It only fills empty fields, so manual names and previews always win.
 func (k *Kernel) backfillTranscriptMetadata(ctx context.Context, q *storedb.Queries) error {
 	team, err := q.GetTeam(ctx, k.team)
 	if err != nil {
@@ -225,8 +210,6 @@ var (
 	}
 )
 
-// sessionName is a concise one-line title: the first meaningful line, without
-// markdown or code fences, collapsed and capped at a word boundary.
 func sessionName(text string) string {
 	for _, line := range strings.Split(plainMarkdown(text), "\n") {
 		line = collapseSpaces(line)
@@ -238,7 +221,6 @@ func sessionName(text string) string {
 	return untitledSession
 }
 
-// sessionSummary is a single-line preview capped at a word boundary.
 func sessionSummary(text string) string {
 	return truncateAtWord(collapseSpaces(plainMarkdown(text)), sessionSummaryLimit)
 }
@@ -309,10 +291,6 @@ func (k *Kernel) ReadTranscript(ctx context.Context, caller Caller, session stri
 	return entries, err
 }
 
-// authorizeTranscript binds each session to an owner. The root may see every
-// session in its team. A child may use only the session recorded on its own
-// agent row, plus brand-new unowned sessions created by an empty fork snapshot.
-// Appending to another agent's session, above all the root's, is rejected.
 func (k *Kernel) authorizeTranscript(ctx context.Context, q *storedb.Queries, caller Caller, session string, write bool) error {
 	if err := k.ownSession(ctx, q, session); err != nil {
 		return err
@@ -333,8 +311,6 @@ func (k *Kernel) authorizeTranscript(ctx context.Context, q *storedb.Queries, ca
 	if !write {
 		return domain.Errorf(domain.CodeUnauthorized, "session %s belongs to another agent", session)
 	}
-	// subagent_fork writes its snapshot into a new, not-yet-owned session. It
-	// becomes owned when delegate inserts the child row pointing at it.
 	rows, err := q.ListAgents(ctx, k.team)
 	if err != nil {
 		return fmt.Errorf("list agents: %w", err)

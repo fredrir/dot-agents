@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// socketOwner names the per-user short socket directory. Windows has no
-// numeric uid and its %TEMP% is already per-user, but keeping the account name
-// separates users who share a TEMP.
 func socketOwner() string {
 	name := strings.Map(func(r rune) rune {
 		switch r {

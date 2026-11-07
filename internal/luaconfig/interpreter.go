@@ -11,18 +11,12 @@ import (
 	"time"
 )
 
-// envInterpreter lets users pin the interpreter. When set, no fallback is tried.
 const envInterpreter = "DOT_AGENTS_LUA"
 
 var lua55Pattern = regexp.MustCompile(`(?m)\bLua 5\.5(?:\.\d+)?\b`)
 
 var interpreterCandidates = []string{"lua5.5", "lua5.5.1", "lua5.5.0", "lua55", "lua"}
 
-// Interpreter returns the Lua 5.5 executable Load will use.
-//
-// The search order is lua5.5, lua5.5.1, lua5.5.0, lua55 and lua on PATH. Each
-// candidate must report Lua 5.5.x from -v. DOT_AGENTS_LUA overrides the search
-// and is validated the same way; when it is set, no fallback is attempted.
 func Interpreter() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -63,8 +57,6 @@ func discover(ctx context.Context) (string, error) {
 		target, envInterpreter, strings.Join(tried, ", "))
 }
 
-// interpreterVersion runs path -v and checks the banner reports Lua 5.5. An
-// error means the executable is unusable or is not Lua 5.5.
 func interpreterVersion(ctx context.Context, path string) error {
 	cmd := exec.CommandContext(ctx, path, "-E", "-v")
 	cmd.WaitDelay = 250 * time.Millisecond
@@ -76,7 +68,6 @@ func interpreterVersion(ctx context.Context, path string) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("version check timed out")
 	}
-	// Lua prints -v on stderr, but some builds or wrappers use stdout.
 	out := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
 	if err != nil {
 		if out == "" {

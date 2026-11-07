@@ -61,7 +61,6 @@ func (r roster) named(name string) (client.AgentView, bool) {
 	return client.AgentView{}, false
 }
 
-// childView shows a subagent's persisted transcript, refreshed incrementally as the kernel reports changes.
 type childView struct {
 	name    string
 	feed    *transcript.Feed
@@ -88,7 +87,6 @@ func (m *Model) onTeam(updates []client.TeamUpdate) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	}
-	// A child that just stopped working can receive the prompts held for it.
 	if cmd := m.flushIdleChildQueues(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
@@ -156,23 +154,18 @@ func (m *Model) childAgent() (client.AgentView, bool) {
 	return m.agents.named(m.child.name)
 }
 
-// sendMsg reports the outcome of a message to a child agent.
 type sendMsg struct {
 	gen       int
 	recipient string
 	text      string
-	// composer is the text to restore on failure (without the attachment
-	// metadata note that is sent to the child).
 	composer string
 	err      error
 }
 
-// sendTo sends text to a child agent without blocking the UI.
 func (m *Model) sendTo(name, text string) tea.Cmd {
 	return m.sendToComposer(name, text, text)
 }
 
-// onSend restores the composer and adds a retry issue when a child send fails.
 func (m *Model) onSend(msg sendMsg) tea.Cmd {
 	if msg.gen != m.gen {
 		return nil

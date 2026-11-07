@@ -10,25 +10,12 @@ import (
 )
 
 const (
-	// completionScanLimit bounds how many directory entries are cached for one
-	// directory. Larger directories are streamed on demand by match, so the
-	// cap only bounds memory and first-read work: it never hides a match late
-	// in a huge directory.
 	completionScanLimit = 512
-	// completionReadBatch is how many entries one ReadDir call pulls. Filtering
-	// happens batch by batch, so a huge directory is never materialized at
-	// once.
 	completionReadBatch = 128
-	// completionCacheTTL is how long a directory listing is served from memory
-	// before it is read again.
 	completionCacheTTL = 2 * time.Second
-	// completionCacheDirs bounds how many directory listings are kept.
 	completionCacheDirs = 16
 )
 
-// cachedEntry is one directory entry in compact form. Symlinks are classified
-// lazily: only a link whose name matches the typed prefix is ever stat'ed, and
-// its kind is remembered for the life of the cache entry.
 type cachedEntry struct {
 	name      string
 	isDir     bool
@@ -36,7 +23,6 @@ type cachedEntry struct {
 	resolved  bool
 }
 
-// dir reports whether the entry is a directory. It resolves symlinks once.
 func (e *cachedEntry) dir(parent string) bool {
 	if e.isDir || !e.isSymlink {
 		return e.isDir
@@ -49,8 +35,6 @@ func (e *cachedEntry) dir(parent string) bool {
 	return e.isDir
 }
 
-// matches reports whether the entry is offered for base. Hidden entries are
-// only offered when the basename itself starts with a dot.
 func (e *cachedEntry) matches(base string, showHidden bool) bool {
 	if !showHidden && strings.HasPrefix(e.name, ".") {
 		return false
@@ -58,23 +42,14 @@ func (e *cachedEntry) matches(base string, showHidden bool) bool {
 	return strings.HasPrefix(e.name, base)
 }
 
-// cachedDir is a cached directory prefix, the number of raw entries consumed
-// to build it and the error of a failed read. Errors are cached for one TTL so
-// a permission problem is not retried on every keystroke.
 type cachedDir struct {
 	entries []cachedEntry
-	// scanned is the number of raw directory entries consumed while building
-	// entries. It is where an on-demand tail scan resumes.
 	scanned int
-	// complete reports that entries covers the whole directory, so no tail
-	// scan is needed.
 	complete bool
 	err      error
 	fetched  time.Time
 }
 
-// completionMemo remembers the last completion query. Cursor movement, hint
-// rendering and repeated cycling therefore scan nothing at all.
 type completionMemo struct {
 	valid    bool
 	at       time.Time
@@ -84,9 +59,6 @@ type completionMemo struct {
 	pathLike bool
 }
 
-// dirCache is the bounded TTL cache behind path completion. It is owned by one
-// Model; the composer is single-goroutine, and copies of Model share the same
-// cache.
 type dirCache struct {
 	now   func() time.Time
 	ttl   time.Duration
@@ -103,11 +75,6 @@ func newDirCache() *dirCache {
 	}
 }
 
-// match returns up to limit entries in dir whose names start with base. Hidden
-// names are included when showHidden. Entries are read in batches and filtered
-// while scanning: the cached prefix answers most queries, and a directory
-// larger than completionScanLimit is streamed on demand so a match late in it
-// is still found. The scan stops once limit matches were collected.
 func (c *dirCache) match(dir, base string, showHidden bool, limit int) ([]*cachedEntry, error) {
 	cached, ok := c.get(dir)
 	if !ok {
@@ -147,7 +114,6 @@ func (c *dirCache) match(dir, base string, showHidden bool, limit int) ([]*cache
 	return matched, nil
 }
 
-// load reads the cached prefix of dir and records where a tail scan resumes.
 func (c *dirCache) load(dir string) *cachedDir {
 	cached := &cachedDir{fetched: c.now()}
 	file, err := os.Open(dir)
@@ -181,9 +147,6 @@ func (c *dirCache) load(dir string) *cachedDir {
 	return cached
 }
 
-// scanDirTail filters the part of a directory after skip, appending matches
-// until limit is reached. It is the uncached tail of a directory larger than
-// completionScanLimit.
 func scanDirTail(file *os.File, skip int, base string, showHidden bool, matched []*cachedEntry, limit int) ([]*cachedEntry, error) {
 	for len(matched) < limit {
 		batch, readErr := file.ReadDir(completionReadBatch)
@@ -231,7 +194,6 @@ func newCachedEntry(entry os.DirEntry) cachedEntry {
 	}
 }
 
-// memoize returns the memoized result for one token, if it is still fresh.
 func (c *dirCache) memoize(cwd, token string) (matches []Completion, pathLike, hit bool) {
 	last := &c.last
 	if !last.valid || last.cwd != cwd || last.token != token {
@@ -243,7 +205,6 @@ func (c *dirCache) memoize(cwd, token string) (matches []Completion, pathLike, h
 	return last.matches, last.pathLike, true
 }
 
-// remember stores one query result. matches is treated as immutable.
 func (c *dirCache) remember(cwd, token string, matches []Completion, pathLike bool) {
 	c.last = completionMemo{
 		valid:    true,
@@ -255,8 +216,6 @@ func (c *dirCache) remember(cwd, token string, matches []Completion, pathLike bo
 	}
 }
 
-// clear drops every listing and the memoized query. SetCwd calls it so callers
-// can force a refresh by setting the same directory again.
 func (c *dirCache) clear() {
 	c.dirs = make(map[string]*cachedDir, completionCacheDirs)
 	c.order = nil

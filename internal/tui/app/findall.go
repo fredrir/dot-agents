@@ -1,13 +1,5 @@
 package app
 
-// Global transcript search (/find). The search itself is the store's FTS5 API;
-// this dialog only owns the query, filters and result list. Every store call
-// runs inside a tea.Cmd, and results carry a generation token so a slow query
-// can never replace a newer one.
-//
-// The modal never touches the composer. Closing it returns focus (and the
-// cursor) to the composer with its draft intact.
-
 import (
 	"context"
 	"errors"
@@ -32,13 +24,10 @@ const (
 	findAllPageSize   = 50
 	findAllDebounce   = 80 * time.Millisecond
 	findAllOpenEvent  = "findall-open"
-	findAllQueryWidth = 2 // "› "
+	findAllQueryWidth = 2
 	findAllDot        = ", "
 )
 
-// findAllTarget is what Enter opens. It carries both the conversation and the
-// best transcript row so a future seq-aware viewport can jump exactly; this
-// build can only reveal the matching text in the current root session.
 type findAllTarget struct {
 	TeamID     string
 	SessionID  string
@@ -54,9 +43,6 @@ type findAllAgentOption struct {
 	Label string
 }
 
-// findAllFilters are pushed to the store where the API supports them. The
-// grouped conversation view has no agent/role/session parameters, so those
-// filters are reset when it is active.
 type findAllFilters struct {
 	currentProject bool
 	agent          string
@@ -104,8 +90,6 @@ type findAllModal struct {
 	filters findAllFilters
 	grouped bool
 
-	// agents learns agent ids/labels from completed searches so the agent
-	// filter can offer exact store values without a global agent query.
 	agents []findAllAgentOption
 
 	gen      int
@@ -195,7 +179,6 @@ func (m *Model) openFindAll() tea.Cmd {
 	return m.pushModal(find)
 }
 
-// Handle owns every key, paste and mouse event while the dialog is focused.
 func (f *findAllModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -226,7 +209,7 @@ const (
 
 func (f *findAllModal) focusCount() int {
 	if f.grouped {
-		return 2 // query and project; SearchSessions has no other filters
+		return 2
 	}
 	return 5
 }
@@ -372,7 +355,6 @@ func (f *findAllModal) deleteWord() {
 	f.caret = start
 }
 
-// findAllInputText removes terminal escapes and keeps the query on one line.
 func findAllInputText(text string) string {
 	text = textsafe.Display(text)
 	text = strings.ReplaceAll(text, "\r", " ")
@@ -381,9 +363,6 @@ func findAllInputText(text string) string {
 	return text
 }
 
-// refresh invalidates older results and schedules a debounced search. Page and
-// filter changes reset the page; typing does too, so a new query starts at the
-// best-ranked hits.
 func (f *findAllModal) refresh(reset bool) tea.Cmd {
 	f.gen++
 	if reset {
@@ -403,8 +382,6 @@ func (f *findAllModal) refresh(reset bool) tea.Cmd {
 	})
 }
 
-// immediate runs a search now, for paging and retry. It still increments the
-// generation so any in-flight debounce or result is discarded.
 func (f *findAllModal) immediate() tea.Cmd {
 	f.gen++
 	f.err = nil
@@ -698,8 +675,6 @@ func (f *findAllModal) selectedTarget() (findAllTarget, bool) {
 	}, true
 }
 
-// findAllSearch executes one search. It is always called from a tea.Cmd; no
-// store access happens in Update, Handle or Render.
 func (m *Model) findAllSearch(f *findAllModal, gen int) tea.Cmd {
 	db, ctx := m.store(), m.ctx
 	query := strings.TrimSpace(f.query)
@@ -775,8 +750,6 @@ func (m *Model) findAllConversations(db *store.Store, ctx context.Context, f *fi
 	}
 }
 
-// findAllMessageResults resolves the project, session and agent names for one
-// page of hits. Metadata failures degrade to short ids; they never hide hits.
 func findAllMessageResults(db *store.Store, ctx context.Context, f *findAllModal, gen int,
 	offset int, hits []store.SearchHit, total int,
 ) tea.Msg {
@@ -895,22 +868,18 @@ func findAllShortID(id string) string {
 		return string(runes[:8])
 	}
 	if id == "" {
-		return "—"
+		return ""
 	}
 	return id
 }
 
 func findAllTime(ms int64) string {
 	if ms <= 0 {
-		return "—"
+		return ""
 	}
 	return time.UnixMilli(ms).Format("01-02 15:04")
 }
 
-// findAllOpen opens the hit's conversation, or reveals the matching text in
-// the current root transcript. A transcript seq cannot be mapped to a feed
-// block yet, so the current-session path is an honest text search, not a seq
-// jump.
 func (m *Model) findAllOpen(event overlay.Event) tea.Cmd {
 	target, ok := event.Data.(findAllTarget)
 	if !ok {
@@ -1133,7 +1102,7 @@ func (f *findAllModal) conversationLines(t *theme.Theme, width int, hit findAllC
 		metaStyle, snippetStyle = t.Text, t.Muted
 	}
 	jump := findAllShortID(hit.BestSession)
-	if jump == "—" {
+	if jump == "" {
 		jump = findAllShortID(hit.TeamID)
 	}
 	meta := findAllTime(hit.UpdatedAt) + " " + findAllCell(hit.Project) + findAllDot +
@@ -1152,14 +1121,11 @@ func (f *findAllModal) conversationLines(t *theme.Theme, width int, hit findAllC
 func findAllCell(text string) string {
 	text = textsafe.OneLine(text)
 	if text == "" {
-		return "—"
+		return ""
 	}
 	return text
 }
 
-// findAllStyledSnippet turns store highlight markers into the warning style.
-// Markers are protected before textsafe.OneLine because it would drop the
-// control characters they are made of.
 func findAllStyledSnippet(snippet string, t *theme.Theme) string {
 	const openMarker, closeMarker = "\uE000", "\uE001"
 	const openRune, closeRune = '\uE000', '\uE001'

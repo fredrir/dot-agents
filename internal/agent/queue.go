@@ -7,17 +7,12 @@ import (
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
-// Queued returns a snapshot of the messages waiting for the current or next
-// turn. Inbox notices and other non-typed messages are included.
 func (a *Agent) Queued() []llm.Message {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return cloneMessages(a.queue)
 }
 
-// UpdateQueued replaces the text of a queued user message, keeping its origin,
-// sender and time. Only OriginTyped messages can be edited; the queue is not
-// woken because the message will be picked up by the next step anyway.
 func (a *Agent) UpdateQueued(index int, text string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -31,7 +26,6 @@ func (a *Agent) UpdateQueued(index int, text string) error {
 	return nil
 }
 
-// RemoveQueued removes and returns one queued message, typed or not.
 func (a *Agent) RemoveQueued(index int) (llm.Message, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -43,9 +37,6 @@ func (a *Agent) RemoveQueued(index int) (llm.Message, error) {
 	return message, nil
 }
 
-// ClearQueued drops every queued message and returns the user-typed ones so the
-// app can restore them as drafts. Inbox notices are dropped without being
-// returned; the turn that was going to consume them is still running.
 func (a *Agent) ClearQueued() []llm.Message {
 	a.mu.Lock()
 	defer a.mu.Unlock()

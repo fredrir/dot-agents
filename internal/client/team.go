@@ -32,13 +32,11 @@ func (v AgentView) Working() bool {
 	return v.Status == "queued" || v.Status == "starting" || v.Status == "running"
 }
 
-// TeamUpdate replaces every known agent when Reset is set, otherwise it updates the listed ones.
 type TeamUpdate struct {
 	Reset  bool
 	Agents []AgentView
 }
 
-// WatchTeam streams team updates to fn until ctx ends, resubscribing after transient failures.
 func (m *Member) WatchTeam(ctx context.Context, fn func(TeamUpdate)) {
 	attempt := 0
 	for ctx.Err() == nil {
@@ -49,7 +47,6 @@ func (m *Member) WatchTeam(ctx context.Context, fn func(TeamUpdate)) {
 		stream, err := m.rpc.Subscribe(ctx, request)
 		if err == nil {
 			for stream.Receive() {
-				// Receiving a message resets the backoff for the next failure.
 				attempt = 0
 				msg := stream.Msg()
 				switch {
@@ -65,8 +62,6 @@ func (m *Member) WatchTeam(ctx context.Context, fn func(TeamUpdate)) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Only connection failures back off exponentially; a clean end or an
-		// application error retries at the minimum delay.
 		if connect.CodeOf(err) == connect.CodeUnavailable {
 			attempt++
 		} else {

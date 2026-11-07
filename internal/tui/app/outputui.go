@@ -1,12 +1,5 @@
 package app
 
-// Tool output viewer (phase B1).
-//
-// ctrl+x and /output open the full-screen viewer for the selected tool block,
-// falling back to the newest tool with captured output. The viewer itself owns
-// scrolling, its own search, copy and close; the shell only picks the block and
-// pushes the modal.
-
 import (
 	"strings"
 
@@ -18,7 +11,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// b1OpenOutput opens the output viewer for the selected or newest viewable tool.
 func (m *Model) b1OpenOutput() tea.Cmd {
 	if m.modal() != nil {
 		return nil

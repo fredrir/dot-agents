@@ -128,9 +128,6 @@ func resolveCwd(base, requested string) (string, error) {
 	if info, err := os.Stat(requested); err != nil || !info.IsDir() {
 		return "", domain.Errorf(domain.CodeInvalidArgument, "cwd not found: %s", requested)
 	}
-	// A child's workspace is its caller's cwd. Without this check a child could
-	// delegate into /, ~ or any absolute directory and then run there as if it
-	// were the workspace, which silently moves every path boundary.
 	if !withinDir(realPath(base), realPath(requested)) {
 		return "", domain.Errorf(domain.CodeInvalidArgument,
 			"cwd must stay inside your workspace: %s", strings.TrimSpace(original))
@@ -138,8 +135,6 @@ func resolveCwd(base, requested string) (string, error) {
 	return filepath.Clean(requested), nil
 }
 
-// withinDir reports whether target is root or below it. Both paths must be
-// already resolved.
 func withinDir(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	if err != nil {
@@ -151,10 +146,6 @@ func withinDir(root, target string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// realPath resolves symlinks in the longest existing prefix of path, so a
-// workspace symlink cannot point a delegated cwd outside the workspace. A
-// dangling link is followed by hand, since EvalSymlinks requires the target to
-// exist.
 func realPath(path string) string { return realPathDepth(filepath.Clean(path), 0) }
 
 func realPathDepth(path string, depth int) string {

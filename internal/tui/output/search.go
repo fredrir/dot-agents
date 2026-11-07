@@ -11,21 +11,13 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/find"
 )
 
-// search is the in-viewer search state. Matching is literal and case-insensitive, the way the
-// search prompt presents it; hits store rune offsets into the ANSI-stripped line, so
-// highlighting keeps using find.Highlight.
-//
-// The engine is incremental: when the query grows, only the lines that matched the previous
-// (shorter) query are scanned; when it shrinks, a cached candidate set for that prefix is
-// reused. Candidates are line indices, not spans, so the prefix cache stays small. A full scan
-// happens only when a new query is unrelated to the previous one (or on the first keystroke).
 type search struct {
 	open      bool
 	queryText string
-	indexed   string // query text the current matches/candidates belong to
+	indexed   string
 
 	matches    []searchMatch
-	candidates []int // ascending source line indices with at least one match
+	candidates []int
 	current    int
 
 	levels       []searchLevel
@@ -33,18 +25,13 @@ type search struct {
 
 	foldedQuery []byte
 	lineBuf     []byte
-	regexp      find.Query // compiled query, used to verify non-ASCII lines
+	regexp      find.Query
 }
 
-// searchMatch is one hit. It is deliberately compact (find.Match carries a Text string the
-// viewer never reads): a query such as a single common letter can have hundreds of thousands of
-// hits, and the matches are rebuilt on every keystroke.
 type searchMatch struct {
 	line, start, end int32
 }
 
-// searchLevel caches the candidate lines of a query so backspacing (or retyping a prefix) does
-// not rescan the buffer.
 type searchLevel struct {
 	text       string
 	candidates []int
@@ -53,7 +40,7 @@ type searchLevel struct {
 
 const (
 	searchLevelLimit  = 6
-	searchLevelBudget = 1 << 18 // candidate entries kept across all cached levels
+	searchLevelBudget = 1 << 18
 )
 
 func (s *search) text() string { return s.queryText }
@@ -70,14 +57,11 @@ func (s *search) backspace() {
 	s.queryText = string(runes[:len(runes)-1])
 }
 
-// clear resets the visible query and its matches. Cached prefix states are dropped too: a new
-// search session should not inherit stale results.
 func (s *search) clear() {
 	s.queryText = ""
 	s.reset(s.open)
 }
 
-// reset drops the matches and prefix cache, keeping (or clearing) the prompt state.
 func (s *search) reset(open bool) {
 	s.open = open
 	s.indexed = ""
@@ -115,8 +99,6 @@ func (s *search) currentMatch() (searchMatch, bool) {
 	return s.matches[s.current], true
 }
 
-// spanRange returns the matches on one line. Matches are sorted by line and start offset, so
-// this is a binary search followed by a short scan and does not allocate.
 func (s *search) spanRange(line int) []searchMatch {
 	if len(s.matches) == 0 {
 		return nil
@@ -134,7 +116,6 @@ func (s *search) spanRange(line int) []searchMatch {
 	return s.matches[index:end]
 }
 
-// countSummary is just the "current/total" part of the search footer.
 func (s *search) countSummary() string {
 	current, total := 0, len(s.matches)
 	if total > 0 {
@@ -143,7 +124,6 @@ func (s *search) countSummary() string {
 	return strconv.Itoa(current) + "/" + strconv.Itoa(total)
 }
 
-// querySummary is the footer text for the current search, without ANSI styles.
 func (s *search) querySummary() string {
 	if s.text() == "" {
 		return ""
@@ -151,7 +131,6 @@ func (s *search) querySummary() string {
 	return s.text() + "  " + s.countSummary()
 }
 
-// refresh brings the matches in line with queryText.
 func (s *search) refresh(lines, plain []string) {
 	text := s.queryText
 	if text == s.indexed {
@@ -172,7 +151,6 @@ func (s *search) refresh(lines, plain []string) {
 		return
 	}
 
-	// A cached state for exactly this query is reusable; typing back to it costs nothing.
 	if level, ok := s.level(text); ok {
 		s.pushLevel(oldText, oldCandidates, previousIndex)
 		s.setQuery(text)
@@ -188,7 +166,6 @@ func (s *search) refresh(lines, plain []string) {
 	s.pushLevel(oldText, oldCandidates, previousIndex)
 	s.setQuery(text)
 	if oldText != "" && strings.HasPrefix(text, oldText) {
-		// Literal substring growth: every line matching text also matched oldText.
 		s.scan(oldCandidates, lines, plain)
 	} else {
 		s.scanAll(lines, plain)
@@ -197,8 +174,6 @@ func (s *search) refresh(lines, plain []string) {
 	s.indexed = text
 }
 
-// rebuild reindexes all lines, preserving the current match when it still exists. It is used
-// when SetLines replaces content while the prompt is open.
 func (s *search) rebuild(lines, plain []string) {
 	if s.queryText == "" {
 		s.reset(s.open)
@@ -214,8 +189,6 @@ func (s *search) rebuild(lines, plain []string) {
 	s.levelEntries = 0
 }
 
-// appendLines indexes lines appended to the buffer while a query is active. Matches for higher
-// lines append in order, so the existing match list stays sorted and the current hit is kept.
 func (s *search) appendLines(lines, plain []string, from int) {
 	if s.queryText == "" || s.indexed != s.queryText {
 		return
@@ -232,17 +205,12 @@ func (s *search) appendLines(lines, plain []string, from int) {
 	}
 }
 
-// setQuery folds the query for the incremental scanner and compiles the regexp used to verify
-// lines with non-ASCII runes, where Unicode simple folding needs the real engine.
 func (s *search) setQuery(text string) {
 	s.foldedQuery = appendFold(s.foldedQuery[:0], text)
 	query, _ := find.Compile(text, false, false)
 	s.regexp = query
 }
 
-// scan resets the match list and scans the given candidate lines. The match buffer is reused
-// between keystrokes; indices may alias the candidate buffer, which is rebuilt only after the
-// scan finishes.
 func (s *search) scan(indices []int, lines, plain []string) {
 	s.matches = s.matches[:0]
 	if cap(s.candidates) < len(indices) {
@@ -257,7 +225,6 @@ func (s *search) scan(indices []int, lines, plain []string) {
 	s.deriveCandidates()
 }
 
-// scanAll scans every source line.
 func (s *search) scanAll(lines, plain []string) {
 	s.matches = s.matches[:0]
 	if cap(s.candidates) < len(lines) {
@@ -272,7 +239,6 @@ func (s *search) scanAll(lines, plain []string) {
 	s.deriveCandidates()
 }
 
-// deriveCandidates rebuilds the unique-line list from the sorted match buffer.
 func (s *search) deriveCandidates() {
 	dst := s.candidates[:0]
 	last := int32(-1)
@@ -287,10 +253,6 @@ func (s *search) deriveCandidates() {
 	s.candidates = dst
 }
 
-// scanLine appends every non-overlapping occurrence of the folded query in one line and
-// reports how many were found. ASCII lines are matched by folding bytes, which preserves rune
-// offsets; lines with non-ASCII runes are verified with find.Query so Unicode simple folding
-// behaves exactly like the regexp engine.
 func (s *search) scanLine(plain string, line int) int {
 	if len(s.foldedQuery) == 0 {
 		return 0
@@ -323,8 +285,6 @@ func (s *search) scanLine(plain string, line int) int {
 	return count
 }
 
-// foldLine lowercases ASCII lines byte-by-byte and folds other lines rune-by-rune into a
-// reusable buffer.
 func (s *search) foldLine(line string) ([]byte, bool) {
 	ascii := true
 	for i := 0; i < len(line); i++ {
@@ -351,7 +311,6 @@ func (s *search) foldLine(line string) ([]byte, bool) {
 	return buf, false
 }
 
-// level finds a cached candidate set for text.
 func (s *search) level(text string) (searchLevel, bool) {
 	for _, level := range s.levels {
 		if level.text == text {
@@ -361,7 +320,6 @@ func (s *search) level(text string) (searchLevel, bool) {
 	return searchLevel{}, false
 }
 
-// pushLevel caches a candidate set, bounding both the number of levels and their total size.
 func (s *search) pushLevel(text string, candidates []int, current int) {
 	if text == "" {
 		return
@@ -372,7 +330,6 @@ func (s *search) pushLevel(text string, candidates []int, current int) {
 			return
 		}
 	}
-	// Levels outlive the candidate buffer (which is rebuilt on the next scan), so copy.
 	cached := make([]int, len(candidates))
 	copy(cached, candidates)
 	s.levels = append(s.levels, searchLevel{text: text, candidates: cached, current: current})
@@ -384,8 +341,6 @@ func (s *search) pushLevel(text string, candidates []int, current int) {
 	}
 }
 
-// relocate picks the match a rebuilt list should select. It prefers the exact previous hit,
-// then the nearest hit on the same line, and finally the clamped previous index.
 func relocate(matches []searchMatch, previous searchMatch, hadCurrent bool, index int) int {
 	if len(matches) == 0 {
 		return 0
@@ -423,9 +378,6 @@ func relocate(matches []searchMatch, previous searchMatch, hadCurrent bool, inde
 	return index
 }
 
-// foldRune maps a rune to the lowercase representative of its simple case-folding cycle. ASCII
-// folds to lowercase directly; everything else takes the smallest rune of the cycle and lowers
-// it, so case variants (including Kelvin sign and long s) fold together.
 func foldRune(r rune) rune {
 	if r < utf8.RuneSelf {
 		if 'A' <= r && r <= 'Z' {
@@ -442,7 +394,6 @@ func foldRune(r rune) rune {
 	return unicode.ToLower(smallest)
 }
 
-// appendFold appends the folded query to dst.
 func appendFold(dst []byte, text string) []byte {
 	ascii := true
 	for i := 0; i < len(text); i++ {

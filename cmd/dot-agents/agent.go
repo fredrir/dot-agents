@@ -103,7 +103,6 @@ func readInit(commands *bufio.Reader) (*models.Catalog, error) {
 	return models.FromInit(command.Init)
 }
 
-// readCommands applies kernel commands until stdin closes, which is the kernel's stop signal.
 func readCommands(commands *bufio.Reader, child *agent.Agent, logger *slog.Logger) {
 	for {
 		line, err := commands.ReadBytes('\n')

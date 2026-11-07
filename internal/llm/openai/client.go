@@ -35,11 +35,7 @@ type Config struct {
 
 const (
 	maxRetries = 3
-	// maxErrorBodyBytes bounds how much of a provider's error response is read.
-	// The body is untrusted and can be arbitrarily large.
 	maxErrorBodyBytes = 4 << 20
-	// maxErrorTextBytes bounds the error message carried in an llm.Message and
-	// shown in the TUI, so a provider cannot fill the transcript or the state DB.
 	maxErrorTextBytes = 8 << 10
 )
 
@@ -48,7 +44,6 @@ var (
 	emptySchema  = json.RawMessage(`{"type":"object","properties":{}}`)
 )
 
-// options skips openai.NewClient so OPENAI_* environment variables never leak into a configured provider.
 func options(cfg Config) []option.RequestOption {
 	opts := []option.RequestOption{
 		option.WithEnvironmentProduction(),
@@ -113,7 +108,6 @@ func drain[T any](b *llm.Builder, stream *ssestream.Stream[T], handle func(T) er
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	// The SDK can include untrusted response text in transport errors.
 	return errors.New(errorText(err.Error()))
 }
 
@@ -138,9 +132,6 @@ func failure(data []byte) string {
 	return errorText(strings.TrimSpace(string(data)))
 }
 
-// errorText clips untrusted provider text to maxErrorTextBytes before it is
-// cleaned, then strips terminal escapes, collapses whitespace and clips again
-// so sanitizing cannot grow the message past the bound.
 func errorText(s string) string {
 	if len(s) > maxErrorTextBytes {
 		s = s[:maxErrorTextBytes]
@@ -179,7 +170,6 @@ func joined(parts []llm.Part, kind llm.PartKind) string {
 	return strings.Join(texts, "\n")
 }
 
-// hasImage reports whether parts carry an image the provider can serialize.
 func hasImage(parts []llm.Part) bool {
 	return slices.ContainsFunc(parts, func(part llm.Part) bool {
 		return part.Kind == llm.PartImage && part.Text != ""

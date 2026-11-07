@@ -57,9 +57,6 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 		}
 		state.turnErr = ""
 		m.recordTimeline("turn", domainRoot, detail, status)
-		// A settled turn is the moment held prompts become runnable. Root
-		// messages go to the agent now; child messages flush once that child
-		// is idle too.
 		if cmd := m.flushQueue(domainRoot); cmd != nil {
 			scheduled = append(scheduled, cmd)
 		}
@@ -70,17 +67,13 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 			scheduled = append(scheduled, cmd)
 		}
 	case agent.EventRestored:
-		// The agent handed back typed messages it never reached; held local
-		// messages are untouched and flush after the next settle.
 		m.unqueue(event.Texts)
 		m.restoreComposer(strings.Join(event.Texts, "\n\n"))
 	case agent.EventLost:
 		m.running = false
 		m.recordTimeline("session", domainRoot, "", "lost")
 	case agent.EventApprovalRequested, agent.EventApprovalResolved:
-		// Approval UI and timeline entries belong to the feature event hook.
 	case agent.EventCompacted, agent.EventCompactionUndone:
-		// Compaction is summarized by the feed and the compaction modal.
 	}
 	if featureEventHook != nil {
 		if cmd := featureEventHook(m, event); cmd != nil {
@@ -90,13 +83,10 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 	return tea.Batch(scheduled...)
 }
 
-// SetHighlight installs or clears the transcript search highlight callback.
 func (m *Model) SetHighlight(fn func(block transcript.Block, line int, text string) string) {
 	m.highlight = fn
 }
 
-// dequeue drops a queued typed message once the agent commits it and reports
-// whether the pending display was found.
 func (m *Model) dequeue(text string) bool {
 	for i, queued := range m.queued {
 		if queued == text {
@@ -107,9 +97,6 @@ func (m *Model) dequeue(text string) bool {
 	return false
 }
 
-// typedText is the user's own first text part. Attachment conversion appends
-// further text parts; queue and history bookkeeping must not treat file
-// contents as the submitted prompt.
 func typedText(message llm.Message) string {
 	if message.Role != llm.RoleUser || message.Origin != llm.OriginTyped {
 		return ""
@@ -122,8 +109,6 @@ func typedText(message llm.Message) string {
 	return ""
 }
 
-// attachmentTextPart reports whether the first text part is the conversion of
-// an attachment-only message rather than user typing.
 func attachmentTextPart(text string) bool {
 	return strings.HasPrefix(text, "Attached file: ") || strings.HasPrefix(text, "[binary file,")
 }

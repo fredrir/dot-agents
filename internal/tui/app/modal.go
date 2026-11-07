@@ -19,7 +19,6 @@ const (
 	modalWheelLines  = 3
 )
 
-// modal returns the focused dialog, or nil.
 func (m *Model) modal() overlay.Modal {
 	if len(m.modals) == 0 {
 		return nil
@@ -27,8 +26,6 @@ func (m *Model) modal() overlay.Modal {
 	return m.modals[len(m.modals)-1]
 }
 
-// pushModal focuses modal above the current stack. Dialogs stay open across
-// session events, streaming and resizes.
 func (m *Model) pushModal(modal overlay.Modal) tea.Cmd {
 	if modal == nil {
 		return nil
@@ -37,8 +34,6 @@ func (m *Model) pushModal(modal overlay.Modal) tea.Cmd {
 	return nil
 }
 
-// popModal closes the focused dialog, returning focus and the cursor to the
-// composer.
 func (m *Model) popModal() tea.Cmd {
 	if len(m.modals) == 0 {
 		return nil
@@ -48,19 +43,14 @@ func (m *Model) popModal() tea.Cmd {
 	return nil
 }
 
-// closeModal closes the focused dialog.
 func (m *Model) closeModal() tea.Cmd { return m.popModal() }
 
-// PushModal opens a dialog. Features in this package normally use pushModal.
 func (m *Model) PushModal(modal overlay.Modal) tea.Cmd { return m.pushModal(modal) }
 
-// PopModal closes the focused dialog.
 func (m *Model) PopModal() tea.Cmd { return m.popModal() }
 
-// ModalDepth reports how many dialogs are stacked.
 func (m *Model) ModalDepth() int { return len(m.modals) }
 
-// modalTitle reports the focused dialog's title for snapshots.
 func (m *Model) modalTitle() string {
 	if modal := m.modal(); modal != nil {
 		return modal.Title()
@@ -68,7 +58,6 @@ func (m *Model) modalTitle() string {
 	return ""
 }
 
-// modalLayout is the geometry of one rendered dialog.
 type modalLayout struct {
 	box     ui.Rect
 	content ui.Rect
@@ -78,20 +67,10 @@ type modalLayout struct {
 	status  string
 }
 
-// modalScroller is the optional interface for dialogs with content larger than
-// their box. The shell forwards wheel and pgup/pgdn to it after the dialog
-// declines them, and never to the transcript behind the dialog.
 type modalScroller interface {
 	Scroll(delta int)
 }
 
-// layoutContent renders a dialog exactly once at maxHeight, the largest
-// content area it can get this frame, and returns the lines the box will show.
-// Modals window their own content to Env.Height; a modal that returns more
-// lines than fit is clamped, with the last content row reserved for a dim
-// overflow cue so no real content hides behind it. The box height follows the
-// returned line count, capped at maxHeight, so a dialog that draws fewer rows
-// than it could still gets a compact box.
 func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight int) ([]string, int, overlay.Env) {
 	maxHeight = max(maxHeight, 1)
 	env.Height = maxHeight
@@ -118,10 +97,6 @@ func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight in
 	return lines, height, env
 }
 
-// overflowCue is the dim row that tells the user content continues past the
-// box. It never replaces the dialog's own footer hints. Dialogs that implement
-// Scroll advertise pgup/pgdn; the rest only suggest resizing the terminal so
-// the cue never promises a key that does nothing.
 func (m *Model) overflowCue(total, visible int, scrollable bool) string {
 	hidden := max(total-visible, 1)
 	hint := "resize"
@@ -131,8 +106,6 @@ func (m *Model) overflowCue(total, visible int, scrollable bool) string {
 	return m.theme.Faint.Render(fmt.Sprintf("… %d more, %s", hidden, hint))
 }
 
-// layoutModal computes the box and content area from one render of the focused
-// dialog at the largest content height available this frame.
 func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 	env := overlay.Env{
 		Theme: m.theme, Frame: m.spinnerFrame(), Now: m.now(),
@@ -180,10 +153,6 @@ func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 	}
 }
 
-// modalStatus is the compact line a dialog shows when the terminal is too
-// small for its box. Dialogs with a pending/safety status (permissions) can
-// implement StatusLine; everything else falls back to title plus the escape
-// key that closes it, so no dialog ever owns keys with nothing on screen.
 func (m *Model) modalStatus(modal overlay.Modal, width int) string {
 	if status, ok := modal.(interface{ StatusLine(int) string }); ok {
 		if line := strings.TrimSpace(status.StatusLine(width)); line != "" {
@@ -193,7 +162,6 @@ func (m *Model) modalStatus(modal overlay.Modal, width int) string {
 	return oneLine(modal.Title()) + "  esc close"
 }
 
-// modalContent is the padded inner area of a box.
 func modalContent(box ui.Rect) ui.Rect {
 	return ui.Area(box.Min.X+2, box.Min.Y+1, max(box.Dx()-4, 0), max(box.Dy()-2, 0))
 }
@@ -208,7 +176,6 @@ func clampLines(lines []string, height int) []string {
 	return lines
 }
 
-// drawModal composites the focused dialog and returns its cursor.
 func (m *Model) drawModal(area Layout, modal overlay.Modal) (ui.Layer, *tea.Cursor) {
 	layout := m.layoutModal(area, modal)
 	m.modalBox, m.modalContent = layout.box, layout.content
@@ -228,9 +195,6 @@ func (m *Model) drawModal(area Layout, modal overlay.Modal) (ui.Layer, *tea.Curs
 	return ui.Layer{Area: layout.box, View: ui.Lines(lines)}, cursor
 }
 
-// boxLines draws border, title, padding and footer hints. Below two rows or
-// two columns there is no box to draw, so it returns one compact status line
-// instead of an invisible layer that would still consume every key.
 func (m *Model) boxLines(layout modalLayout, title, footer string) []string {
 	box, content, rule := layout.box, layout.content, m.theme.Rule
 	if box.Dx() <= 0 || box.Dy() <= 0 {
@@ -270,9 +234,6 @@ func (m *Model) boxLines(layout modalLayout, title, footer string) []string {
 	return lines
 }
 
-// tinyLine fits a status line into a one-row surface. Very narrow terminals
-// keep the first characters rather than an ellipsis-only row, which would look
-// like an empty dialog.
 func (m *Model) tinyLine(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -287,7 +248,6 @@ func (m *Model) tinyLine(text string, width int) string {
 	return fitWidth(text, width)
 }
 
-// borderLabel draws "─ label ────┘" chrome content of exactly width cells.
 func (m *Model) borderLabel(label string, width int, style lipgloss.Style, ascii bool) string {
 	rule := m.theme.Rule.Render
 	label = oneLine(label)
@@ -303,7 +263,6 @@ func (m *Model) borderLabel(label string, width int, style lipgloss.Style, ascii
 	return rule(fill+" ") + style.Render(label) + rule(" "+strings.Repeat(gap, max(space, 0))+gap)
 }
 
-// fitWidth truncates and pads text to exactly width cells.
 func fitWidth(text string, width int) string {
 	if width <= 0 {
 		return ""
@@ -312,9 +271,6 @@ func fitWidth(text string, width int) string {
 	return text + strings.Repeat(" ", max(width-xansi.StringWidth(text), 0))
 }
 
-// routeModal sends keys, paste, wheel and clicks to the focused dialog. It
-// returns handled=true whenever the dialog consumed the message, including
-// keys that must never reach the composer behind it.
 func (m *Model) routeModal(msg tea.Msg) (tea.Cmd, bool) {
 	modal := m.modal()
 	if modal == nil {
@@ -337,11 +293,6 @@ func (m *Model) routeModal(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// handleModal runs a modal handler. A focused dialog owns keys, paste, wheel
-// and clicks. When it declines, only the explicit global allowlist below may
-// run; nothing reaches input.Update or app.escape, because the composer and a
-// running turn sit behind the dialog. Paste and mouse input are always
-// swallowed so a declined event can never scroll or click the transcript.
 func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 	event, cmd, handled := modal.Handle(msg)
 	if handled {
@@ -363,7 +314,6 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 			case tea.MouseWheelDown:
 				scroller.Scroll(modalWheelLines)
 			default:
-				// Other wheel buttons are not part of the modal contract.
 			}
 		}
 		return cmd, true
@@ -379,10 +329,6 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return cmd, true
 		}
-		// Global allowlist: quit only. It saves drafts and closes the app, but
-		// never edits the composer. Every other declined key, including esc and
-		// ctrl+c, stays swallowed; a dialog that wants to close handles it
-		// itself (or returns its own Close event).
 		if action, ok := m.keys.Action(msg.String()); ok && action == keymap.Quit {
 			if next, handled := m.onAction(action); handled && next != nil {
 				return tea.Batch(cmd, next), true
@@ -393,9 +339,6 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 	return cmd, false
 }
 
-// onOverlayEvent is the single dispatch point for dialog events. Feature
-// events register a handler with registerOverlay; a feature that needs another
-// dialog only has to call pushModal from its own file.
 func (m *Model) onOverlayEvent(event overlay.Event) tea.Cmd {
 	switch event.Kind {
 	case "close":

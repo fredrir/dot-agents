@@ -1,14 +1,5 @@
 package app
 
-// Phase B3: chronological timeline dialog and the richer timeline entries
-// recorded from agent and team events.
-//
-// The shell already records turn boundaries, tool activity, sends, sessions and
-// mode changes. This file adds the events the team feed does not cover:
-// delegations, messages between agents, permission decisions and plan-mode
-// blocks. Everything lands in the bounded Model.timeline slice and is rendered
-// by agentsview.Timeline.
-
 import (
 	"strings"
 
@@ -19,8 +10,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/agentsview"
 )
 
-// TimelineRows converts app timeline entries into the agentsview data model.
-// An entry without an agent belongs to the lead.
 func TimelineRows(entries []TimelineEntry) []agentsview.Entry {
 	rows := make([]agentsview.Entry, 0, len(entries))
 	for _, entry := range entries {
@@ -51,8 +40,6 @@ func (m *Model) openTimeline() tea.Cmd {
 	return m.pushModal(timeline)
 }
 
-// b3TimelineEvent records the events that are not already covered by the
-// shell's built-in timeline entries. It has no asynchronous work to return.
 func b3TimelineEvent(m *Model, event agent.Event) {
 	switch event.Kind {
 	case agent.EventApprovalRequested:
@@ -74,8 +61,6 @@ func b3TimelineEvent(m *Model, event agent.Event) {
 	case agent.EventMessage:
 		b3MessageTimeline(m, event.Message)
 	default:
-		// Streaming, lifecycle and settlement events are not timeline entries;
-		// the shell already records turn boundaries and tool activity.
 	}
 }
 
@@ -87,8 +72,6 @@ func b3MessageTimeline(m *Model, message llm.Message) {
 			sender := b3FirstNonEmpty(message.Sender, domainRoot)
 			m.recordTimeline("message", sender, b3Clip(b3OneLine(message.Text()), 160), string(message.Origin))
 		default:
-			// Typed input is recorded by the shell as "send"; identity and task
-			// prompts are represented by the delegation itself.
 		}
 	case llm.RoleTool:
 		for _, part := range message.Parts {

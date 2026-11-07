@@ -21,7 +21,6 @@ const (
 	killGrace    = 3 * time.Second
 )
 
-// Proc is a child speaking JSONL on stdin and stdout, run in its own process group.
 type Proc struct {
 	cmd *exec.Cmd
 
@@ -35,9 +34,6 @@ type Proc struct {
 	waitErr error
 }
 
-// Start runs cmd and calls onLine for every stdout record until the child exits.
-// The child runs in its own process group (see configureCommand) so Stop can
-// terminate the whole tree it spawns.
 func Start(cmd *exec.Cmd, onLine func([]byte)) (*Proc, error) {
 	configureCommand(cmd)
 	stdin, err := cmd.StdinPipe()
@@ -69,7 +65,6 @@ func Start(cmd *exec.Cmd, onLine func([]byte)) (*Proc, error) {
 
 func (p *Proc) Exited() <-chan struct{} { return p.exited }
 
-// Result reports the stderr tail and exit error; valid once Exited is closed.
 func (p *Proc) Result() (string, error) {
 	p.stderrMu.Lock()
 	defer p.stderrMu.Unlock()
@@ -89,10 +84,6 @@ func (p *Proc) Send(record any) error {
 	return nil
 }
 
-// Stop closes stdin and escalates to a graceful terminate, then a forced kill
-// of the process tree, if the child outlives ctx. The signals are platform
-// specific: SIGTERM/SIGKILL on Unix, CTRL_BREAK_EVENT then taskkill /T /F on
-// Windows.
 func (p *Proc) Stop(ctx context.Context) error {
 	p.writeMu.Lock()
 	closeErr := p.stdin.Close()
@@ -133,7 +124,6 @@ func (p *Proc) readStderr(stderr io.Reader) {
 	}
 }
 
-// readLines splits on LF only, since JSON strings may contain U+2028 and U+2029.
 func readLines(stdout io.Reader, onLine func([]byte)) {
 	reader := bufio.NewReaderSize(stdout, stdoutBuffer)
 	for {

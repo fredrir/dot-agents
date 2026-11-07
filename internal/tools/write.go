@@ -43,9 +43,6 @@ func (t write) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return pathFailure(err, "directory", filepath.Dir(args.Path))
 	}
-	// A missing path is a new file, but an existing path must be regular.
-	// Devices and FIFOs would otherwise be handed to atomicfile, which only
-	// reports a generic error after creating the temporary file.
 	if _, err := regularFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return pathFailure(err, "file", args.Path)
 	}

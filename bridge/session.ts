@@ -140,7 +140,6 @@ function build(
   };
 }
 
-// A fenced or orphaned member must stop at once so it cannot keep editing beside its revived replacement.
 export function markLost(session: Session): void {
   if (session.dead) return;
   session.dead = true;
@@ -155,8 +154,6 @@ export async function closeSession(session: Session): Promise<void> {
       { caller: session.caller },
       { timeoutMs: 15_000 },
     );
-  } catch {
-    // The kernel also stops on stdin EOF below.
-  }
+  } catch {}
   await session.kernel.stop();
 }

@@ -32,7 +32,6 @@ const checkJSONConfig = `{
   "subagents": {"defaultModel": "p/m"}
 }`
 
-// isolateConfig points default resolution at a fresh empty directory.
 func isolateConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -49,8 +48,6 @@ func writeConfigFile(t *testing.T, body string) string {
 	return path
 }
 
-// runConfigCLI parses argv exactly as main does, then runs the selected command
-// with stdout captured so flag wiring and exit behavior are covered.
 func runConfigCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var app cli
@@ -119,8 +116,6 @@ func TestConfigCheckAcceptsExamples(t *testing.T) {
 		t.Skipf("Lua 5.5 unavailable: %v", err)
 	}
 	isolateConfig(t)
-	// The examples are the documented starting points, so config check must
-	// accept them without warnings.
 	for _, name := range []string{"init.minimal.lua", "init.lua", "init.team.lua", "settings.json"} {
 		t.Run(name, func(t *testing.T) {
 			out, err := runConfigCLI(t, "config", "check", "--json", "--config", filepath.Join("..", "..", "examples", name))
@@ -290,7 +285,6 @@ func TestFormatConfigCheckMasksLiteralAPIKeys(t *testing.T) {
 	require.Equal(t, "(none)", apiKeySpec(""))
 }
 
-// validateSource is the single-error view of checkSource used by these tests.
 func validateSource(source configsource.Source) ([]string, error) {
 	warnings, problems := checkSource(source)
 	return warnings, errors.Join(problems...)
@@ -323,7 +317,6 @@ func TestValidateSourceCrossChecksSubagentDefaults(t *testing.T) {
 	require.Contains(t, warnings[0], "low, high")
 	require.Contains(t, warnings[0], "reasoning effort is disabled")
 
-	// Without defaultThinking a fresh subagent inherits the top-level thinking.
 	warnings, err = validateSource(subagentSource(`{"defaultModel":"p/m"}`, "max", "low", "high"))
 	require.NoError(t, err)
 	require.Len(t, warnings, 1)
@@ -337,7 +330,6 @@ func TestValidateSourceCrossChecksSubagentDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, warnings, "off is always allowed")
 
-	// A model that advertises no levels cannot honour a level.
 	warnings, err = validateSource(subagentSource(`{"defaultThinking":"high"}`, ""))
 	require.NoError(t, err)
 	require.Len(t, warnings, 1)
@@ -385,8 +377,6 @@ func TestWarnInitPrecedence(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
 	require.NoError(t, os.WriteFile(settings, []byte("{}"), 0o600))
 
-	// The warning is informational; the interesting contract is that the
-	// settings path is found without touching it.
 	require.FileExists(t, settings)
 	warnInitPrecedence(filepath.Join(dir, "dot-agents", "init.lua"))
 }
