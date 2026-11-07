@@ -81,7 +81,7 @@ func TestToolCacheRunningFramesHitCache(t *testing.T) {
 		c.Now = c.Now.Add(80 * time.Millisecond)
 		lines := tool.Render(c)
 		require.Contains(t, lines[0], transcript.Spinner(frame))
-		require.Contains(t, lines[0], transcript.Spinner(frame))
+		require.Contains(t, lines[0], "3s")
 	}
 	info := tool.CacheInfo()
 	require.Equal(t, 10, info.Hits)
@@ -267,6 +267,16 @@ func TestDiffCollapsedPreviewMatchesExpanded(t *testing.T) {
 	full := diff.ParseWithPath(tool.Output, tool.Label)
 	require.Equal(t, 50, full.Added)
 	require.Equal(t, 50, full.Removed)
+}
+
+func TestEditFallsBackToPlainWhenNotADiff(t *testing.T) {
+	c := toolContext(80)
+	for _, output := range []string{"edited \njust text", "edited weird\njust text"} {
+		tool := &transcript.Tool{Name: "edit", Label: "a.go", Output: output}
+		joined := toolJoined(tool, c)
+		require.Contains(t, joined, "just text", "output %q renders as plain text", output)
+		require.NotContains(t, joined, "more lines")
+	}
 }
 
 func TestDiffCollapsedWorksWithoutLabel(t *testing.T) {

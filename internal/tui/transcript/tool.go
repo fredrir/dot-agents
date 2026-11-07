@@ -754,7 +754,12 @@ type diffScanState struct {
 	oldLeft, newLeft int
 }
 
-var diffHunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+var (
+	// diffHunkHeader and diffEditedLine mirror the diff parser, so the cheap
+	// scan agrees with a full parse about what is a hunk or a tool path.
+	diffHunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+	diffEditedLine = regexp.MustCompile(`^edited (.+?)(?: \(\d+ replacements?\))?$`)
+)
 
 // diffRedundantHeader reports whether the renderer drops a file header line
 // because the diff's path header already summarizes it.
@@ -782,7 +787,7 @@ func scanDiff(text string, prefixLimit int) diffScan {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "edited ") {
+	if len(lines) > 0 && diffEditedLine.MatchString(lines[0]) {
 		s.edited = lines[0]
 		lines = lines[1:]
 	}
