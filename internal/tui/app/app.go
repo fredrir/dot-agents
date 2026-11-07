@@ -9,13 +9,17 @@ import (
 
 	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/client"
+	"github.com/fredrir/dot-agents/internal/llm"
 	"github.com/fredrir/dot-agents/internal/models"
 	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/session"
 	"github.com/fredrir/dot-agents/internal/store"
 	"github.com/fredrir/dot-agents/internal/tui/input"
+	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/markdown"
+	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/palette"
+	"github.com/fredrir/dot-agents/internal/tui/prefs"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 	"github.com/fredrir/dot-agents/internal/tui/ui"
@@ -28,17 +32,27 @@ const (
 	wheelLines    = 3
 )
 
+// Deps is everything the TUI needs from the command that started it.
 type Deps struct {
 	Store      *store.Store
 	Catalog    *models.Catalog
 	Layout     paths.Layout
 	Cwd        string
 	ConfigDir  string
+	ConfigPath string
 	Executable string
 	Logger     *slog.Logger
 	Team       string
 	Model      string
 	Thinking   string
+	// Version is shown on the welcome screen; empty means "dev".
+	Version string
+	// Prefs overrides the persisted display preferences, for tests and embedders.
+	Prefs *prefs.Display
+	// ConfigErr records a configuration load failure worth showing in the UI.
+	ConfigErr error
+	// Usage seeds the context meter when no session is attached.
+	Usage llm.Usage
 }
 
 type toastLevel int
@@ -55,12 +69,14 @@ type toast struct {
 	until time.Time
 }
 
-// Model is the root of the TUI: one conversation feed, an optional subagent view, input and overlays.
+// Model is the root of the TUI: one conversation feed, an optional subagent
+// view, the composer, persistent issues and a stack of dialogs.
 type Model struct {
 	deps Deps
 	ctx  context.Context
 
 	session *session.Session
+	teamID  string
 	gen     int
 	events  *pump[agent.Event]
 	team    *pump[client.TeamUpdate]
@@ -70,14 +86,17 @@ type Model struct {
 	md    *markdown.Renderer
 	frame ui.Frame
 
+	dark    bool
+	display prefs.Display
+	keys    *keymap.Map
+
 	width, height int
 	feed          *transcript.Feed
 	view          *transcript.Viewport
 	child         *childView
 	agents        roster
 
-	input   input.Model
-	palette palette.Model
+	input input.Model
 
 	showThinking bool
 	showTools    bool
@@ -90,15 +109,40 @@ type Model struct {
 	opening      bool
 	quitting     bool
 
+	modals       []overlay.Modal
+	modalBox     ui.Rect
+	modalContent ui.Rect
+
+	// highlight wraps rendered transcript lines for search. Phase B search
+	// owns it; nil disables highlighting.
+	highlight func(block transcript.Block, line int, text string) string
+
+	issues         []*issue
+	nextIssueID    int
+	keymapIssue    int
+	sessionIssues  []int
+	failureRows    []int
+	failuresArea   ui.Rect
 	transcriptArea ui.Rect
-	cursor         *tea.Cursor
+	screen         Layout
+
+	recipient string
+	drafts    map[string]string
+	queued    []string
+	mode      Mode
+	timeline  []TimelineEntry
+
+	cursor *tea.Cursor
 }
 
 type (
 	sessionMsg struct {
-		gen     int
-		session *session.Session
-		err     error
+		gen      int
+		team     string
+		model    string
+		thinking string
+		session  *session.Session
+		err      error
 	}
 	eventsMsg struct {
 		gen    int
@@ -118,13 +162,24 @@ type (
 	sessionsMsg struct{ items []palette.Item }
 )
 
+// New builds the TUI model. It never starts a session; Init does that.
 func New(ctx context.Context, deps Deps) *Model {
-	t := theme.New(true)
-	return &Model{
-		deps: deps, ctx: ctx, theme: t, md: markdown.New(t),
-		feed: transcript.NewFeed(), view: transcript.NewViewport(), agents: newRoster(),
-		input: input.New(t), opening: true,
+	if deps.Version == "" {
+		deps.Version = "dev"
 	}
+	m := &Model{
+		deps: deps, ctx: ctx, theme: theme.New(true), dark: true,
+		feed: transcript.NewFeed(), view: transcript.NewViewport(), agents: newRoster(),
+		input: input.New(theme.New(true)), mode: ModeNormal,
+		teamID: deps.Team, recipient: domainRoot, drafts: map[string]string{},
+	}
+	m.opening = deps.Model != "" || (deps.Catalog != nil && len(deps.Catalog.Refs()) > 0)
+	m.loadDisplay()
+	m.input.Reset()
+	if deps.ConfigErr != nil {
+		m.addIssue(IssueError, "configuration could not be loaded", deps.ConfigErr.Error(), true, nil)
+	}
+	return m
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -133,29 +188,30 @@ func (m *Model) Init() tea.Cmd {
 
 // open boots a session for team, or a new one, closing the current session first.
 func (m *Model) open(team, model, thinking string) tea.Cmd {
-	if model == "" && len(m.deps.Catalog.Refs()) == 0 {
+	if model == "" && (m.deps.Catalog == nil || len(m.deps.Catalog.Refs()) == 0) {
 		m.opening = false
 		return nil
 	}
 	m.detach()
 	old := m.session
 	m.session, m.opening, m.child = nil, true, nil
+	m.recipient, m.teamID = domainRoot, team
 	m.gen++
 	gen, events := m.gen, newPump[agent.Event]()
 	m.events = events
-	deps := m.deps
+	deps, ctx := m.deps, m.ctx
 	return func() tea.Msg {
 		if old != nil {
-			closing, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), closeTimeout)
+			closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 			old.Close(closing)
 			cancel()
 		}
-		opened, err := session.Open(m.ctx, session.Options{
+		opened, err := session.Open(ctx, session.Options{
 			Team: team, Cwd: deps.Cwd, Model: model, Thinking: thinking, ConfigDir: deps.ConfigDir,
 			Executable: deps.Executable, Layout: deps.Layout, Store: deps.Store, Catalog: deps.Catalog,
 			Logger: deps.Logger, Observer: events.push,
 		})
-		return sessionMsg{gen: gen, session: opened, err: err}
+		return sessionMsg{gen: gen, team: team, model: model, thinking: thinking, session: opened, err: err}
 	}
 }
 
@@ -173,16 +229,25 @@ func (m *Model) detach() {
 }
 
 func (m *Model) attach(s *session.Session) tea.Cmd {
-	m.session, m.opening, m.running = s, false, false
+	m.saveDraft()
+	m.session, m.opening, m.running, m.teamID = s, false, false, s.Team
+	m.queued = nil
 	m.feed.Reset(s.Agent.Messages())
 	m.view.Reset()
 	m.agents = newRoster()
+	m.child = nil
+	m.recipient = domainRoot
 	m.input.Reset()
 	for _, message := range s.Agent.Messages() {
 		if text := typedText(message); text != "" {
 			m.input.Remember(text)
 		}
 	}
+	m.restoreDraft(domainRoot)
+	for _, id := range m.sessionIssues {
+		m.resolveIssue(id)
+	}
+	m.sessionIssues = m.sessionIssues[:0]
 	ctx, stop := context.WithCancel(m.ctx)
 	m.stop = stop
 	m.team = newPump[client.TeamUpdate]()
@@ -191,7 +256,12 @@ func (m *Model) attach(s *session.Session) tea.Cmd {
 	cmds := make([]tea.Cmd, 0, 3+len(s.Warnings))
 	cmds = append(cmds, m.nextEvents(), m.nextTeam(), waitDone(gen, s))
 	for _, warning := range s.Warnings {
-		cmds = append(cmds, m.notify(warning, toastWarn))
+		m.sessionIssues = append(m.sessionIssues,
+			m.addIssue(IssueWarn, "session warning", warning, true, nil))
+	}
+	m.recordTimeline("session", domainRoot, s.Team, "open")
+	if featureModeHook != nil {
+		cmds = append(cmds, featureModeHook(m, m.Mode()))
 	}
 	return tea.Batch(cmds...)
 }
@@ -211,49 +281,66 @@ func waitDone(gen int, s *session.Session) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if cmd, handled := m.routeModal(msg); handled {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.BackgroundColorMsg:
-		m.setTheme(msg.IsDark())
+		m.setTerminalDark(msg.IsDark())
 	case sessionMsg:
 		return m, m.onSession(msg)
 	case eventsMsg:
 		if msg.gen != m.gen {
 			return m, nil
 		}
+		cmds := make([]tea.Cmd, 0, len(msg.events)+2)
 		for _, event := range msg.events {
-			m.onEvent(event)
+			if cmd := m.onEvent(event); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 		}
-		return m, tea.Batch(m.nextEvents(), m.animate())
+		cmds = append(cmds, m.nextEvents(), m.animate())
+		return m, tea.Batch(cmds...)
 	case teamMsg:
 		if msg.gen != m.gen {
 			return m, nil
 		}
 		return m, tea.Batch(m.onTeam(msg.updates), m.nextTeam(), m.animate())
 	case doneMsg:
-		if msg.gen == m.gen && msg.err != nil && !m.quitting {
-			return m, m.notify("kernel connection lost", toastError)
-		}
+		return m, m.onDone(msg)
 	case childMsg:
 		return m, m.onChild(msg)
+	case sendMsg:
+		return m, m.onSend(msg)
 	case sessionsMsg:
-		m.openPicker(pickResume, "resume", msg.items, "")
+		return m, m.openPicker(pickResume, "resume", msg.items, "")
 	case toastMsg:
 		m.toast = toast(msg)
 		return m, m.animate()
+	case prefsSavedMsg:
+		if msg.err != nil {
+			m.addIssue(IssueError, "display preferences could not be saved", msg.err.Error(), true, func() tea.Cmd {
+				return m.savePrefs()
+			})
+		}
+		return m, nil
 	case tickMsg:
 		return m, m.onTick()
 	case closedMsg:
 		return m, tea.Quit
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
-	case tea.MouseWheelMsg:
-		m.onWheel(msg)
-	case tea.MouseClickMsg:
-		m.onClick(msg)
 	case tea.PasteMsg:
 		return m, m.input.Update(msg)
+	case tea.MouseWheelMsg:
+		return m, m.onWheel(msg)
+	case tea.MouseClickMsg:
+		return m, m.onClick(msg)
+	}
+	if cmd, handled := m.dispatchMessage(msg); handled {
+		return m, cmd
 	}
 	return m, nil
 }
@@ -267,24 +354,44 @@ func (m *Model) onSession(msg sessionMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		m.opening = false
-		return m.notify(msg.err.Error(), toastError)
+		team, model, thinking := msg.team, msg.model, msg.thinking
+		id := m.addIssue(IssueError, "session could not be opened", msg.err.Error(), true, func() tea.Cmd {
+			return m.open(team, model, thinking)
+		})
+		m.sessionIssues = append(m.sessionIssues, id)
+		m.recordTimeline("session", domainRoot, msg.err.Error(), "failed")
+		return m.animate()
 	}
 	return m.attach(msg.session)
 }
 
-func (m *Model) setTheme(dark bool) {
-	m.theme = theme.New(dark)
-	m.md = markdown.New(m.theme)
-	m.input.SetTheme(m.theme)
+// onDone handles the agent stopping. A lost connection keeps the transcript
+// on screen with a retry issue instead of quitting.
+func (m *Model) onDone(msg doneMsg) tea.Cmd {
+	if msg.gen != m.gen || msg.err == nil || m.quitting {
+		return nil
+	}
+	m.running = false
+	m.feed.Settle()
+	team := m.teamID
+	id := m.addIssue(IssueError, "kernel connection lost", msg.err.Error(), true, func() tea.Cmd {
+		return m.open(team, "", "")
+	})
+	m.sessionIssues = append(m.sessionIssues, id)
+	notify := m.notifyEvent(Notification{Kind: "failed", Title: "connection lost", Text: msg.err.Error()})
+	m.recordTimeline("session", domainRoot, msg.err.Error(), "lost")
+	return tea.Batch(notify, m.animate())
 }
 
+// notify shows a transient toast in the activity line.
 func (m *Model) notify(text string, level toastLevel) tea.Cmd {
 	return func() tea.Msg { return toastMsg{text: text, level: level, until: time.Now().Add(toastFor)} }
 }
 
 // animate keeps a single frame ticker alive while anything on screen moves.
+// Reduced motion disables the ticker entirely; events still repaint.
 func (m *Model) animate() tea.Cmd {
-	if m.ticking || !m.moving() {
+	if m.ticking || m.display.ReducedMotion || !m.moving() {
 		return nil
 	}
 	m.ticking = true
@@ -292,7 +399,10 @@ func (m *Model) animate() tea.Cmd {
 }
 
 func (m *Model) moving() bool {
-	if m.running || m.opening || m.agents.working() > 0 || time.Now().Before(m.toast.until) {
+	if m.display.ReducedMotion {
+		return false
+	}
+	if m.running || m.opening || m.agents.working() > 0 || m.toastActive() {
 		return true
 	}
 	return m.view.Animated(m.feed.Blocks()) || (m.child != nil && m.child.view.Animated(m.child.feed.Blocks()))
@@ -300,6 +410,9 @@ func (m *Model) moving() bool {
 
 func (m *Model) onTick() tea.Cmd {
 	m.ticking = false
+	if m.display.ReducedMotion {
+		return nil
+	}
 	m.tick++
 	return m.animate()
 }
@@ -330,3 +443,14 @@ func (m *Model) Shutdown(ctx context.Context) {
 		cancel()
 	}
 }
+
+// Accessors used by feature files and dialogs.
+
+func (m *Model) store() *store.Store           { return m.deps.Store }
+func (m *Model) catalog() *models.Catalog      { return m.deps.Catalog }
+func (m *Model) layoutPaths() paths.Layout     { return m.deps.Layout }
+func (m *Model) cwd() string                   { return m.deps.Cwd }
+func (m *Model) currentTeam() string           { return m.teamID }
+func (m *Model) logger() *slog.Logger          { return m.deps.Logger }
+func (m *Model) configDirectory() string       { return m.deps.ConfigDir }
+func (m *Model) rootSession() *session.Session { return m.session }

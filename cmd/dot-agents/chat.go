@@ -70,7 +70,7 @@ func (c *chatCmd) Run(e env) (err error) {
 	}
 	return app.Run(e.ctx, app.Deps{
 		Store: db, Catalog: catalog, Layout: e.layout, Cwd: cwd, ConfigDir: filepath.Dir(path),
-		Executable: executable, Logger: logger, Team: team, Model: c.Model,
+		ConfigPath: path, Executable: executable, Logger: logger, Team: team, Model: c.Model,
 		Thinking: cmp.Or(c.Thinking, file.Thinking),
 	})
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -82,11 +83,18 @@ func (m *Model) onTeam(updates []client.TeamUpdate) tea.Cmd {
 	for _, update := range updates {
 		m.agents.apply(update)
 	}
+	var cmds []tea.Cmd
+	if featureTeamHook != nil {
+		if cmd := featureTeamHook(m, updates); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
 	if m.child == nil {
-		return nil
+		return tea.Batch(cmds...)
 	}
 	m.child.stale = true
-	return m.loadChild()
+	cmds = append(cmds, m.loadChild())
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) showAgent(name string) tea.Cmd {
@@ -122,7 +130,11 @@ func (m *Model) onChild(msg childMsg) tea.Cmd {
 	}
 	child.loading = false
 	if msg.err != nil {
-		return m.notify(msg.err.Error(), toastError)
+		child.stale = true
+		m.addIssue(IssueWarn, "subagent transcript could not be loaded", msg.err.Error(), true, func() tea.Cmd {
+			return m.loadChild()
+		})
+		return nil
 	}
 	for _, entry := range msg.entries {
 		child.feed.Commit(entry.Message)
@@ -141,14 +153,60 @@ func (m *Model) childAgent() (client.AgentView, bool) {
 	return m.agents.named(m.child.name)
 }
 
-func (m *Model) send(name, text string) tea.Cmd {
-	member := m.session.Member
+// sendMsg reports the outcome of a message to a child agent.
+type sendMsg struct {
+	gen       int
+	recipient string
+	text      string
+	err       error
+}
+
+// sendTo sends text to a child agent without blocking the UI.
+func (m *Model) sendTo(name, text string) tea.Cmd {
+	gen := m.gen
+	member := (*client.Member)(nil)
+	if m.session != nil {
+		member = m.session.Member
+	}
+	ctx := m.ctx
 	return func() tea.Msg {
-		if err := member.SendUserMessage(context.WithoutCancel(m.ctx), name, text); err != nil {
-			return toastMsg{text: err.Error(), level: toastError}
+		if member == nil {
+			return sendMsg{gen: gen, recipient: name, text: text, err: errors.New("no session")}
 		}
+		return sendMsg{
+			gen: gen, recipient: name, text: text,
+			err: member.SendUserMessage(context.WithoutCancel(ctx), name, text),
+		}
+	}
+}
+
+// onSend restores the composer and adds a retry issue when a child send fails.
+func (m *Model) onSend(msg sendMsg) tea.Cmd {
+	if msg.gen != m.gen {
 		return nil
 	}
+	if msg.err == nil {
+		m.resolveIssueText("message to " + msg.recipient + " could not be sent")
+		return nil
+	}
+	recipient, text := msg.recipient, msg.text
+	m.addIssue(IssueError, "message to "+recipient+" could not be sent", msg.err.Error(), true, func() tea.Cmd {
+		return m.sendTo(recipient, text)
+	})
+	if m.Recipient() == recipient {
+		m.restoreComposer(text)
+	} else {
+		if m.drafts == nil {
+			m.drafts = map[string]string{}
+		}
+		if existing := m.drafts[recipient]; existing != "" {
+			m.drafts[recipient] = text + "\n\n" + existing
+		} else {
+			m.drafts[recipient] = text
+		}
+	}
+	m.recordTimeline("send", recipient, text, "failed")
+	return m.animate()
 }
 
 func (m *Model) interrupt(name string) tea.Cmd {

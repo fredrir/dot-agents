@@ -7,167 +7,208 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/fredrir/dot-agents/internal/llm"
+	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
+// appOnlyBindings are not part of the configurable keymap because the keymap
+// package reserves the composer keys they would collide with.
+const (
+	dismissIssueKey   = "ctrl+shift+x"
+	commandPaletteKey = "ctrl+k"
+	thinkingLevelKey  = "shift+tab"
+)
+
+// stubActionLabels are phase B/C features. A feature replaces one by calling
+// registerAction with the same action from its own file.
+var stubActionLabels = map[keymap.Action]string{
+	keymap.Help:        "help",
+	keymap.History:     "prompt history",
+	keymap.Search:      "search",
+	keymap.Timeline:    "timeline",
+	keymap.Sessions:    "sessions",
+	keymap.Preferences: "preferences",
+	keymap.Output:      "output viewer",
+	keymap.Rewind:      "rewind",
+	keymap.Export:      "export",
+	keymap.Attach:      "attachments",
+	keymap.Copy:        "copy",
+	keymap.Editor:      "external editor",
+	keymap.Shell:       "shell",
+}
+
 func (m *Model) onKey(msg tea.KeyPressMsg) tea.Cmd {
-	if m.palette.IsOpen() && m.palette.Picker {
-		return m.pickerKey(msg)
+	switch msg.String() {
+	case dismissIssueKey:
+		return m.dismissLatestIssue()
+	case commandPaletteKey:
+		return m.openCommands()
+	case thinkingLevelKey:
+		return m.cycleThinking()
 	}
-	if m.globalKey(msg) {
-		return nil
-	}
-	if m.palette.IsOpen() {
-		if cmd, handled := m.commandKey(msg); handled {
+	if action, ok := m.keys.Action(msg.String()); ok {
+		if cmd, handled := m.onAction(action); handled {
 			return cmd
 		}
 	}
-	switch msg.String() {
-	case "esc":
-		return m.escape()
-	case "ctrl+c":
-		switch {
-		case strings.TrimSpace(m.input.Value()) != "":
-			m.input.Reset()
-			m.palette.Close()
-		case m.running:
-			m.session.Agent.Abort()
-		default:
-			return m.quit()
-		}
-		return nil
-	case "ctrl+d":
-		if m.input.Value() == "" {
-			return m.quit()
-		}
-	case "enter":
-		return m.submit()
-	}
-	cmd := m.input.Update(msg)
-	m.syncCommands()
-	return cmd
+	return m.input.Update(msg)
 }
 
-func (m *Model) globalKey(msg tea.KeyPressMsg) bool {
-	switch msg.String() {
-	case "ctrl+t":
-		m.showThinking = !m.showThinking
-	case "ctrl+o":
-		m.showTools = !m.showTools
-	case "ctrl+g":
-		m.pickAgent()
-	case "shift+tab":
-		m.cycleThinking()
-	case "pgup":
-		m.viewport().Page(-1)
-	case "pgdown":
-		m.viewport().Page(1)
-	case "ctrl+end":
-		m.viewport().Bottom()
-	default:
-		return false
-	}
-	return true
-}
-
-func (m *Model) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.String() {
-	case "esc", "ctrl+c":
-		m.palette.Close()
-	case "enter":
-		return m.choose()
-	case "up", "ctrl+p":
-		m.palette.Move(-1)
-	case "down", "ctrl+n", "tab":
-		m.palette.Move(1)
-	case "backspace":
-		m.palette.Backspace()
-	default:
-		if msg.Text != "" && msg.Mod&^tea.ModShift == 0 {
-			m.palette.Type(msg.Text)
-		}
-	}
-	return nil
-}
-
-func (m *Model) commandKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	switch msg.String() {
-	case "up", "ctrl+p":
-		m.palette.Move(-1)
-	case "down", "ctrl+n":
-		m.palette.Move(1)
-	case "tab":
-		if item, ok := m.palette.Selected(); ok {
-			m.input.SetValue(item.Title)
-			m.syncCommands()
-		}
-	case "esc":
-		m.palette.Close()
-	case "enter":
-		item, ok := m.palette.Selected()
-		if !ok {
+// onAction is the central action dispatch. Built-ins run first, then feature
+// handlers from actionHandlers, then the placeholder stubs.
+func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
+	switch action {
+	case keymap.Send:
+		return m.submit(), true
+	case keymap.Newline, keymap.Complete:
+		// The composer owns these keys.
+		return nil, false
+	case keymap.Cancel, keymap.Back:
+		return m.escape(), true
+	case keymap.Quit:
+		m.saveDraft()
+		return m.quit(), true
+	case keymap.Clear:
+		return m.clear(), true
+	case keymap.Commands:
+		if strings.TrimSpace(m.input.Value()) != "" {
 			return nil, false
 		}
-		m.input.Reset()
-		m.palette.Close()
-		return m.run(item.Value), true
-	default:
+		return m.openCommands(), true
+	case keymap.Help, keymap.Shell:
+		// Prefix keys only act on an empty composer; otherwise they type.
+		if strings.TrimSpace(m.input.Value()) != "" {
+			return nil, false
+		}
+	case keymap.ToggleThinking:
+		return m.toggleThinking(), true
+	case keymap.ToggleTools:
+		return m.toggleTools(), true
+	case keymap.Expand:
+		return m.expandAllTools(), true
+	case keymap.Agents:
+		if handler := actionHandler(action); handler != nil {
+			return handler(m), true
+		}
+		return m.pickAgent(), true
+	case keymap.Mode:
+		if handler := actionHandler(action); handler != nil {
+			return handler(m), true
+		}
+		return m.cycleMode(), true
+	case keymap.Plan:
+		if handler := actionHandler(action); handler != nil {
+			return handler(m), true
+		}
+		return m.setMode(ModePlan), true
+	case keymap.ScrollUp:
+		m.viewport().Scroll(-wheelLines)
+		return nil, true
+	case keymap.ScrollDown:
+		m.viewport().Scroll(wheelLines)
+		return nil, true
+	case keymap.PageUp:
+		m.viewport().Page(-1)
+		return nil, true
+	case keymap.PageDown:
+		m.viewport().Page(1)
+		return nil, true
+	case keymap.Bottom:
+		m.viewport().Bottom()
+		return nil, true
+	case keymap.QueueEdit:
+		return m.queueEdit(), true
+	case keymap.Retry:
+		return m.retryLatestIssue(), true
+	case keymap.Interrupt:
+		return m.interruptRecipient(), true
+	case keymap.SearchNext, keymap.SearchPrev:
+		// Search navigation only when a search is active and the composer is
+		// empty; otherwise n/N type into the composer.
+		if handler := actionHandler(action); handler != nil && m.highlight != nil && strings.TrimSpace(m.input.Value()) == "" {
+			return handler(m), true
+		}
 		return nil, false
 	}
-	return nil, true
+	if handler := actionHandler(action); handler != nil {
+		return handler(m), true
+	}
+	if label, ok := stubActionLabels[action]; ok {
+		return m.stub(label), true
+	}
+	return nil, false
 }
 
-// syncCommands opens the command palette while the input is a bare slash command.
-func (m *Model) syncCommands() {
-	value := m.input.Value()
-	if strings.HasPrefix(value, "/") && !strings.ContainsAny(value, " \n") {
-		if !m.palette.IsOpen() {
-			m.palette.Open(pickCommand, "", commands, false, "")
-		}
-		m.palette.Filter(value[1:])
-		return
-	}
-	if m.palette.IsOpen() && !m.palette.Picker {
-		m.palette.Close()
-	}
-}
-
-// escape stops whatever agent is on screen; with nothing running it leaves a subagent view.
-func (m *Model) escape() tea.Cmd {
-	if m.child != nil {
-		if view, ok := m.childAgent(); ok && view.Working() {
-			return m.interrupt(m.child.name)
-		}
-		m.child = nil
+// openCommands shows the slash command palette.
+func (m *Model) openCommands() tea.Cmd {
+	if palette, ok := m.modal().(*paletteModal); ok && palette.list.Kind == pickCommand {
 		return nil
 	}
-	if m.running && m.session != nil {
+	return m.openPicker(pickCommand, "commands", m.commandItems(), "")
+}
+
+// escape returns from a child view or cancels the root turn. It never
+// interrupts a working child; ctrl+c does that for the current recipient.
+func (m *Model) escape() tea.Cmd {
+	if m.child != nil {
+		return m.returnToLead()
+	}
+	if m.running && m.session != nil && m.Recipient() == domainRoot {
 		m.session.Agent.Abort()
 	}
 	return nil
 }
 
-func (m *Model) submit() tea.Cmd {
-	text := strings.TrimSpace(m.input.Value())
-	if text == "" || m.session == nil {
+// clear empties the composer, interrupts the recipient, closes a dialog, or
+// quits, in that order.
+func (m *Model) clear() tea.Cmd {
+	if m.input.Value() != "" {
+		m.input.Reset()
+		m.saveDraft()
 		return nil
 	}
-	if command, ok := commandNamed(text); ok {
+	if m.recipientWorking() {
+		return m.interruptRecipient()
+	}
+	if m.modal() != nil {
+		return m.popModal()
+	}
+	m.saveDraft()
+	return m.quit()
+}
+
+// submit sends the composer to the recipient, or runs an exact slash command.
+func (m *Model) submit() tea.Cmd {
+	text := strings.TrimSpace(m.input.Value())
+	if text == "" {
+		return nil
+	}
+	if command, ok := m.commandNamed(text); ok {
 		m.input.Reset()
-		m.palette.Close()
 		return m.run(command)
 	}
-	m.input.Remember(text)
-	m.input.Reset()
-	m.palette.Close()
-	if m.child != nil {
-		m.child.view.Bottom()
-		return m.send(m.child.name, text)
+	if m.session == nil {
+		return m.notify("no session; configure a model first", toastWarn)
 	}
-	m.view.Bottom()
-	m.feed.Queue(text)
-	m.session.Agent.Submit(llm.UserText(llm.OriginTyped, "", text))
-	return m.animate()
+	m.input.Remember(text)
+	if m.Recipient() == domainRoot {
+		m.input.Reset()
+		m.saveDraft()
+		if m.viewingAgent(domainRoot) {
+			m.view.Bottom()
+		}
+		m.enqueue(text)
+		m.session.Agent.Submit(llm.UserText(llm.OriginTyped, "", text))
+		m.recordTimeline("send", domainRoot, text, "")
+		return m.animate()
+	}
+	m.input.Reset()
+	m.saveDraft()
+	recipient := m.Recipient()
+	if m.child != nil {
+		m.child.stale = true
+	}
+	return tea.Batch(m.sendTo(recipient, text), m.loadChild())
 }
 
 func (m *Model) viewport() *transcript.Viewport {
@@ -184,7 +225,7 @@ func (m *Model) blocks() []transcript.Block {
 	return m.feed.Blocks()
 }
 
-func (m *Model) onWheel(msg tea.MouseWheelMsg) {
+func (m *Model) onWheel(msg tea.MouseWheelMsg) tea.Cmd {
 	switch msg.Button {
 	case tea.MouseWheelUp:
 		m.viewport().Scroll(-wheelLines)
@@ -192,15 +233,24 @@ func (m *Model) onWheel(msg tea.MouseWheelMsg) {
 		m.viewport().Scroll(wheelLines)
 	default:
 	}
+	return nil
 }
 
-// onClick expands or collapses the thinking or tool block under the pointer.
-func (m *Model) onClick(msg tea.MouseClickMsg) {
-	if msg.Button != tea.MouseLeft || !image.Pt(msg.X, msg.Y).In(m.transcriptArea) {
-		return
+// onClick retries or dismisses a failure, or expands/collapses the thinking or
+// tool block under the pointer.
+func (m *Model) onClick(msg tea.MouseClickMsg) tea.Cmd {
+	if msg.Button != tea.MouseLeft {
+		return nil
+	}
+	if cmd, handled := m.clickIssue(msg.X, msg.Y); handled {
+		return cmd
+	}
+	if !image.Pt(msg.X, msg.Y).In(m.transcriptArea) {
+		return nil
 	}
 	block := m.viewport().At(msg.Y - m.transcriptArea.Min.Y)
 	if toggler, ok := block.(transcript.Toggler); ok {
 		toggler.Toggle(m.renderContext(m.transcriptArea.Dx()))
 	}
+	return nil
 }
