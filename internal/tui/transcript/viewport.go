@@ -1,9 +1,6 @@
 package transcript
 
 import (
-	"reflect"
-	"sort"
-
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 	"github.com/fredrir/dot-agents/internal/tui/ui"
 )
@@ -18,26 +15,37 @@ const (
 )
 
 // cacheKey identifies one cached render of a block. Every context value that can
-// change Render's output belongs in the key. Highlight is applied per draw to the
-// cached raw lines, so a changing search query never invalidates the cache;
-// highlight is a best-effort identity of the callback (0 when search is off) that
-// only namespaces renders made while a particular highlighter is active.
+// change Render's output belongs in the key. Highlight is deliberately absent:
+// it is applied per draw to the cached raw lines, so toggling or changing search
+// never re-renders a block. Width is part of the key, so renders for a previous
+// terminal width stay available instead of being overwritten; the entry limit
+// below bounds the extra memory.
 type cacheKey struct {
-	width     int
-	version   uint64
-	thinking  bool
-	tools     bool
-	compact   bool
-	highlight uintptr
-	gap       int
-	frame     int
-	theme     *theme.Theme
+	block    Block
+	width    int
+	version  uint64
+	thinking bool
+	tools    bool
+	compact  bool
+	gap      int
+	frame    int
+	theme    *theme.Theme
 }
 
+// rendered is one immutable cached render and a node of the LRU list. Entries are
+// linked most- to least-recently drawn; eviction only unlinks the tail.
 type rendered struct {
-	key   cacheKey
-	lines []string
-	used  uint64
+	key        cacheKey
+	lines      []string
+	prev, next *rendered
+}
+
+// CacheStats reports render cache activity. It is mainly for tests and profiling.
+type CacheStats struct {
+	Hits      int // draws served from a cached render
+	Misses    int // renders computed after a cache miss
+	Prunes    int // prune passes that evicted at least one entry
+	Evictions int // cached renders dropped to keep memory bounded
 }
 
 // anchor names a position by block identity plus a line offset, so replacing the
@@ -64,23 +72,27 @@ type row struct {
 // scroll. Following mode sticks to the bottom; scrolling up switches to anchored
 // mode until the bottom is reached again.
 type Viewport struct {
-	cache  map[Block]*rendered
+	cache  map[cacheKey]*rendered
+	newest *rendered // LRU head, most recently drawn
+	oldest *rendered // LRU tail, next to evict
+	stats  CacheStats
 	follow bool
 	top    anchor
-	rows   []row
+	rows   []row // window of the last frame, backed by rowBuf
+	rowBuf []row // reused window storage
 	more   bool
 
 	blocks []Block
 	ctx    Context
 	height int
 
-	seq         uint64 // frame stamp for cache eviction
-	highlightID uintptr
-	sel         Block
-	selIndex    int // last known index of sel, used when a streamed block is replaced
+	sel      Block
+	selIndex int // last known index of sel, used when a streamed block is replaced
 }
 
-func NewViewport() *Viewport { return &Viewport{cache: map[Block]*rendered{}, follow: true} }
+func NewViewport() *Viewport {
+	return &Viewport{cache: map[cacheKey]*rendered{}, follow: true}
+}
 
 func (v *Viewport) Following() bool { return v.follow }
 
@@ -103,7 +115,7 @@ func (v *Viewport) Home() {
 // Reset forgets cached renders and selection, for when the blocks are replaced
 // wholesale (a new session, or rewinding to a different conversation).
 func (v *Viewport) Reset() {
-	v.cache = map[Block]*rendered{}
+	v.cache, v.newest, v.oldest, v.stats = map[cacheKey]*rendered{}, nil, nil, CacheStats{}
 	v.follow, v.top, v.rows, v.more = true, anchor{}, nil, false
 	v.sel, v.selIndex = nil, 0
 }
@@ -120,6 +132,12 @@ func (v *Viewport) Animated(blocks []Block) bool {
 
 // CacheSize reports how many block renders are cached. It is mainly for tests.
 func (v *Viewport) CacheSize() int { return len(v.cache) }
+
+// CacheLimit reports the maximum number of cached renders for the current height.
+func (v *Viewport) CacheLimit() int { return v.cacheLimit() }
+
+// Stats reports cumulative cache activity since construction or the last Reset.
+func (v *Viewport) Stats() CacheStats { return v.stats }
 
 // Top reports the block and line offset at the top of the anchored window.
 func (v *Viewport) Top() (Block, int) { return v.top.block, v.top.line }
@@ -149,21 +167,74 @@ func (v *Viewport) lines(i int) []string {
 	}
 	block, gap := v.blocks[i], v.gap(i)
 	key := cacheKey{
-		width: v.ctx.Width, version: block.Version(), thinking: v.ctx.Thinking, tools: v.ctx.Tools,
-		compact: v.ctx.Compact, highlight: v.highlightID, gap: gap, theme: v.ctx.Theme,
+		block: block, width: v.ctx.Width, version: block.Version(), thinking: v.ctx.Thinking,
+		tools: v.ctx.Tools, compact: v.ctx.Compact, gap: gap, theme: v.ctx.Theme,
 	}
 	if block.Animated() {
 		key.frame = v.ctx.Frame
 	}
-	if cached, ok := v.cache[block]; ok && cached.key == key {
-		cached.used = v.seq
+	if cached, ok := v.cache[key]; ok {
+		v.stats.Hits++
+		v.touch(cached)
 		return cached.lines
 	}
+	v.stats.Misses++
 	body := block.Render(v.ctx)
+	// Copy, so a block that mutates or reuses its render buffer can never change
+	// lines that are already cached.
 	lines := make([]string, gap, gap+len(body))
 	lines = append(lines, body...)
-	v.cache[block] = &rendered{key: key, lines: lines, used: v.seq}
+	entry := &rendered{key: key, lines: lines}
+	v.cache[key] = entry
+	v.pushNewest(entry)
+	v.prune()
 	return lines
+}
+
+// touch marks an entry as the most recently drawn one.
+func (v *Viewport) touch(entry *rendered) {
+	if v.newest == entry {
+		return
+	}
+	v.unlink(entry)
+	v.pushNewest(entry)
+}
+
+func (v *Viewport) unlink(entry *rendered) {
+	if entry.prev != nil {
+		entry.prev.next = entry.next
+	} else {
+		v.newest = entry.next
+	}
+	if entry.next != nil {
+		entry.next.prev = entry.prev
+	} else {
+		v.oldest = entry.prev
+	}
+	entry.prev, entry.next = nil, nil
+}
+
+func (v *Viewport) pushNewest(entry *rendered) {
+	entry.prev, entry.next = nil, v.newest
+	if v.newest != nil {
+		v.newest.prev = entry
+	}
+	v.newest = entry
+	if v.oldest == nil {
+		v.oldest = entry
+	}
+}
+
+// evictOldest drops the least recently drawn render in O(1).
+func (v *Viewport) evictOldest() bool {
+	entry := v.oldest
+	if entry == nil {
+		return false
+	}
+	v.unlink(entry)
+	delete(v.cache, entry.key)
+	v.stats.Evictions++
+	return true
 }
 
 func (v *Viewport) setAnchor(i, line int) {
@@ -180,50 +251,46 @@ func (v *Viewport) setAnchor(i, line int) {
 // cacheLimit keeps memory bounded independently of history depth.
 func (v *Viewport) cacheLimit() int { return max(4*v.height, minCacheEntries) }
 
+// prune evicts least recently drawn renders until the cache fits its limit. It
+// never scans or sorts the cache: deleting the tail is O(1), so each insertion
+// pays for at most a constant number of evictions. A shrinking window may evict
+// a batch once, because the entry limit is tied to the height.
 func (v *Viewport) prune() {
 	limit := v.cacheLimit()
 	if len(v.cache) <= limit {
 		return
 	}
-	type stale struct {
-		block Block
-		used  uint64
-	}
-	old := make([]stale, 0, len(v.cache))
-	for block, cached := range v.cache {
-		if cached.used != v.seq {
-			old = append(old, stale{block: block, used: cached.used})
+	v.stats.Prunes++
+	for len(v.cache) > limit {
+		if !v.evictOldest() {
+			return
 		}
-	}
-	// Evict least recently drawn entries first; entries from this frame are kept.
-	sort.Slice(old, func(a, b int) bool { return old[a].used < old[b].used })
-	for _, entry := range old {
-		if len(v.cache) <= limit {
-			break
-		}
-		delete(v.cache, entry.block)
 	}
 }
 
-func (v *Viewport) Draw(scr ui.Screen, area ui.Rect, blocks []Block, ctx Context) {
-	v.seq++
-	v.blocks, v.ctx, v.height = blocks, ctx, area.Dy()
-	// Go has no comparable function values; the code pointer still separates
-	// different highlighters while staying stable for a method value or closure.
-	v.highlightID = 0
-	if ctx.Highlight != nil {
-		v.highlightID = reflect.ValueOf(ctx.Highlight).Pointer()
+// scratch returns the reusable row window storage, growing it only when the
+// window gets taller. Draw replaces v.rows every frame, so sharing the backing
+// array between frames is safe and avoids a window-sized allocation per frame.
+func (v *Viewport) scratch() []row {
+	if cap(v.rowBuf) < v.height {
+		v.rowBuf = make([]row, v.height)
 	}
+	return v.rowBuf[:v.height]
+}
+
+func (v *Viewport) Draw(scr ui.Screen, area ui.Rect, blocks []Block, ctx Context) {
+	v.blocks, v.ctx, v.height = blocks, ctx, area.Dy()
 	v.resolveSelection()
 	v.rows = v.window()
 	v.prune()
+	highlight := v.ctx.Highlight
 	for i, r := range v.rows {
 		text := r.text
 		// Highlight works on the rendered line (ANSI intact) so the block's own
 		// styling survives; line is zero-based inside Block.Render's result and
 		// separator rows are never passed. Cached lines are immutable.
-		if r.block != nil && r.body >= 0 && v.ctx.Highlight != nil {
-			text = v.ctx.Highlight(r.block, r.body, text)
+		if highlight != nil && r.block != nil && r.body >= 0 {
+			text = highlight(r.block, r.body, text)
 		}
 		ui.Line(scr, ui.Area(area.Min.X, area.Min.Y+i, area.Dx(), 1), text)
 	}
@@ -240,27 +307,29 @@ func (v *Viewport) window() []row {
 	return v.fromTop()
 }
 
+// fromBottom fills the window from its end. Rows are written bottom-up into the
+// shared scratch storage and reversed once, so no block-sized chunk or prepend
+// allocation is needed per frame.
 func (v *Viewport) fromBottom() []row {
-	rows := make([]row, 0, v.height)
-	firstIndex, firstLine := -1, 0
-	for i := len(v.blocks) - 1; i >= 0 && len(rows) < v.height; i-- {
+	buf := v.scratch()
+	n := 0
+	for i := len(v.blocks) - 1; i >= 0 && n < v.height; i-- {
 		lines := v.lines(i)
 		gap := v.gap(i)
-		start := max(len(lines)-(v.height-len(rows)), 0)
-		chunk := make([]row, 0, len(lines)-start)
-		for j := start; j < len(lines); j++ {
-			chunk = append(chunk, v.row(i, gap, j, lines[j]))
+		start := max(len(lines)-(v.height-n), 0)
+		for j := len(lines) - 1; j >= start; j-- {
+			buf[n] = v.row(i, gap, j, lines[j])
+			n++
 		}
-		rows = append(chunk, rows...)
-		if start < len(lines) {
-			firstIndex, firstLine = i, start
-		}
+	}
+	for a, b := 0, n-1; a < b; a, b = a+1, b-1 {
+		buf[a], buf[b] = buf[b], buf[a]
 	}
 	v.more = false
-	if firstIndex >= 0 {
-		v.setAnchor(firstIndex, firstLine)
+	if n > 0 {
+		v.setAnchor(buf[0].index, buf[0].line)
 	}
-	return rows
+	return buf[:n]
 }
 
 // fromTop fills the window downward from the anchor. When the anchor leaves less
@@ -269,9 +338,10 @@ func (v *Viewport) fromBottom() []row {
 func (v *Viewport) fromTop() []row {
 	i, line := v.resolveTop()
 	i0, l0 := i, line
-	rows := make([]row, 0, v.height)
+	buf := v.scratch()
+	n := 0
 	filledMidBlock := false
-	for len(rows) < v.height && i < len(v.blocks) {
+	for n < v.height && i < len(v.blocks) {
 		lines := v.lines(i)
 		if line >= len(lines) {
 			line = 0
@@ -279,8 +349,9 @@ func (v *Viewport) fromTop() []row {
 			continue
 		}
 		gap := v.gap(i)
-		for ; line < len(lines) && len(rows) < v.height; line++ {
-			rows = append(rows, v.row(i, gap, line, lines[line]))
+		for ; line < len(lines) && n < v.height; line++ {
+			buf[n] = v.row(i, gap, line, lines[line])
+			n++
 		}
 		if line < len(lines) {
 			filledMidBlock = true
@@ -289,23 +360,32 @@ func (v *Viewport) fromTop() []row {
 		i++
 		line = 0
 	}
-	if len(rows) == v.height {
+	if n == v.height {
 		v.more = filledMidBlock || i < len(v.blocks)
-	} else {
-		v.more = false
-		rows = v.fillAbove(i0, l0, rows)
+		if n > 0 {
+			v.setAnchor(buf[0].index, buf[0].line)
+		}
+		return buf[:n]
 	}
-	if len(rows) > 0 {
-		v.setAnchor(rows[0].index, rows[0].line)
+	v.more = false
+	// Move the rows below the anchor to the end of the window, then fill the
+	// space above them backwards. Both steps reuse the same scratch storage.
+	need := v.height - n
+	copy(buf[need:], buf[:n])
+	pos := v.fillAbove(i0, l0, buf, need)
+	if pos < v.height {
+		v.setAnchor(buf[pos].index, buf[pos].line)
 	}
-	return rows
+	return buf[pos:v.height]
 }
 
-// fillAbove prepends up to height-1 lines above the anchor, so a resized window
-// stays full without moving the content the anchor named. Measurement is bounded.
-func (v *Viewport) fillAbove(i, line int, rows []row) []row {
-	need := v.height - len(rows)
+// fillAbove prepends up to start lines above the anchor, writing backwards into
+// buf so no temporary row slice is needed. It returns the offset where the
+// window starts. Measurement is bounded.
+func (v *Viewport) fillAbove(i, line int, buf []row, start int) int {
+	need := start
 	budget := v.measureBudget()
+	pos := start
 	for need > 0 {
 		if i < 0 || i >= len(v.blocks) {
 			break
@@ -330,15 +410,14 @@ func (v *Viewport) fillAbove(i, line int, rows []row) []row {
 			break
 		}
 		gap := v.gap(i)
-		pre := make([]row, 0, take)
-		for j := line - take; j < line; j++ {
-			pre = append(pre, v.row(i, gap, j, lines[j]))
+		for j := line - 1; j >= line-take; j-- {
+			pos--
+			buf[pos] = v.row(i, gap, j, lines[j])
 		}
-		rows = append(pre, rows...)
 		line -= take
 		need -= take
 	}
-	return rows
+	return pos
 }
 
 func (v *Viewport) measureBudget() int { return max(2*v.height+8, minMeasureBudget) }
