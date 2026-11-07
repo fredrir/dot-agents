@@ -1,6 +1,11 @@
 package llm
 
-import "strings"
+import (
+	"encoding/base64"
+	"net/http"
+	"slices"
+	"strings"
+)
 
 type Role string
 
@@ -17,6 +22,7 @@ const (
 	PartThinking   PartKind = "thinking"
 	PartToolCall   PartKind = "toolCall"
 	PartToolResult PartKind = "toolResult"
+	PartImage      PartKind = "image"
 )
 
 // Origin tells why a user-role message exists; empty means the user typed it.
@@ -42,6 +48,8 @@ const (
 	StopAborted StopReason = "aborted"
 )
 
+// Part is one piece of a message. For PartImage, Text is an https URL or a data
+// URL ("data:image/png;base64,..."), MIMEType and Name describe the file.
 type Part struct {
 	Kind      PartKind `json:"kind"`
 	Text      string   `json:"text,omitempty"`
@@ -52,6 +60,7 @@ type Part struct {
 	Signature string   `json:"signature,omitempty"`
 	Label     string   `json:"label,omitempty"`
 	Summary   string   `json:"summary,omitempty"`
+	MIMEType  string   `json:"mimeType,omitempty"`
 }
 
 type Usage struct {
@@ -77,6 +86,30 @@ type Message struct {
 
 func UserText(origin Origin, sender, text string) Message {
 	return Message{Role: RoleUser, Origin: origin, Sender: sender, Parts: []Part{{Kind: PartText, Text: text}}}
+}
+
+// UserContent builds a user message from explicit parts, keeping their order.
+func UserContent(origin Origin, sender string, parts ...Part) Message {
+	return Message{Role: RoleUser, Origin: origin, Sender: sender, Parts: slices.Clone(parts)}
+}
+
+// ImagePart embeds raw image bytes as a data URL part. An empty mimeType is
+// sniffed from data; an empty name is allowed.
+func ImagePart(name, mimeType string, data []byte) Part {
+	if mimeType == "" {
+		mimeType = http.DetectContentType(data)
+	}
+	return Part{
+		Kind:     PartImage,
+		Text:     "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data),
+		MIMEType: mimeType,
+		Name:     name,
+	}
+}
+
+// ImageURLPart references an image by URL (https or data) without copying its bytes.
+func ImageURLPart(name, url string) Part {
+	return Part{Kind: PartImage, Text: url, Name: name}
 }
 
 func ToolResult(call Part, text, summary string, isError bool) Message {

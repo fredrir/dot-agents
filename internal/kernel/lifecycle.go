@@ -25,6 +25,8 @@ type child struct {
 	id    string
 	epoch int64
 	proc  runtime.Process
+	// taskSeq is the spawn task waiting to be acknowledged, or zero once the child has started.
+	taskSeq int64
 
 	mu           sync.Mutex
 	status       domain.Status
@@ -122,16 +124,9 @@ func (k *Kernel) startProcess(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	pending, err := k.store.Q().ListPendingInbox(ctx, id)
+	task, err := k.pendingTask(ctx, id)
 	if err != nil {
 		return fmt.Errorf("pending inbox: %w", err)
-	}
-	var task *storedb.Inbox
-	for i := range pending {
-		if pending[i].Kind == kindTask {
-			task = &pending[i]
-			break
-		}
 	}
 	var epoch int64
 	now := k.nowMS()
@@ -164,12 +159,12 @@ func (k *Kernel) startProcess(ctx context.Context, id string) error {
 		k.failStart(ctx, row, err)
 		return nil
 	}
-	if task != nil {
-		k.markDelivered(ctx, id, task.Seq)
-	}
 	c := &child{
 		id: id, epoch: epoch, proc: proc, status: domain.StatusStarting, lastActive: k.now(),
 		exited: make(chan struct{}), parentAddress: parentAddressOf(row), activeTools: map[string]string{},
+	}
+	if task != nil {
+		c.taskSeq = task.Seq
 	}
 	k.mu.Lock()
 	k.live[id] = c
@@ -237,8 +232,10 @@ func (k *Kernel) supervise(parent context.Context, c *child) {
 func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 	switch event.Kind {
 	case runtime.EventSession:
+		k.consumeTask(ctx, c)
 		k.recordSession(ctx, c.id, event.SessionFile)
 	case runtime.EventRunStarted:
+		k.consumeTask(ctx, c)
 		c.mu.Lock()
 		c.status, c.lastActive = domain.StatusRunning, k.now()
 		if c.idleTimer != nil {
@@ -291,6 +288,23 @@ func (c *child) endTool(callID string) string {
 		return ""
 	}
 	return c.activeTools[order[len(order)-1]]
+}
+
+// consumeTask acknowledges the spawn task once the child has proven it started a
+// session or a turn. Until then the task stays pending, so a restart can hand it
+// to the replacement process instead of losing the prompt.
+func (k *Kernel) consumeTask(ctx context.Context, c *child) {
+	c.mu.Lock()
+	seq := c.taskSeq
+	c.mu.Unlock()
+	if seq == 0 || !k.markDelivered(ctx, c.id, seq) {
+		return
+	}
+	c.mu.Lock()
+	if c.taskSeq == seq {
+		c.taskSeq = 0
+	}
+	c.mu.Unlock()
 }
 
 func (k *Kernel) recordSession(ctx context.Context, id, file string) {
@@ -484,6 +498,20 @@ func (k *Kernel) resumeTeam(ctx context.Context) {
 		}
 		k.schedule(row.ID)
 	}
+}
+
+// pendingTask returns the spawn task that has not been consumed yet, if any.
+func (k *Kernel) pendingTask(ctx context.Context, id string) (*storedb.Inbox, error) {
+	pending, err := k.store.Q().ListPendingInbox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pending {
+		if pending[i].Kind == kindTask {
+			return &pending[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func argString(args map[string]any, key string) string {

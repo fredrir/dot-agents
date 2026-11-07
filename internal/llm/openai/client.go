@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/openai/openai-go/v3/option"
@@ -140,6 +141,13 @@ func joined(parts []llm.Part, kind llm.PartKind) string {
 		}
 	}
 	return strings.Join(texts, "\n")
+}
+
+// hasImage reports whether parts carry an image the provider can serialize.
+func hasImage(parts []llm.Part) bool {
+	return slices.ContainsFunc(parts, func(part llm.Part) bool {
+		return part.Kind == llm.PartImage && part.Text != ""
+	})
 }
 
 func toolOutput(part llm.Part) string {

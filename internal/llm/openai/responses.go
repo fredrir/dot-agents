@@ -69,11 +69,7 @@ func (p responsesProvider) input(messages []llm.Message) responses.ResponseInput
 	for _, message := range messages {
 		switch message.Role {
 		case llm.RoleUser:
-			items = append(items, responses.ResponseInputItemUnionParam{OfMessage: &responses.EasyInputMessageParam{
-				Type:    responses.EasyInputMessageTypeMessage,
-				Role:    responses.EasyInputMessageRoleUser,
-				Content: responses.EasyInputMessageContentUnionParam{OfString: sdk.String(joined(message.Parts, llm.PartText))},
-			}})
+			items = append(items, responses.ResponseInputItemUnionParam{OfMessage: responsesUser(message.Parts)})
 		case llm.RoleAssistant:
 			items = append(items, p.assistant(message.Parts)...)
 		case llm.RoleTool:
@@ -88,6 +84,34 @@ func (p responsesProvider) input(messages []llm.Message) responses.ResponseInput
 		}
 	}
 	return items
+}
+
+// responsesUser keeps the string content form for text-only parts, so plain
+// prompts serialize exactly as before; images switch to the input content list.
+func responsesUser(parts []llm.Part) *responses.EasyInputMessageParam {
+	message := &responses.EasyInputMessageParam{
+		Type:    responses.EasyInputMessageTypeMessage,
+		Role:    responses.EasyInputMessageRoleUser,
+		Content: responses.EasyInputMessageContentUnionParam{OfString: sdk.String(joined(parts, llm.PartText))},
+	}
+	if !hasImage(parts) {
+		return message
+	}
+	var content responses.ResponseInputMessageContentListParam
+	for _, part := range parts {
+		switch {
+		case part.Kind == llm.PartText && part.Text != "":
+			content = append(content, responses.ResponseInputContentUnionParam{
+				OfInputText: &responses.ResponseInputTextParam{Text: part.Text},
+			})
+		case part.Kind == llm.PartImage && part.Text != "":
+			content = append(content, responses.ResponseInputContentUnionParam{
+				OfInputImage: &responses.ResponseInputImageParam{ImageURL: sdk.String(part.Text)},
+			})
+		}
+	}
+	message.Content = responses.EasyInputMessageContentUnionParam{OfInputItemContentList: content}
+	return message
 }
 
 func (p responsesProvider) assistant(parts []llm.Part) []responses.ResponseInputItemUnionParam {

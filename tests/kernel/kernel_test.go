@@ -275,6 +275,18 @@ func TestQueuedChildStartsAfterRestartWithItsTask(t *testing.T) {
 	require.Contains(t, revived.Spec.Prompt, "Investigate X")
 }
 
+func TestConsumedTaskIsNotReplayedAfterRestart(t *testing.T) {
+	h := newHarness(t)
+	process := h.spawn("scout")
+	process.Emit(runtime.Event{Kind: runtime.EventRunStarted})
+	require.Eventually(t, func() bool { return h.status("scout") == domain.StatusRunning }, waitFor, tick)
+	h.kernel.Shutdown(context.Background())
+
+	h.boot()
+	revived := h.fake.Next(t)
+	require.Empty(t, revived.Spec.Prompt)
+}
+
 func TestTaskBoardThroughTools(t *testing.T) {
 	h := newHarness(t)
 	worker := h.spawn("worker").Caller(t)

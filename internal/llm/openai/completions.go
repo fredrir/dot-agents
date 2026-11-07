@@ -76,7 +76,7 @@ func (p completionsProvider) messages(req llm.Request) []sdk.ChatCompletionMessa
 	for _, message := range req.Messages {
 		switch message.Role {
 		case llm.RoleUser:
-			messages = append(messages, sdk.UserMessage(joined(message.Parts, llm.PartText)))
+			messages = append(messages, completionsUser(message.Parts))
 		case llm.RoleAssistant:
 			if assistant, ok := p.assistant(message.Parts); ok {
 				messages = append(messages, assistant)
@@ -90,6 +90,30 @@ func (p completionsProvider) messages(req llm.Request) []sdk.ChatCompletionMessa
 		}
 	}
 	return messages
+}
+
+// completionsUser keeps the string content form for text-only parts, so plain
+// prompts serialize exactly as before; images switch to the content array form.
+func completionsUser(parts []llm.Part) sdk.ChatCompletionMessageParamUnion {
+	if !hasImage(parts) {
+		return sdk.UserMessage(joined(parts, llm.PartText))
+	}
+	var content []sdk.ChatCompletionContentPartUnionParam
+	for _, part := range parts {
+		switch {
+		case part.Kind == llm.PartText && part.Text != "":
+			content = append(content, sdk.ChatCompletionContentPartUnionParam{
+				OfText: &sdk.ChatCompletionContentPartTextParam{Text: part.Text},
+			})
+		case part.Kind == llm.PartImage && part.Text != "":
+			content = append(content, sdk.ChatCompletionContentPartUnionParam{
+				OfImageURL: &sdk.ChatCompletionContentPartImageParam{
+					ImageURL: sdk.ChatCompletionContentPartImageImageURLParam{URL: part.Text},
+				},
+			})
+		}
+	}
+	return sdk.UserMessage(content)
 }
 
 func (p completionsProvider) assistant(parts []llm.Part) (sdk.ChatCompletionMessageParamUnion, bool) {

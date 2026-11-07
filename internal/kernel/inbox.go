@@ -153,14 +153,16 @@ func (k *Kernel) AckInbox(ctx context.Context, caller Caller, seqs []int64) erro
 	})
 }
 
-func (k *Kernel) markDelivered(ctx context.Context, agentID string, seq int64) {
+func (k *Kernel) markDelivered(ctx context.Context, agentID string, seq int64) bool {
 	err := k.tx(ctx, func(q *storedb.Queries) error {
 		_, err := q.MarkInboxDelivered(ctx, storedb.MarkInboxDeliveredParams{AgentID: agentID, Seq: seq, Now: k.nowMS()})
 		return err
 	})
 	if err != nil {
 		k.log.Warn("mark delivered", "agent", agentID, "seq", seq, "err", err)
+		return false
 	}
+	return true
 }
 
 func waitDuration(timeoutMS *int64) (time.Duration, error) {
