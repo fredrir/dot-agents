@@ -159,6 +159,7 @@ type TranscriptFt struct {
 	Origin    string
 	CreatedAt string
 	Body      string
+	CwdKey    string
 }
 
 type Wait struct {

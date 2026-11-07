@@ -515,8 +515,8 @@ func (m *Model) welcomeStatus() welcome.Status {
 	return status
 }
 
-// welcomeControls are the live key hints for the two action rows: send, help
-// and the first-run setup key, plus cancel while a session is opening.
+// welcomeControls are the live key hints for the action row: send, help and
+// the first-run setup key, plus cancel while a session is opening.
 func (m *Model) welcomeControls() []welcome.Control {
 	return []welcome.Control{
 		{Keys: b3OneLine(m.keys.Hint(keymap.Send)), Label: "send"},

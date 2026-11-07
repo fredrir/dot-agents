@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,6 +83,14 @@ func Load(path string) (File, error) {
 	decoder.DisallowUnknownFields()
 	var file File
 	if err := decoder.Decode(&file); err != nil {
+		return File{}, fmt.Errorf("%s: %w", path, err)
+	}
+	var extra any
+	err = decoder.Decode(&extra)
+	if err == nil {
+		return File{}, fmt.Errorf("%s: %w", path, errors.New("trailing data"))
+	}
+	if !errors.Is(err, io.EOF) {
 		return File{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := file.Validate(); err != nil {

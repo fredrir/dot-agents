@@ -141,6 +141,10 @@ func (m *Model) KeyHint(action keymap.Action) string { return m.keys.Hint(action
 // savePrefs writes the current display preferences asynchronously.
 func (m *Model) savePrefs() tea.Cmd {
 	path, display := m.prefsPath(), m.display
+	if screenReaderEnv() {
+		// The environment is a per-process override; never persist it.
+		display.ScreenReader = false
+	}
 	if path == "" {
 		return nil
 	}

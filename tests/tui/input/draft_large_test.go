@@ -302,6 +302,9 @@ func TestLoadDraftLargeAllocations(t *testing.T) {
 // TestLoadDraftLargeLatency guards the budget from the load profile: a draft
 // that is only a few hundred kilobytes must not stall the recipient switch.
 func TestLoadDraftLargeLatency(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timing assertion is not meaningful under the race detector")
+	}
 	if testing.Short() {
 		t.Skip("timing test")
 	}

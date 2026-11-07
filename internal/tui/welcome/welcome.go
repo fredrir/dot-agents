@@ -179,8 +179,8 @@ func statusLine(t *theme.Theme, st Status, width int) string {
 }
 
 // actionLine names the primary action for the current state plus help. At
-// narrow widths the secondary help hint yields before the primary action's
-// label, and only then is the row truncated.
+// narrow widths the secondary help hint yields first, then the primary label is
+// shortened, then reduced to its key before any ellipsis is used.
 func actionLine(t *theme.Theme, st Status, width int, controls []Control) string {
 	primary := action{
 		key:   keyFor(controls, labelSend, fallbackSend),
