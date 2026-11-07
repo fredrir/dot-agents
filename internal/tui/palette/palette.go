@@ -119,13 +119,17 @@ func (m *Model) Render(t *theme.Theme, width int) []string {
 	for i := m.offset; i < end; i++ {
 		item := m.items[m.matches[i]]
 		base, title := t.Surface, t.Surface
+		marker := "  "
 		if i == m.selected {
-			base, title = t.Selected, t.Accent.Inherit(t.Selected)
+			base = t.Selected.Bold(true)
+			title = t.SelectedAccent.Inherit(base)
+			marker = "› "
 		}
 		hint := t.Faint.Inherit(base).Render(item.Hint)
-		name := title.Render(xansi.Truncate(item.Title, max(inner-lipgloss.Width(hint)-2, 1), "…"))
-		gap := max(inner-lipgloss.Width(name)-lipgloss.Width(hint), 1)
-		lines = append(lines, row(base, name+base.Render(strings.Repeat(" ", gap))+hint))
+		name := title.Render(xansi.Truncate(item.Title, max(inner-lipgloss.Width(marker)-lipgloss.Width(hint)-2, 1), "…"))
+		gap := max(inner-lipgloss.Width(marker)-lipgloss.Width(name)-lipgloss.Width(hint), 1)
+		line := base.Render(marker) + name + base.Render(strings.Repeat(" ", gap)) + hint
+		lines = append(lines, row(base, line))
 	}
 	return lines
 }
