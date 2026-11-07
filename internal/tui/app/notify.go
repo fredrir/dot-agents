@@ -82,6 +82,13 @@ func b3NotificationHook(m *Model, event Notification) tea.Cmd {
 // returns its command. Desktop notifications stay off whether or not the user
 // enabled notifications: phase B3 only uses the bell and OSC channels.
 func (s *b3State) sendNotification(m *Model, notice notify.Notice) tea.Cmd {
+	// A completion notice is useful only when the user is elsewhere. Input and
+	// failure notices always pass through, even while focused, because they
+	// need an answer or attention. Until a focus report arrives the flag is
+	// unknown, so legacy behavior (send) is preserved.
+	if notice.Kind == notify.Done && m.focusKnown && m.focused {
+		return nil
+	}
 	enabled := m.prefs().Notifications
 	if s.notifier == nil || s.notifierEnabled != enabled {
 		cfg := notify.DefaultConfig()

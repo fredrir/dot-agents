@@ -48,15 +48,15 @@ func rawField(t *testing.T, body []byte, key string) string {
 }
 
 // contentAt returns the decoded content of item index in body[key].
-func contentAt(t *testing.T, body []byte, key string, index int) any {
+func contentAt(t *testing.T, body []byte, key string) any {
 	t.Helper()
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(body, &fields))
 	var items []map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(fields[key], &items))
-	require.Greater(t, len(items), index)
+	require.NotEmpty(t, items)
 	var content any
-	require.NoError(t, json.Unmarshal(items[index]["content"], &content))
+	require.NoError(t, json.Unmarshal(items[0]["content"], &content))
 	return content
 }
 
@@ -80,7 +80,7 @@ func TestCompletionsEncodesImageParts(t *testing.T) {
 func TestCompletionsKeepsTextOnlyStringContent(t *testing.T) {
 	srv := stream(t, completionsPath, finished, done)
 	collect(t, completionsProvider(srv.URL, openai.Compat{}), responsesRequest())
-	content := contentAt(t, srv.body(t), "messages", 0)
+	content := contentAt(t, srv.body(t), "messages")
 	require.Equal(t, "hi", content)
 	require.NotContains(t, string(srv.body(t)), "image_url")
 }
@@ -91,7 +91,7 @@ func TestCompletionsIgnoresBlankImageParts(t *testing.T) {
 		llm.UserContent(llm.OriginTyped, "", llm.Part{Kind: llm.PartText, Text: "hi"}, llm.Part{Kind: llm.PartImage}),
 	}}
 	collect(t, completionsProvider(srv.URL, openai.Compat{}), request)
-	content := contentAt(t, srv.body(t), "messages", 0)
+	content := contentAt(t, srv.body(t), "messages")
 	require.Equal(t, "hi", content)
 }
 
@@ -117,7 +117,7 @@ func TestResponsesEncodesImageParts(t *testing.T) {
 func TestResponsesKeepsTextOnlyStringContent(t *testing.T) {
 	srv := stream(t, responsesPath, completed)
 	collect(t, responsesProvider(srv.URL, openai.Compat{}), responsesRequest())
-	content := contentAt(t, srv.body(t), "input", 0)
+	content := contentAt(t, srv.body(t), "input")
 	require.Equal(t, "hi", content)
 	require.NotContains(t, string(srv.body(t)), "input_image")
 }
@@ -128,6 +128,6 @@ func TestResponsesIgnoresBlankImageParts(t *testing.T) {
 		llm.UserContent(llm.OriginTyped, "", llm.Part{Kind: llm.PartText, Text: "hi"}, llm.Part{Kind: llm.PartImage}),
 	}}
 	collect(t, responsesProvider(srv.URL, openai.Compat{}), request)
-	content := contentAt(t, srv.body(t), "input", 0)
+	content := contentAt(t, srv.body(t), "input")
 	require.Equal(t, "hi", content)
 }

@@ -17,13 +17,13 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/client"
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/agentsview"
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/notify"
@@ -194,7 +194,7 @@ func (m *Model) b3FooterStatus() string {
 	if pending := m.PendingPermissionCount(); pending > 0 {
 		text := "permission needed"
 		if pending > 1 {
-			text = fmt.Sprintf("permission needed · %d", pending)
+			text = fmt.Sprintf("permission needed, %d", pending)
 		}
 		parts = append(parts, t.Warning.Render(text))
 	}
@@ -294,7 +294,7 @@ func b3TeamHook(m *Model, updates []client.TeamUpdate) tea.Cmd {
 			}
 			cmds = append(cmds, m.NotificationCommand(kind, view.Name, "", text))
 			cmds = append(cmds, m.notify(
-				fmt.Sprintf("%s %s · %d unread", view.Name, status, m.UnreadTotal()), toastInfo))
+				fmt.Sprintf("%s %s, %d unread", view.Name, status, m.UnreadTotal()), toastInfo))
 		}
 	}
 	if viewed := m.ViewedAgent(); viewed != "" {
@@ -333,26 +333,15 @@ func b3FirstNonEmpty(values ...string) string {
 	return ""
 }
 
-func b3OneLine(text string) string {
-	text = b3SafeText(text)
-	return strings.Join(strings.Fields(text), " ")
-}
+// b3OneLine sanitizes model-controlled text and flattens it for a single-line
+// field. It is textsafe.OneLine so dialogs, toasts and timeline rows never
+// carry terminal escapes or dangerous Unicode format controls.
+func b3OneLine(text string) string { return textsafe.OneLine(text) }
 
-// b3SafeText drops terminal control characters while keeping newlines and
-// tabs. Tool arguments and message previews are model-controlled and must not
-// be able to inject escape sequences into a dialog.
-func b3SafeText(text string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
-			return r
-		case unicode.IsControl(r):
-			return -1
-		default:
-			return r
-		}
-	}, text)
-}
+// b3SafeText sanitizes multi-line model-controlled text while keeping newlines
+// and tabs. Tool arguments and message previews must not be able to inject
+// escape sequences into a dialog.
+func b3SafeText(text string) string { return textsafe.Display(text) }
 
 func b3Clip(text string, limit int) string {
 	if limit <= 0 {

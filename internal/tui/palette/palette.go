@@ -30,8 +30,48 @@ type Model struct {
 	matches  []int
 	selected int
 	offset   int
+	height   int
 	open     bool
 	Picker   bool
+}
+
+// SetHeight limits Render to height content rows, including the picker's query
+// row. Zero (the default) keeps visibleItems item rows, so a picker drawn
+// without a dialog keeps its historical size. The window follows the new
+// height at once, so the selected row never falls outside it.
+func (m *Model) SetHeight(height int) {
+	m.height = max(height, 0)
+	m.scroll()
+}
+
+// ItemRows reports how many item rows Render draws: the height from SetHeight
+// minus the picker's query row, and never less than one.
+func (m *Model) ItemRows() int {
+	rows := m.height
+	if rows <= 0 {
+		rows = visibleItems
+	}
+	if m.Picker {
+		rows--
+	}
+	return max(rows, 1)
+}
+
+// MatchCount reports how many items match the current query.
+func (m *Model) MatchCount() int { return len(m.matches) }
+
+// Offset reports the index of the first visible match.
+func (m *Model) Offset() int { return m.offset }
+
+// SelectedIndex reports the selected position inside the matching list.
+func (m *Model) SelectedIndex() int { return m.selected }
+
+// Hidden reports how many matches sit above and below the drawn window, so a
+// caller can tell the user that content continues past the box.
+func (m *Model) Hidden() (above, below int) {
+	above = min(max(m.offset, 0), len(m.matches))
+	end := min(m.offset+m.ItemRows(), len(m.matches))
+	return above, max(len(m.matches)-end, 0)
 }
 
 func (m *Model) Open(kind, title string, items []Item, picker bool, current string) {
@@ -87,12 +127,14 @@ func (m *Model) Move(delta int) {
 }
 
 func (m *Model) scroll() {
+	rows := m.ItemRows()
 	switch {
 	case m.selected < m.offset:
 		m.offset = m.selected
-	case m.selected >= m.offset+visibleItems:
-		m.offset = m.selected - visibleItems + 1
+	case m.selected >= m.offset+rows:
+		m.offset = m.selected - rows + 1
 	}
+	m.offset = min(max(m.offset, 0), max(len(m.matches)-rows, 0))
 }
 
 func (m *Model) Selected() (Item, bool) {
@@ -115,7 +157,7 @@ func (m *Model) Render(t *theme.Theme, width int) []string {
 	if len(m.matches) == 0 {
 		return append(lines, row(t.Faint.Inherit(t.Surface), "no matches"))
 	}
-	end := min(m.offset+visibleItems, len(m.matches))
+	end := min(m.offset+m.ItemRows(), len(m.matches))
 	for i := m.offset; i < end; i++ {
 		item := m.items[m.matches[i]]
 		base, title := t.Surface, t.Surface

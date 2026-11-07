@@ -90,7 +90,8 @@ func attachCandidates(root string) ([]palette.Item, error) {
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			return nil
+			// A file that disappeared between listing and stat is skipped.
+			return nil //nolint:nilerr // vanished entries are skipped
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {

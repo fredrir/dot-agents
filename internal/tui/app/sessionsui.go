@@ -161,14 +161,14 @@ func (m *Model) loadSessionsPage(browser *b2SessionsBrowser, query sessions.Quer
 // b2ConversationPreview prefers the stored summary, then the typed opener and
 // finally the first assistant reply.
 func b2ConversationPreview(row storedb.ListConversationsPageRow) string {
-	if text := strings.TrimSpace(row.Summary); text != "" {
+	if text := b3OneLine(row.Summary); text != "" {
 		return text
 	}
 	for _, body := range []string{row.Opener, row.FirstReply} {
 		if strings.TrimSpace(body) == "" {
 			continue
 		}
-		if text := strings.TrimSpace(opener(body)); text != "" {
+		if text := b3OneLine(opener(body)); text != "" {
 			return text
 		}
 	}

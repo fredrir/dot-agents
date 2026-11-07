@@ -58,6 +58,8 @@ func editKindFor(msg tea.Msg) editKind {
 	}
 	switch press.Keystroke() {
 	case "shift+enter", "alt+enter", "ctrl+j":
+		// alt+enter is queue in the app; it still classifies as a newline here
+		// so undo coalescing matches the composer's InsertNewline fallback.
 		return kindNewline
 	case "backspace", "ctrl+h", "delete", "ctrl+w", "alt+backspace", "ctrl+backspace",
 		"alt+delete", "alt+d", "ctrl+delete", "ctrl+u", "ctrl+k":
@@ -152,13 +154,14 @@ func (m *Model) CanUndo() bool { return len(m.undo) > 0 }
 func (m *Model) CanRedo() bool { return len(m.redo) > 0 }
 
 func (m *Model) applySnapshot(s snapshot) {
-	m.area.SetValue(s.value)
-	m.area.MoveToEnd()
-	m.syncPrompt()
-	m.setCursor(s.row, s.col)
+	// setAreaValueCursor restores value and cursor in one pass; the previous
+	// SetValue + MoveToEnd + setCursor sequence walked a row at a time, which
+	// made undoing a large paste quadratic.
+	m.setAreaValueCursor(s.value, s.row, s.col)
 	m.area.ClearSelection()
 	m.keepBrowsing()
 	m.comp = completionState{}
+	m.invalidateLine()
 	m.lastKind = editNone
 }
 
@@ -170,7 +173,11 @@ func (m *Model) resetUndo() {
 
 // setCursor restores a logical (row, col) position. The textarea has no
 // public logical cursor setter, so the row is reached with its own CursorUp /
-// CursorDown movement and the column with SetCursorColumn.
+// CursorDown movement and the column with SetCursorColumn. Every movement
+// step repositions the view, which re-counts every visual row before the
+// cursor, so this is O(rows^2) in the worst case: callers restoring a whole
+// value together with its cursor use setAreaValueCursor instead, which never
+// walks rows.
 //
 // Earlier code briefly widened the textarea to 1<<20 cells and used
 // PositionAt-based selection to jump rows. That made textarea.wrap call
@@ -185,7 +192,13 @@ func (m *Model) setCursor(row, col int) {
 	}
 	row = clamp(row, 0, len(lines)-1)
 	col = clamp(col, 0, utf8.RuneCountInString(lines[row]))
+	m.setCursorRowColumn(row, col)
+}
 
+// setCursorRowColumn places the cursor at a logical position the caller has
+// already validated, without splitting the value first. Completion uses it
+// after replacing a token on a known line.
+func (m *Model) setCursorRowColumn(row, col int) {
 	for m.area.Line() < row {
 		m.area.CursorDown()
 	}
@@ -212,16 +225,6 @@ func (m *Model) setCursorOffset(offset int) {
 		offset--
 	}
 	m.setCursor(row, col)
-}
-
-func (m *Model) cursorOffset() int {
-	row, col := m.area.Line(), m.area.Column()
-	lines := strings.Split(m.area.Value(), "\n")
-	offset := 0
-	for i := 0; i < row && i < len(lines); i++ {
-		offset += utf8.RuneCountInString(lines[i]) + 1
-	}
-	return offset + col
 }
 
 func clamp(v, lo, hi int) int {

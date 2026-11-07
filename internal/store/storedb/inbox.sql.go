@@ -7,6 +7,7 @@ package storedb
 
 import (
 	"context"
+	"strings"
 )
 
 const hasInputSince = `-- name: HasInputSince :one
@@ -93,6 +94,57 @@ func (q *Queries) ListPendingInbox(ctx context.Context, agentID string) ([]Inbox
 	return items, nil
 }
 
+const listPendingInboxWithSender = `-- name: ListPendingInboxWithSender :many
+SELECT inbox.seq, inbox.kind, inbox.body, inbox.sender_id,
+       CAST(CASE WHEN sender.id IS NULL THEN 0 ELSE 1 END AS INTEGER) AS sender_found,
+       CAST(COALESCE(sender.path, '') AS TEXT) AS sender_path
+FROM inbox
+LEFT JOIN agents AS sender ON sender.id = inbox.sender_id
+WHERE inbox.agent_id = ?1 AND inbox.delivered_at IS NULL
+ORDER BY inbox.seq
+`
+
+type ListPendingInboxWithSenderRow struct {
+	Seq         int64
+	Kind        string
+	Body        string
+	SenderID    string
+	SenderFound int64
+	SenderPath  string
+}
+
+// ListPendingInboxWithSender resolves the sender address in the same query so
+// pulling a batch is one read instead of one read per message.
+func (q *Queries) ListPendingInboxWithSender(ctx context.Context, agentID string) ([]ListPendingInboxWithSenderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingInboxWithSender, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingInboxWithSenderRow{}
+	for rows.Next() {
+		var i ListPendingInboxWithSenderRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Body,
+			&i.SenderID,
+			&i.SenderFound,
+			&i.SenderPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markInboxDelivered = `-- name: MarkInboxDelivered :execrows
 UPDATE inbox SET delivered_at = CAST(?1 AS INTEGER) WHERE agent_id = ?2 AND seq = ?3 AND delivered_at IS NULL
 `
@@ -105,6 +157,38 @@ type MarkInboxDeliveredParams struct {
 
 func (q *Queries) MarkInboxDelivered(ctx context.Context, arg MarkInboxDeliveredParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markInboxDelivered, arg.Now, arg.AgentID, arg.Seq)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markInboxDeliveredBatch = `-- name: MarkInboxDeliveredBatch :execrows
+UPDATE inbox
+SET delivered_at = CAST(?1 AS INTEGER)
+WHERE agent_id = ?2 AND delivered_at IS NULL AND seq IN (/*SLICE:seqs*/?)
+`
+
+type MarkInboxDeliveredBatchParams struct {
+	Now     int64
+	AgentID string
+	Seqs    []int64
+}
+
+func (q *Queries) MarkInboxDeliveredBatch(ctx context.Context, arg MarkInboxDeliveredBatchParams) (int64, error) {
+	query := markInboxDeliveredBatch
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Now)
+	queryParams = append(queryParams, arg.AgentID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
 	if err != nil {
 		return 0, err
 	}

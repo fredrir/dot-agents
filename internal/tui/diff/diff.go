@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/fredrir/dot-agents/internal/textsafe"
 )
 
 // Kind classifies a line of a diff.
@@ -86,7 +88,10 @@ func ParseWithPath(text, fallback string) File {
 		lines = lines[1:]
 	}
 	p.parse(lines)
-	p.file.Path = p.path(fallback)
+	// p.path may unquote a git-style quoted path, which can turn a literal
+	// "\x1b" back into an ESC byte. Sanitize the final path, not just the
+	// fallback, so File.Path is always terminal-safe.
+	p.file.Path = textsafe.Sanitize(p.path(textsafe.Sanitize(fallback)))
 	return p.file
 }
 
@@ -117,6 +122,12 @@ func splitLines(text string) []string {
 	lines := strings.Split(text, "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
+	}
+	// Escape sequences are removed before classification, so an injected CSI
+	// cannot hide a leading "+", "-" or "+++" or leak into Line.Text. Newlines
+	// were already split, so the number of lines is preserved.
+	for i := range lines {
+		lines[i] = textsafe.Sanitize(lines[i])
 	}
 	return lines
 }

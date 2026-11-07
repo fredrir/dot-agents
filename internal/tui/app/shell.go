@@ -67,7 +67,7 @@ func (m *Model) submitShell(command string) tea.Cmd {
 	m.input.SetValue("")
 	m.saveDraft()
 
-	label := oneLine(command)
+	label := b3OneLine(command)
 	tool := &transcript.Tool{Name: "bash", Label: label, Running: true, Started: time.Now()}
 	m.feed.Append(tool)
 	if m.child == nil {
@@ -122,18 +122,4 @@ func (m *Model) onShellDone(msg shellDoneMsg) tea.Cmd {
 		return tea.Batch(m.animate(), m.notify("shell command could not start", toastError))
 	}
 	return m.animate()
-}
-
-// cancelShellOrEdit gives ctrl+c and escape their phase C precedence: a
-// running local shell is cancelled before turn interruption or quit.
-func (m *Model) cancelShellOrEdit() bool {
-	if m.input.Editing() {
-		m.cancelQueueEdit()
-		return true
-	}
-	if cStateFor(m).shell != nil {
-		m.CancelLocalShell()
-		return true
-	}
-	return false
 }

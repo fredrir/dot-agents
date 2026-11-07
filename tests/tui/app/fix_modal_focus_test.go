@@ -31,8 +31,16 @@ func TestFixModalRealDialogsNeverLeakDeclinedKeys(t *testing.T) {
 		t.Run(title, func(t *testing.T) {
 			scenario := fixModalScenario(t, title)
 			h := e2eNew(t, scenario.opts)
-			h.Model.SetComposer("draft")
-			scenario.open(h)
+			if scenario.needsEmpty {
+				// Prefix keys and approvals need an empty composer to open;
+				// plant the draft once the dialog owns focus.
+				scenario.open(h)
+				h.RequireModal(scenario.title)
+				h.Model.SetComposer("draft")
+			} else {
+				h.Model.SetComposer("draft")
+				scenario.open(h)
+			}
 			h.RequireModal(scenario.title)
 			h.Model.View()
 

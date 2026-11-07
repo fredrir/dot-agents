@@ -86,7 +86,6 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	childIdentityFormat = "You are a subagent delegated by agent %q.\nYour name is %q.\nThe root agent of your collaboration tree is %q."
 	messagingGuidance   = "To message other agents, use send_message({ agent: \"<agent-name>\", message: \"...\" }).\n" +
 		"Use list_agents({}) to find your collaborator agents and their names."
-	depthLimitFormat = "Delegation depth for `%s`: current %d, maximum %d, remaining levels 0. Do not call `%s` at this depth; carry out the work directly."
 
 	resultDeliveryGuidance = "Your final answer is delivered automatically if your " +
 		"parent is still online. Include the result and relevant evidence in that answer; the parent does not " +

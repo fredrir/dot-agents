@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -18,11 +19,26 @@ const contextAlarm = 0.8
 
 func (m *Model) View() tea.View {
 	view := tea.NewView(m.render())
-	view.AltScreen = true
+	view.AltScreen = m.display.AltScreen && !m.display.ScreenReader
 	view.MouseMode = tea.MouseModeCellMotion
+	if m.display.ScreenReader || !m.display.Mouse {
+		view.MouseMode = tea.MouseModeNone
+	}
+	// Focus reporting lets the notification transport suppress completion
+	// alerts while the user is already looking at the window.
+	view.ReportFocus = true
 	view.WindowTitle = "dot-agents"
 	view.Cursor = m.cursor
 	return view
+}
+
+// spinnerGlyph is the static activity marker in screen-reader mode. Braille
+// spinner frames are visual noise there, so the character never changes.
+func (m *Model) spinnerGlyph() string {
+	if m.display.ScreenReader {
+		return "…"
+	}
+	return transcript.Spinner(m.spinnerFrame())
 }
 
 // spinnerFrame is 0 under reduced motion so nothing animates continuously.
@@ -40,6 +56,7 @@ func (m *Model) renderContext(width int) transcript.Context {
 	return transcript.Context{
 		Width: width, Theme: m.theme, Markdown: m.md, Thinking: m.showThinking, Tools: m.showTools,
 		Frame: m.spinnerFrame(), Now: m.now(), Compact: m.display.Compact, Highlight: m.highlight,
+		Accessible: m.display.ScreenReader,
 	}
 }
 
@@ -49,6 +66,17 @@ func (m *Model) render() string {
 		return ""
 	}
 	m.input.SetWidth(readingWidth(m.display.Width, m.width))
+	// A short terminal can give the composer fewer rows than its natural
+	// textarea height. Clamp the textarea first; it repositions its viewport so
+	// the caret stays on a visible row, then layout is recomputed from the
+	// clamped height.
+	for range 2 {
+		rows := m.layout().Composer.Dy()
+		if rows <= 0 || rows >= m.input.Height() {
+			break
+		}
+		m.input.SetHeight(rows)
+	}
 	area := m.layout()
 	m.screen = area
 	m.transcriptArea = area.Body
@@ -58,7 +86,7 @@ func (m *Model) render() string {
 		layers = append(layers, ui.Layer{Area: area.Body, View: ui.DrawFunc(m.drawBody)})
 	}
 	if !area.Failures.Empty() {
-		layers = append(layers, ui.Layer{Area: area.Failures, View: ui.DrawFunc(m.drawFailures)})
+		layers = append(layers, ui.Layer{Area: area.Failures, View: ui.DrawFunc(m.drawFailureBanner)})
 	}
 	if !area.Activity.Empty() {
 		layers = append(layers, ui.Layer{Area: area.Activity, View: ui.Text(m.activityLine(area.Activity.Dx()))})
@@ -79,7 +107,12 @@ func (m *Model) render() string {
 		layer, cursor := m.drawModal(area, modal)
 		layers = append(layers, layer)
 		m.cursor = cursor
-	} else if cursor := m.input.Cursor(); cursor != nil && !area.Composer.Empty() {
+	} else if cursor := m.input.Cursor(); cursor != nil && !area.Composer.Empty() && m.input.Height() <= area.Composer.Dy() {
+		// Clamp to the composer even if a header row or a reflow made the
+		// textarea report an offset outside the box. A composer with no
+		// textarea row draws no cursor at all.
+		cursor.X = clamp(cursor.X, 0, max(area.Composer.Dx()-1, 0))
+		cursor.Y = clamp(cursor.Y, 0, max(area.Composer.Dy()-1, 0))
 		cursor.X += area.Composer.Min.X
 		cursor.Y += area.Composer.Min.Y
 		m.cursor = cursor
@@ -88,18 +121,87 @@ func (m *Model) render() string {
 }
 
 func (m *Model) drawBody(scr ui.Screen, area ui.Rect) {
-	if m.child == nil && m.feed.Empty() {
+	if m.welcomeVisible() {
 		m.drawWelcome(scr, area)
 		return
 	}
 	m.viewport().Draw(scr, area, m.blocks(), m.renderContext(area.Dx()))
 }
 
+// welcomeVisible reports whether the empty root feed owns the body. The
+// welcome screen and the activity row share this so the opening state is named
+// once.
+func (m *Model) welcomeVisible() bool { return m.child == nil && m.feed.Empty() }
+
+// drawFailureBanner draws the persistent issues and always gives the newest
+// row a +N marker when older issues do not fit. It mirrors drawFailures (which
+// owns the click bookkeeping) but keeps the hidden count visible at short
+// heights, where a silently truncated banner would hide a failure.
+func (m *Model) drawFailureBanner(scr ui.Screen, area ui.Rect) {
+	m.failuresArea = area
+	m.failureRows = m.failureRows[:0]
+	visible := m.visibleIssues(area.Dy())
+	hidden := max(len(m.issues)-len(visible), 0)
+	for i, existing := range visible {
+		more := 0
+		if i == len(visible)-1 {
+			more = hidden
+		}
+		ui.Line(scr, ui.Area(area.Min.X, area.Min.Y+i, area.Dx(), 1), m.issueBannerLine(existing, area.Dx(), more))
+		m.failureRows = append(m.failureRows, existing.id)
+	}
+}
+
+// issueBannerLine is issueLine with an optional +N tail. The retry hint stays
+// visible by truncating the message first, because a retry key that vanishes
+// at narrow widths is a keyboard trap.
+func (m *Model) issueBannerLine(existing *issue, width, more int) string {
+	t := m.theme
+	glyph, style := t.Muted.Render("●"), t.Muted
+	switch existing.kind {
+	case IssueWarn:
+		glyph, style = t.Warning.Render("⚠"), t.Warning
+	case IssueError:
+		glyph, style = t.Error.Render("✗"), t.Error
+	case IssueInfo:
+	}
+	text := b3OneLine(existing.text)
+	if existing.detail != "" {
+		text += " — " + b3OneLine(existing.detail)
+	}
+	left := glyph + " " + style.Render(text)
+	var tails []string
+	if existing.retry != nil {
+		if key := m.keys.Hint(keymap.Retry); key != "" {
+			tails = append(tails, key+" retry")
+		}
+	}
+	if more > 0 {
+		tails = append(tails, fmt.Sprintf("+%d", more))
+		if width < 20 {
+			// At very narrow widths the count matters more than the retry
+			// hint; the failure itself remains visible above the status line.
+			tails = []string{fmt.Sprintf("+%d", more)}
+		}
+	}
+	right := t.Faint.Render(strings.Join(tails, "  "))
+	if right == "" {
+		return xansi.Truncate(left, max(width, 1), "…")
+	}
+	rightWidth := lipgloss.Width(right)
+	room := width - rightWidth - 1
+	if room < 1 {
+		return xansi.Truncate(right, max(width, 1), "")
+	}
+	left = xansi.Truncate(left, room, "…")
+	return spread(left, right, width)
+}
+
 // drawWelcome fills an empty root feed with the welcome screen: opening, no
 // model configured, or a fresh conversation.
 func (m *Model) drawWelcome(scr ui.Screen, area ui.Rect) {
 	m.input.SetWidth(area.Dx())
-	lines := welcome.Render(m.theme, m.welcomeStatus(), area.Dx(), area.Dy(), m.welcomeControls(area.Dx()))
+	lines := welcome.Render(m.theme, m.welcomeStatus(), area.Dx(), area.Dy(), m.welcomeControls())
 	ui.Lines(lines).Draw(scr, area)
 }
 
@@ -109,19 +211,20 @@ func (m *Model) activityLine(width int) string {
 	if hint := m.completionHint(width); hint != "" {
 		return hint
 	}
-	frame := m.spinnerFrame()
 	left := ""
 	switch view, ok := m.childAgent(); {
 	case m.running && m.session != nil && m.child == nil:
-		left = t.Accent.Render(transcript.Spinner(frame)) + " " + t.Muted.Render(firstNonEmpty(m.activity, "working"))
+		left = t.Accent.Render(m.spinnerGlyph()) + " " + t.Muted.Render(b3OneLine(firstNonEmpty(m.activity, "working")))
 		if !m.since.IsZero() {
 			left += t.Faint.Render("  " + elapsed(time.Since(m.since)))
 		}
 	case ok && view.Working():
-		left = t.Agent.Render(transcript.Spinner(frame)) + " " + t.Agent.Render(view.Name) +
-			" " + t.Muted.Render(firstNonEmpty(view.CurrentTool, view.Status))
-	case m.opening:
-		left = t.Accent.Render(transcript.Spinner(frame)) + " " + t.Faint.Render("opening session")
+		left = t.Agent.Render(m.spinnerGlyph()) + " " + t.Agent.Render(b3OneLine(view.Name)) +
+			" " + t.Muted.Render(b3OneLine(firstNonEmpty(view.CurrentTool, view.Status)))
+	case m.opening && !m.welcomeVisible():
+		// The welcome screen names the opening state already; the activity row
+		// stays quiet until there is a transcript to report on.
+		left = t.Accent.Render(m.spinnerGlyph()) + " " + t.Faint.Render("opening session")
 	case m.toastActive():
 		style := t.Muted
 		switch m.toast.level {
@@ -131,19 +234,14 @@ func (m *Model) activityLine(width int) string {
 			style = t.Error
 		case toastInfo:
 		}
-		left = style.Render(oneLine(m.toast.text))
-	case len(m.queued) > 0:
-		left = t.Muted.Render(plural(len(m.queued), "message") + " queued")
-		if key := m.keys.Hint(keymap.QueueEdit); key != "" {
-			left += t.Faint.Render("  " + key + " edit")
-		}
+		left = style.Render(b3OneLine(m.toast.text))
+	case m.PermissionNeeded():
+		left = t.Warning.Render(firstNonEmpty(m.activity, "permission needed"))
 	}
+	// Queue depth lives only on the composer's top rule now.
 	var right []string
 	if m.viewport().More() {
 		right = append(right, t.Faint.Render("↓ more"))
-	}
-	if len(m.queued) > 0 && !strings.Contains(left, "queued") {
-		right = append(right, t.Muted.Render(plural(len(m.queued), "message")+" queued"))
 	}
 	return fitParts(left, right, "   ", width)
 }
@@ -155,13 +253,13 @@ func (m *Model) toastActive() bool {
 // topRule labels the composer with its recipient, status and queue depth.
 func (m *Model) topRule(width int) string {
 	t := m.theme
-	left := t.Accent.Render("→ ") + t.Text.Render(m.Recipient())
+	left := t.Accent.Render("→ ") + t.Text.Render(b3OneLine(m.Recipient()))
 	if status := m.recipientStatus(); status != "" {
-		left += t.Faint.Render("  " + status)
+		left += t.Faint.Render("  " + b3OneLine(status))
 	}
-	right := t.Muted.Render(string(m.Mode()))
+	right := m.modeBadge()
 	if len(m.queued) > 0 {
-		right += t.Faint.Render(" · " + plural(len(m.queued), "message") + " queued")
+		right += t.Faint.Render(", " + plural(len(m.pending), "message") + " queued")
 	}
 	if hint := m.completionFallback(width); hint != "" {
 		right = hint
@@ -169,39 +267,40 @@ func (m *Model) topRule(width int) string {
 	return m.ruleLine(width, left, right)
 }
 
-// bottomRule shows contextual shortcuts and the visible execution mode.
-func (m *Model) bottomRule(width int) string {
-	t := m.theme
-	mode := t.Muted.Render(string(m.Mode()))
+// modeBadge styles the visible execution mode. Smart and auto are autonomous
+// so they use the accent; plan warns; manual stays muted.
+func (m *Model) modeBadge() string {
 	switch m.Mode() {
 	case ModePlan:
-		mode = t.Warning.Render(string(m.Mode()))
-	case ModeAuto:
-		mode = t.Accent.Render(string(m.Mode()))
-	case ModeNormal:
+		return m.theme.Warning.Render(string(m.Mode()))
+	case ModeSmart, ModeAuto:
+		return m.theme.Accent.Render(string(m.Mode()))
+	default:
+		return m.theme.Muted.Render(string(m.Mode()))
 	}
+}
+
+// bottomRule shows only contextual shortcuts. Idle hints live on the welcome
+// screen and in help; the rule stays quiet otherwise. Mode and queue depth are
+// already on the top rule, so they never repeat here.
+func (m *Model) bottomRule(width int) string {
+	t := m.theme
 	hints := m.hintParts()
-	left := ""
-	for len(hints) > 0 {
-		left = t.Faint.Render(strings.Join(hints, " · "))
-		if lipgloss.Width(left)+lipgloss.Width(mode)+8 <= width {
-			break
-		}
-		hints = hints[:len(hints)-1]
-	}
 	if len(hints) == 0 {
-		if first := m.hintParts(); len(first) > 0 {
-			room := max(width-lipgloss.Width(mode)-8, 4)
-			return m.ruleLine(width, t.Faint.Render(xansi.Truncate(first[0], room, "…")), mode)
-		}
-		return m.ruleLine(width, "", mode)
+		return t.Rule.Render(strings.Repeat("─", max(width, 1)))
 	}
-	return m.ruleLine(width, left, mode)
+	left := t.Faint.Render(strings.Join(hints, ", "))
+	if lipgloss.Width(left) > width {
+		// Keep the highest-priority hint instead of dropping every hint.
+		first := xansi.Truncate(hints[0], max(width-2, 1), "…")
+		return m.ruleLine(width, t.Faint.Render(first), "")
+	}
+	return m.ruleLine(width, left, "")
 }
 
 func (m *Model) hintParts() []string {
 	key := func(action keymap.Action, label string) string {
-		hint := m.keys.Hint(action)
+		hint := b3OneLine(m.keys.Hint(action))
 		if hint == "" {
 			return ""
 		}
@@ -217,19 +316,15 @@ func (m *Model) hintParts() []string {
 	if len(m.queued) > 0 {
 		hints = append(hints, key(keymap.QueueEdit, "edit queued"))
 	}
-	if strings.TrimSpace(m.input.Value()) == "" {
-		hints = append(hints,
-			key(keymap.Commands, "commands"),
-			key(keymap.Help, "help"),
-			key(keymap.Agents, "agents"),
-			key(keymap.Search, "search"),
-		)
-	} else {
+	if strings.TrimSpace(m.input.Value()) != "" {
 		hints = append(hints,
 			key(keymap.Send, "send"),
 			key(keymap.Newline, "newline"),
 			key(keymap.Cancel, "cancel"),
 		)
+		if m.running {
+			hints = append(hints, key(keymap.Queue, "queue"))
+		}
 	}
 	compact := hints[:0]
 	for _, hint := range hints {
@@ -262,9 +357,13 @@ func (m *Model) ruleLine(width int, left, right string) string {
 	return rule.Render("─ ") + left + rule.Render(" "+strings.Repeat("─", fill)+" ") + right + rule.Render(" ─")
 }
 
-// footer always shows the model and thinking level on the left and agent,
-// queue, context and notification status on the right.
+// footer always shows the model and thinking level on the left and contextual
+// status on the right. Mode and queue depth are not repeated here, and the
+// context meter only appears once it is close to the limit.
 func (m *Model) footer(width int) string {
+	if status, ok := m.permissionFooterStatus(width); ok {
+		return status
+	}
 	left := m.footerLeft()
 	parts := m.footerParts()
 	for len(parts) > 0 {
@@ -283,7 +382,7 @@ func (m *Model) footerLeft() string {
 	if name == "" {
 		name = "no model"
 	}
-	left := t.Text.Render(name)
+	left := t.Text.Render(b3OneLine(name))
 	if thinking != "" {
 		left += t.Muted.Render("  " + thinking)
 	}
@@ -320,28 +419,15 @@ func (m *Model) footerParts() []string {
 	if children := m.agents.children(); len(children) > 0 {
 		label := plural(len(children), "agent")
 		if working := m.agents.working(); working > 0 {
-			parts = append(parts, t.Agent.Render(transcript.Spinner(m.spinnerFrame()))+" "+t.Muted.Render(label))
+			parts = append(parts, t.Agent.Render(m.spinnerGlyph())+" "+t.Muted.Render(label))
 		} else {
 			parts = append(parts, t.Faint.Render(label))
 		}
 	}
-	if len(m.queued) > 0 {
-		parts = append(parts, t.Muted.Render(plural(len(m.queued), "message")+" queued"))
-	}
 	if used := m.contextUsed(); used > 0 {
-		text, style := compact(used), t.Faint
-		if window := m.contextWindow(); window > 0 {
-			text += " / " + compact(window)
-			if float64(used) > contextAlarm*float64(window) {
-				style = t.Warning
-			}
+		if window := m.contextWindow(); window > 0 && float64(used) >= contextAlarm*float64(window) {
+			parts = append(parts, t.Warning.Render(compact(used)+" / "+compact(window)))
 		}
-		parts = append(parts, style.Render(text))
-	}
-	if m.display.Notifications {
-		parts = append(parts, t.Faint.Render("notify on"))
-	} else {
-		parts = append(parts, t.Faint.Render("notify off"))
 	}
 	for _, hook := range featureStatus() {
 		if _, extra := hook(m); extra != "" {
@@ -380,9 +466,14 @@ func (m *Model) contextWindow() int64 {
 
 // welcomeStatus describes the empty screen from catalog, session and roster.
 func (m *Model) welcomeStatus() welcome.Status {
+	// Every field except the build version and the root agent name comes from
+	// configuration, the filesystem or the kernel; sanitize at the boundary so
+	// the welcome screen can never render an escape sequence.
 	status := welcome.Status{
-		Cwd: m.cwd(), ConfigPath: m.configPath(), Agent: domainRoot,
-		Version: m.version(), Session: m.teamID, Working: m.opening,
+		Cwd: b3OneLine(m.cwd()), ConfigPath: b3OneLine(m.configPath()), Agent: domainRoot,
+		Version: m.version(), Session: b3OneLine(m.teamID), Working: m.opening,
+		Mode: b3OneLine(string(m.Mode())), ModeHint: b3OneLine(modeWelcomeHint(m.Mode())),
+		ModeKeys: b3OneLine(m.keys.Hint(keymap.Mode)),
 	}
 	file := m.file()
 	status.Providers = len(file.Providers)
@@ -392,30 +483,31 @@ func (m *Model) welcomeStatus() welcome.Status {
 	if m.session != nil {
 		live := m.session.Agent.Status()
 		ref = live.Model.Ref
-		status.Thinking = live.Thinking
-		status.Model = live.Model.Name
-		status.Session = m.session.Team
-		status.Warnings = append(status.Warnings, m.session.Warnings...)
+		status.Thinking = b3OneLine(live.Thinking)
+		status.Model = b3OneLine(live.Model.Name)
+		status.Session = b3OneLine(m.session.Team)
+		// Session warnings already become issues in open(); the welcome screen
+		// does not repeat them.
 	}
 	if ref == "" {
 		ref = m.defaultRef()
 	}
 	if ref != "" {
 		status.Configured = true
-		status.Provider = providerOf(ref)
+		status.Provider = b3OneLine(providerOf(ref))
 		if status.Model == "" {
-			status.Model = m.modelName(ref)
+			status.Model = b3OneLine(m.modelName(ref))
 		}
 	}
 	if len(file.Refs()) > 0 {
 		status.Configured = true
 	}
 	if status.Thinking == "" {
-		status.Thinking = firstNonEmpty(m.deps.Thinking, file.Thinking)
+		status.Thinking = b3OneLine(firstNonEmpty(m.deps.Thinking, file.Thinking))
 	}
 	switch {
 	case m.deps.ConfigErr != nil:
-		status.Problem = m.deps.ConfigErr.Error()
+		status.Problem = b3OneLine(m.deps.ConfigErr.Error())
 	case !status.Configured:
 		status.Problem = "no provider or model is configured"
 	}
@@ -423,26 +515,15 @@ func (m *Model) welcomeStatus() welcome.Status {
 	return status
 }
 
-// welcomeControls are the discoverable shortcuts, using the live keymap and
-// dropping entries that do not fit the reading column.
-func (m *Model) welcomeControls(width int) []welcome.Control {
-	all := []welcome.Control{
-		{Keys: m.keys.Hint(keymap.Send), Label: "send"},
-		{Keys: m.keys.Hint(keymap.Commands), Label: "commands"},
-		{Keys: m.keys.Hint(keymap.Help), Label: "help"},
-		{Keys: m.keys.Hint(keymap.Search), Label: "search"},
-		{Keys: m.keys.Hint(keymap.Agents), Label: "agents"},
-		{Keys: m.keys.Hint(keymap.Preferences), Label: "preferences"},
+// welcomeControls are the live key hints for the two action rows: send, help
+// and the first-run setup key, plus cancel while a session is opening.
+func (m *Model) welcomeControls() []welcome.Control {
+	return []welcome.Control{
+		{Keys: b3OneLine(m.keys.Hint(keymap.Send)), Label: "send"},
+		{Keys: b3OneLine(m.keys.Hint(keymap.Preferences)), Label: "preferences"},
+		{Keys: b3OneLine(m.keys.Hint(keymap.Help)), Label: "help"},
+		{Keys: b3OneLine(m.keys.Hint(keymap.Cancel)), Label: "cancel"},
 	}
-	thresholds := []int{0, 0, 28, 40, 52, 64}
-	controls := make([]welcome.Control, 0, len(all))
-	for i, control := range all {
-		if control.Keys == "" || width < thresholds[i] {
-			continue
-		}
-		controls = append(controls, control)
-	}
-	return controls
 }
 
 // fitParts joins right side parts while they fit, then spreads.
@@ -455,14 +536,6 @@ func fitParts(left string, right []string, separator string, width int) string {
 		right = right[:len(right)-1]
 	}
 	return xansi.Truncate(left, width, "…")
-}
-
-// fitSpread is fitParts for a single right side label.
-func fitSpread(left, right string, width int) string {
-	if right == "" {
-		return xansi.Truncate(left, max(width, 0), "…")
-	}
-	return fitParts(left, []string{right}, "   ", width)
 }
 
 func spread(left, right string, width int) string {
@@ -480,6 +553,11 @@ func plural(n int, noun string) string {
 	return compact(int64(n)) + " " + noun + "s"
 }
 
+// oneLine flattens text for modal border labels. It deliberately preserves
+// ANSI styling: borderLabel applies its own style to the result, and every
+// title/footer that reaches it is either static app text or already sanitized
+// (for example output.New sanitizes the viewer title). Untrusted app text goes
+// through b3OneLine instead.
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func firstNonEmpty(values ...string) string {

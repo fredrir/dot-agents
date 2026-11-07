@@ -12,11 +12,6 @@ import (
 	v1 "github.com/fredrir/dot-agents/internal/gen/dotagents/v1"
 )
 
-const (
-	retryDelay     = time.Second
-	maxUnavailable = 3
-)
-
 type opener func(ctx context.Context) (*connect.ServerStreamForClient[v1.SubscribeResponse], error)
 
 // watch keeps one subscription open and turns every inbox event into a wakeup; each (re)subscribe also wakes.
@@ -69,6 +64,8 @@ func (w *watch) run(ctx context.Context, open opener) {
 		stream, err := open(ctx)
 		if err == nil {
 			for stream.Receive() {
+				// A delivered event proves the subscription works; the next
+				// failure starts a fresh backoff.
 				unavailable = 0
 				w.notify()
 			}
@@ -83,16 +80,18 @@ func (w *watch) run(ctx context.Context, open opener) {
 			w.stop(wrap(err))
 			return
 		case connect.CodeUnavailable:
-			if unavailable++; unavailable >= maxUnavailable {
+			unavailable++
+			if unavailable >= maxUnavailable {
 				w.stop(fmt.Errorf("%w: kernel unreachable", agent.ErrLost))
 				return
 			}
 		default:
+			unavailable = 0
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryDelay):
+		case <-time.After(retryDelay(unavailable)):
 		}
 	}
 }

@@ -42,7 +42,7 @@ func TestFixReviewKeepsSaveErrorAndToggleVisibleAt80x24(t *testing.T) {
 		},
 	})
 
-	fill(t, m, "https://example.test/v1", "sk-test", "model-a")
+	fill(t, m, "sk-test")
 	enter(t, m) // failed validation -> review
 	events := ctrlS(t, m)
 	require.Empty(t, events, "an unvalidated review must not save")
@@ -75,7 +75,7 @@ func TestFixReviewRetryRunsValidation(t *testing.T) {
 			return []string{"model-a"}, nil
 		},
 	})
-	fill(t, m, "https://example.test/v1", "sk-test", "model-a")
+	fill(t, m, "sk-test")
 	enter(t, m) // review after failure
 	require.Contains(t, fixView(m, 80, 40), "Validation: failed")
 
@@ -110,7 +110,7 @@ func TestFixReviewKeepsToggleAndErrorOnVeryShortBox(t *testing.T) {
 			return nil, errors.New("connection refused")
 		},
 	})
-	fill(t, m, "https://example.test/v1", "sk-test", "model-a")
+	fill(t, m, "sk-test")
 	enter(t, m)
 	require.Empty(t, ctrlS(t, m))
 

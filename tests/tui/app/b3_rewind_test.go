@@ -56,6 +56,7 @@ func TestB3RewindTargetsIncludeCheckpointsAndConversation(t *testing.T) {
 
 func TestB3RewindModalChoosesModes(t *testing.T) {
 	model := b3NewModel(t, app.Deps{})
+	b3Size(t, model, 100, 24)
 	targets := []app.RewindTarget{
 		{Index: 1, Keep: 4, Kind: "checkpoint", Tool: "edit", Path: "a.go", Preview: "edit a.go"},
 		{Index: 0, Keep: 2, Kind: "checkpoint", Tool: "write", Path: "b.go", Preview: "write b.go"},
@@ -75,6 +76,10 @@ func TestB3RewindModalChoosesModes(t *testing.T) {
 	require.Equal(t, "Rewind", model.Snapshot().ModalTitle)
 	_ = b3Press(model, 'j', 0)
 	_ = b3Key(model, 'c', "c", 0)
+	require.Equal(t, 1, model.ModalDepth(), "c opens the confirmation page instead of applying")
+	require.Empty(t, calls)
+	require.Contains(t, b3PlainView(model), "y confirm")
+	_ = b3Key(model, 'y', "y", 0)
 	require.Equal(t, 0, model.ModalDepth())
 	require.Len(t, calls, 1)
 	require.Equal(t, app.RewindConversationOnly, calls[0].mode)
@@ -82,15 +87,14 @@ func TestB3RewindModalChoosesModes(t *testing.T) {
 	require.Equal(t, 2, calls[0].target.Keep)
 
 	model.OpenRewind(targets, apply)
+	before := len(calls)
 	_ = b3Key(model, 'c', "C", tea.ModShift)
+	require.Equal(t, 1, model.ModalDepth())
+	require.Len(t, calls, before)
+	_ = b3Key(model, 'y', "y", 0)
 	require.Len(t, calls, 2)
 	require.Equal(t, app.RewindCodeAndConversation, calls[1].mode)
 	require.Equal(t, 1, calls[1].target.Index)
-
-	model.OpenRewind(targets, apply)
-	_, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	require.Len(t, calls, 3)
-	require.Equal(t, app.RewindCodeAndConversation, calls[2].mode)
 }
 
 func TestB3RewindModalDisabledAndEmpty(t *testing.T) {

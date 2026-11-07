@@ -146,8 +146,8 @@ func (s *Session) Close(ctx context.Context) {
 
 // SetMode sets the execution mode for the root agent and the whole team. New
 // children start in that mode and live native children receive the change, so
-// plan mode blocks mutations and delegation team-wide. Invalid modes are
-// rejected without changing either side.
+// plan mode blocks mutations and delegation team-wide. Smart, normal, plan and
+// auto are accepted. Invalid modes are rejected without changing either side.
 func (s *Session) SetMode(mode string) error {
 	parsed, valid := agent.ParseMode(mode)
 	if !valid {

@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -184,4 +185,139 @@ func TestMemberAttachCannotClaimAnotherSession(t *testing.T) {
 	require.NoError(t, err)
 	_, err = h.kernel.Attach(ctx, kernel.AttachRequest{Caller: child, SessionFile: "/sessions/other.jsonl"})
 	require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(err), "a member cannot swap its recorded session")
+}
+
+// TestMemberAttachCannotClaimRoot covers the confirmed escalation: a child that
+// learns the root id and epoch from Snapshot/attach plus a guessed small epoch
+// must not attach as the root.
+func TestMemberAttachCannotClaimRoot(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	child := h.spawn("one").Caller(t)
+	rootID := h.root.AgentID
+	require.NotEmpty(t, rootID)
+
+	for _, epoch := range []int64{1, h.root.Epoch, h.root.Epoch + 1} {
+		_, err := h.kernel.Attach(ctx, kernel.AttachRequest{
+			Caller: kernel.Caller{AgentID: rootID, Epoch: epoch},
+		})
+		require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(err), "epoch %d", epoch)
+	}
+	_, err := h.kernel.Attach(ctx, kernel.AttachRequest{})
+	require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(err), "an empty caller is not a member")
+
+	// Only the token-authenticated root path may authorize root actions.
+	require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(
+		h.kernel.AuthorizeRoot(ctx, kernel.Caller{AgentID: rootID, Epoch: h.root.Epoch}, "")))
+	require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(
+		h.kernel.AuthorizeRoot(ctx, h.root, "wrong")))
+	require.NoError(t, h.kernel.AuthorizeRoot(ctx, h.root, rootToken), "the real root still shuts down")
+
+	// The child's own attach still works.
+	attached, err := h.kernel.Attach(ctx, kernel.AttachRequest{Caller: child})
+	require.NoError(t, err)
+	require.Equal(t, child, attached.Caller)
+}
+
+// TestStoppedAgentCannotAttach keeps a process from a stopped agent (including
+// one that survived a kernel restart) from reclaiming its lease.
+func TestStoppedAgentCannotAttach(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	process := h.spawn("scout")
+	caller := process.Caller(t)
+	process.Exit()
+	require.Eventually(t, func() bool { return h.status("scout") == domain.StatusStopped }, waitFor, tick)
+
+	_, err := h.kernel.Attach(ctx, kernel.AttachRequest{Caller: caller})
+	require.Equal(t, domain.CodeStaleLease, domain.CodeOf(err), "the epoch is unchanged, but the process is gone")
+}
+
+// TestKernelRestartInvalidatesChildLeases checks that Start bumps child epochs,
+// so a child process that outlives its kernel cannot attach or act.
+func TestKernelRestartInvalidatesChildLeases(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	process := h.spawn("scout")
+	process.Emit(runtime.Event{Kind: runtime.EventSession, SessionFile: "/sessions/scout.jsonl"})
+	process.Finish("done")
+	h.eventuallyInbox(h.root)
+	stale := process.Caller(t)
+	h.kernel.Shutdown(ctx)
+
+	h.boot()
+	_, err := h.kernel.Attach(ctx, kernel.AttachRequest{Caller: stale})
+	require.Equal(t, domain.CodeStaleLease, domain.CodeOf(err))
+	_, err = h.kernel.PullInbox(ctx, stale)
+	require.Equal(t, domain.CodeStaleLease, domain.CodeOf(err))
+	_, err = h.kernel.CallTool(ctx, kernel.ToolCall{
+		Caller: stale, Name: "list_agents", Arguments: []byte(`{}`),
+	})
+	require.Equal(t, domain.CodeStaleLease, domain.CodeOf(err))
+}
+
+// TestSiblingCannotHijackDialogResponder binds a responder attach and its tool
+// calls to the agent that raised the dialog, not just to a dialog id and epoch.
+func TestSiblingCannotHijackDialogResponder(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	child := h.spawn("scout")
+	sibling := h.spawn("other").Caller(t)
+	dialog := runtime.Dialog{RequestID: "ui-1", Method: "confirm", Title: "Run?"}
+	child.Emit(
+		runtime.Event{Kind: runtime.EventSession, SessionFile: "/sessions/scout.jsonl"},
+		runtime.Event{Kind: runtime.EventRunStarted},
+		runtime.Event{Kind: runtime.EventDialog, Dialog: &dialog},
+	)
+	responder := h.fake.Next(t).Responder(t)
+	require.Equal(t, child.Caller(t).AgentID, responder.AgentID, "the responder is a fork of the child")
+
+	forged := kernel.Caller{AgentID: sibling.AgentID, Epoch: responder.Epoch, DialogID: responder.DialogID}
+	_, err := h.kernel.Attach(ctx, kernel.AttachRequest{Caller: forged})
+	require.Equal(t, domain.CodeUnauthorized, domain.CodeOf(err), "a sibling cannot attach as the responder")
+	denied, err := h.kernel.CallTool(ctx, kernel.ToolCall{
+		Caller: forged, Name: "answer_dialog",
+		Arguments: []byte(`{"dialog_id":1,"confirmed":true}`),
+	})
+	require.NoError(t, err)
+	require.True(t, denied.IsError, denied.Text)
+	require.Contains(t, denied.Text, "not your dialog")
+
+	answer, err := h.kernel.CallTool(ctx, kernel.ToolCall{
+		Caller: responder, Name: "answer_dialog",
+		Arguments: []byte(`{"dialog_id":1,"confirmed":true}`),
+	})
+	require.NoError(t, err)
+	require.False(t, answer.IsError, answer.Text)
+	require.Equal(t, "answered dialog 1", answer.Text)
+	require.True(t, *child.Answer(t).Answer.Confirmed)
+}
+
+// TestDelegatedCwdStaysInsideWorkspace stops a child from moving its own
+// workspace boundary to /, ~ or any absolute directory it names.
+func TestDelegatedCwdStaysInsideWorkspace(t *testing.T) {
+	h := newHarness(t)
+	outside := t.TempDir()
+	for _, cwd := range []string{"/", "~", outside} {
+		result := h.call(h.root, "subagent", map[string]string{
+			"name": "escape", "description": "d", "prompt": "p", "cwd": cwd,
+		})
+		require.True(t, result.IsError, "cwd %s: %s", cwd, result.Text)
+		require.Contains(t, result.Text, "workspace", cwd)
+	}
+
+	// A symlink inside the workspace that points outside is not a workspace.
+	require.NoError(t, os.Symlink(outside, filepath.Join(h.dir, "link")))
+	result := h.call(h.root, "subagent", map[string]string{
+		"name": "linked", "description": "d", "prompt": "p", "cwd": "link",
+	})
+	require.True(t, result.IsError, result.Text)
+
+	sub := filepath.Join(h.dir, "pkg")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	result = h.call(h.root, "subagent", map[string]string{
+		"name": "inside", "description": "d", "prompt": "p", "cwd": "pkg",
+	})
+	require.False(t, result.IsError, result.Text)
+	require.Equal(t, sub, h.fake.Next(t).Spec.Cwd)
 }

@@ -8,6 +8,7 @@ package storedb
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const addAgentUsage = `-- name: AddAgentUsage :exec
@@ -38,6 +39,61 @@ func (q *Queries) AddAgentUsage(ctx context.Context, arg AddAgentUsageParams) er
 		arg.CacheRead,
 		arg.CacheWrite,
 		arg.ContextTokens,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const applyAgentStatus = `-- name: ApplyAgentStatus :exec
+UPDATE agents
+SET status = ?1,
+    tool_calls = tool_calls + ?2,
+    updated_at = ?3
+WHERE id = ?4
+`
+
+type ApplyAgentStatusParams struct {
+	Status    string
+	Increment int64
+	Now       int64
+	ID        string
+}
+
+// ApplyAgentStatus writes a coalesced status/tool-call update. The kernel
+// batches these so one SQLite transaction covers every dirty agent.
+func (q *Queries) ApplyAgentStatus(ctx context.Context, arg ApplyAgentStatusParams) error {
+	_, err := q.db.ExecContext(ctx, applyAgentStatus,
+		arg.Status,
+		arg.Increment,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const applyAgentToolStatus = `-- name: ApplyAgentToolStatus :exec
+UPDATE agents
+SET status = ?1,
+    current_tool = ?2,
+    tool_calls = tool_calls + ?3,
+    updated_at = ?4
+WHERE id = ?5
+`
+
+type ApplyAgentToolStatusParams struct {
+	Status      string
+	CurrentTool string
+	Increment   int64
+	Now         int64
+	ID          string
+}
+
+func (q *Queries) ApplyAgentToolStatus(ctx context.Context, arg ApplyAgentToolStatusParams) error {
+	_, err := q.db.ExecContext(ctx, applyAgentToolStatus,
+		arg.Status,
+		arg.CurrentTool,
+		arg.Increment,
 		arg.Now,
 		arg.ID,
 	)
@@ -259,6 +315,72 @@ func (q *Queries) ListAgents(ctx context.Context, teamID string) ([]Agent, error
 	return items, nil
 }
 
+const listAgentsByIDs = `-- name: ListAgentsByIDs :many
+SELECT id, team_id, parent_id, name, path, description, depth, mode, status, lease_epoch, session_file, cwd, model, thinking, turns, tool_calls, input_tokens, output_tokens, cache_read, cache_write, context_tokens, current_tool, last_stop_reason, last_error, resume_pending, started_at, created_at, updated_at FROM agents WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) ListAgentsByIDs(ctx context.Context, ids []string) ([]Agent, error) {
+	query := listAgentsByIDs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeamID,
+			&i.ParentID,
+			&i.Name,
+			&i.Path,
+			&i.Description,
+			&i.Depth,
+			&i.Mode,
+			&i.Status,
+			&i.LeaseEpoch,
+			&i.SessionFile,
+			&i.Cwd,
+			&i.Model,
+			&i.Thinking,
+			&i.Turns,
+			&i.ToolCalls,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheRead,
+			&i.CacheWrite,
+			&i.ContextTokens,
+			&i.CurrentTool,
+			&i.LastStopReason,
+			&i.LastError,
+			&i.ResumePending,
+			&i.StartedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChildNames = `-- name: ListChildNames :many
 SELECT name FROM agents WHERE parent_id = ?1
 `
@@ -422,6 +544,21 @@ type SetAgentStatusParams struct {
 
 func (q *Queries) SetAgentStatus(ctx context.Context, arg SetAgentStatusParams) error {
 	_, err := q.db.ExecContext(ctx, setAgentStatus, arg.Status, arg.Now, arg.ID)
+	return err
+}
+
+const setAgentStopped = `-- name: SetAgentStopped :exec
+UPDATE agents SET status = ?1, current_tool = '', updated_at = ?2 WHERE id = ?3
+`
+
+type SetAgentStoppedParams struct {
+	Status string
+	Now    int64
+	ID     string
+}
+
+func (q *Queries) SetAgentStopped(ctx context.Context, arg SetAgentStoppedParams) error {
+	_, err := q.db.ExecContext(ctx, setAgentStopped, arg.Status, arg.Now, arg.ID)
 	return err
 }
 

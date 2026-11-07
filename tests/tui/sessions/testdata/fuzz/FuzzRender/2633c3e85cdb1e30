@@ -1,0 +1,8 @@
+go test fuzz v1
+string("\xf4000\xd4")
+string("0")
+byte('P')
+byte('\x18')
+byte('\x03')
+bool(true)
+bool(false)

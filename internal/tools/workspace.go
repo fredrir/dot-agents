@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,19 +14,29 @@ import (
 
 	"github.com/boyter/gocodewalker"
 
+	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/spill"
 )
 
-const maxLineRunes = 2000
+const (
+	maxLineRunes = 2000
+	// defaultModelMaxBytes and defaultModelMaxLines bound one model-facing tool
+	// result. Output beyond the cap is kept in the spill file when the
+	// workspace has one, so the model can follow the path instead of losing it.
+	defaultModelMaxBytes = 32 << 10
+	defaultModelMaxLines = 1000
+)
 
+// resolve makes path absolute against the workspace cwd. A leading "~" (with
+// "/" or the Windows "\") and a leading "~user" expand to the matching home
+// directory; anything else is taken as written, so a missing file is reported
+// with the path the caller typed.
 func (ws Workspace) resolve(path string) string {
-	switch {
-	case path == "":
+	if path == "" {
 		path = "."
-	case path == "~":
-		path = home()
-	case strings.HasPrefix(path, "~/"):
-		path = filepath.Join(home(), path[2:])
+	}
+	if expanded, err := paths.ExpandHome(path); err == nil {
+		path = expanded
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(ws.Cwd, path)
@@ -35,31 +44,29 @@ func (ws Workspace) resolve(path string) string {
 	return filepath.Clean(path)
 }
 
-func home() string {
-	dir, err := os.UserHomeDir()
-	if err != nil {
-		return "~"
-	}
-	return dir
+func (ws Workspace) capOutput(label, text string) string {
+	return ws.capOutputAt(label, text, defaultModelMaxBytes, defaultModelMaxLines)
 }
 
-func (ws Workspace) capOutput(label, text string) string {
+// capOutputAt caps with explicit limits. The read tool keeps its documented
+// 2000-line range while sharing the byte cap with the other tools.
+func (ws Workspace) capOutputAt(label, text string, maxBytes, maxLines int) string {
 	if ws.Spill != "" {
-		capped, err := spill.New(ws.Spill, spill.DefaultMaxBytes, spill.DefaultMaxLines).Cap(label, text)
+		capped, err := spill.New(ws.Spill, maxBytes, maxLines).Cap(label, text)
 		if err == nil {
 			return capped.Text
 		}
 	}
-	return truncate(text)
+	return truncateAt(text, maxBytes, maxLines)
 }
 
-func truncate(text string) string {
+func truncateAt(text string, maxBytes, maxLines int) string {
 	head := text
-	if len(head) > spill.DefaultMaxBytes {
-		head = strings.ToValidUTF8(head[:spill.DefaultMaxBytes], "")
+	if len(head) > maxBytes {
+		head = strings.ToValidUTF8(head[:maxBytes], "")
 	}
-	if lines := strings.SplitAfterN(head, "\n", spill.DefaultMaxLines+1); len(lines) > spill.DefaultMaxLines {
-		head = strings.Join(lines[:spill.DefaultMaxLines], "")
+	if lines := strings.SplitAfterN(head, "\n", maxLines+1); len(lines) > maxLines {
+		head = strings.Join(lines[:maxLines], "")
 	}
 	if len(head) == len(text) {
 		return text
@@ -69,11 +76,15 @@ func truncate(text string) string {
 		head, lineCount(head), lineCount(text), len(head), len(text))
 }
 
-func truncateLine(line string) string {
-	if utf8.RuneCountInString(line) <= maxLineRunes {
+func truncateLine(line string) string { return truncateLineAt(line, maxLineRunes) }
+
+// truncateLineAt bounds one output line at limit runes. Read lines keep the
+// documented 2000-rune limit; grep matches use a much smaller pointer-sized one.
+func truncateLineAt(line string, limit int) string {
+	if utf8.RuneCountInString(line) <= limit {
 		return line
 	}
-	return string([]rune(line)[:maxLineRunes]) + "..."
+	return string([]rune(line)[:limit]) + "..."
 }
 
 func pathFailure(err error, noun, path string) Result {

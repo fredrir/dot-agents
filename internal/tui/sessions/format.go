@@ -9,6 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -140,7 +141,7 @@ func splitWidth(text string, width int) (string, string) {
 }
 
 func displayName(item Item) string {
-	if name := strings.TrimSpace(item.Name); name != "" {
+	if name := textsafe.OneLine(item.Name); name != "" {
 		return name
 	}
 	if item.ID == "" {
@@ -150,21 +151,26 @@ func displayName(item Item) string {
 }
 
 func displayPreview(item Item) string {
-	if preview := strings.Join(strings.Fields(item.Preview), " "); preview != "" {
+	if preview := textsafe.OneLine(item.Preview); preview != "" {
 		return preview
 	}
 	return "(no preview)"
 }
 
 func shortID(id string) string {
+	id = textsafe.OneLine(id)
 	const limit = 8
-	if len(id) <= limit {
+	runes := []rune(id)
+	if len(runes) <= limit {
 		return id
 	}
-	return id[:limit]
+	// Cut by runes: a byte slice could split a multi-byte rune and hand
+	// invalid UTF-8 to the terminal.
+	return string(runes[:limit])
 }
 
 func projectName(cwd string) string {
+	cwd = textsafe.OneLine(cwd)
 	trimmed := strings.TrimRight(cwd, "/")
 	if trimmed == "" {
 		if cwd == "/" {
@@ -176,7 +182,8 @@ func projectName(cwd string) string {
 }
 
 func projectPath(cwd string) string {
-	if strings.TrimSpace(cwd) == "" {
+	cwd = textsafe.OneLine(cwd)
+	if cwd == "" {
 		return "(no project)"
 	}
 	return cwd

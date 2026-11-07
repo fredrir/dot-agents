@@ -15,3 +15,12 @@ WHERE resolved_at IS NULL AND agent_id IN (SELECT id FROM agents WHERE team_id =
 
 -- name: LatestInterruptedWait :one
 SELECT * FROM waits WHERE agent_id = @agent_id AND outcome = 'interrupted' ORDER BY id DESC LIMIT 1;
+
+-- ListInterruptedWaits returns the newest interrupted wait timestamp for every
+-- agent of one team, so resume checks do not query once per agent.
+-- name: ListInterruptedWaits :many
+SELECT agent_id, CAST(MAX(created_at) AS INTEGER) AS latest
+FROM waits
+WHERE outcome = 'interrupted'
+  AND agent_id IN (SELECT id FROM agents WHERE team_id = @team_id)
+GROUP BY agent_id;

@@ -7,6 +7,7 @@
 //
 // Width 0 means "use the terminal width". Any other width is clamped to MinWidth..MaxWidth.
 // Theme is "auto", "dark" or "light" (case and surrounding space are normalized).
+// Mouse and AltScreen default to true when absent from the file; ScreenReader defaults to false.
 // Keybindings stores keymap overrides only; this package preserves them but does not validate
 // them, keymap.From does that.
 //
@@ -20,6 +21,9 @@
 //	  "thinking": true,
 //	  "tools": false,
 //	  "notifications": true,
+//	  "mouse": true,
+//	  "altScreen": true,
+//	  "screenReader": false,
 //	  "keybindings": {"send": ["ctrl+enter"]}
 //	}
 package prefs
@@ -34,6 +38,9 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+// utf8BOM is the byte order mark some editors write; JSON does not allow it.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 const (
 	// ThemeAuto follows the terminal's light/dark background.
@@ -51,23 +58,31 @@ const (
 
 // Display is the persistent TUI appearance and layout state.
 type Display struct {
-	Theme         string              `json:"theme"`
-	Width         int                 `json:"width"`
-	Compact       bool                `json:"compact"`
-	ReducedMotion bool                `json:"reducedMotion"`
-	Thinking      bool                `json:"thinking"`
-	Tools         bool                `json:"tools"`
-	Notifications bool                `json:"notifications"`
-	Keybindings   map[string][]string `json:"keybindings"`
+	Theme         string `json:"theme"`
+	Width         int    `json:"width"`
+	Compact       bool   `json:"compact"`
+	ReducedMotion bool   `json:"reducedMotion"`
+	Thinking      bool   `json:"thinking"`
+	Tools         bool   `json:"tools"`
+	Notifications bool   `json:"notifications"`
+	// Mouse enables mouse reporting; AltScreen uses the alternate screen.
+	// ScreenReader switches to the linear, labelled, non-animated presentation.
+	Mouse        bool                `json:"mouse"`
+	AltScreen    bool                `json:"altScreen"`
+	ScreenReader bool                `json:"screenReader"`
+	Keybindings  map[string][]string `json:"keybindings"`
 }
 
 // Defaults returns the preferences used before anything is saved: automatic theme, terminal
-// width, thinking and tools hidden, notifications on.
+// width, thinking and tools hidden, notifications on, mouse and alternate screen on, and the
+// screen-reader presentation off.
 func Defaults() Display {
 	return Display{
 		Theme:         ThemeAuto,
 		Width:         0,
 		Notifications: true,
+		Mouse:         true,
+		AltScreen:     true,
 	}
 }
 
@@ -89,7 +104,10 @@ func Load(path string) (Display, error) {
 	// Start from the defaults so absent booleans and absent fields keep their default value
 	// instead of decaying into Go zero values.
 	display := Defaults()
-	trimmed := bytes.TrimSpace(raw)
+	// Editors on Windows commonly save JSON with a UTF-8 BOM. encoding/json
+	// rejects it, so strip it before decoding (and before TrimSpace, which does
+	// not treat U+FEFF as whitespace).
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, utf8BOM))
 	if bytes.Equal(trimmed, []byte("null")) {
 		return display, nil
 	}

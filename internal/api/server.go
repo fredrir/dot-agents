@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fredrir/dot-agents/internal/gen/dotagents/v1/dotagentsv1connect"
+	"github.com/fredrir/dot-agents/internal/paths"
 )
 
 const (
@@ -25,8 +26,11 @@ type Server struct {
 	path     string
 }
 
+// Listen binds handler to an AF_UNIX socket at path. The parent directory is
+// created and tightened to 0700: os.MkdirAll leaves an existing "<home>/run"
+// directory's mode alone, and the socket is only as private as its directory.
 func Listen(path string, handler *Handler) (*Server, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := paths.Ensure(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("socket dir: %w", err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -36,7 +40,7 @@ func Listen(path string, handler *Handler) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", path, err)
 	}
-	if err := os.Chmod(path, socketMode); err != nil {
+	if err := protectSocket(path); err != nil {
 		return nil, errors.Join(fmt.Errorf("chmod socket: %w", err), listener.Close())
 	}
 	mux := http.NewServeMux()

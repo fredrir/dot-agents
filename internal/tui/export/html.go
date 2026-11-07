@@ -294,7 +294,7 @@ func cssColor(value, fallback string) string {
 		return fallback
 	}
 	for _, r := range value[1:] {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return fallback
 		}
 	}

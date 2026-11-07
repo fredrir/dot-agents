@@ -99,6 +99,19 @@ type Receipt struct {
 	CacheRead    int64
 }
 
+type SessionCompaction struct {
+	ID            int64
+	SessionID     string
+	TeamID        string
+	Summary       string
+	Marker        string
+	FirstKeptSeq  int64
+	FirstKeptTime int64
+	TokensBefore  int64
+	Messages      int64
+	CreatedAt     int64
+}
+
 type Task struct {
 	TeamID      string
 	ID          string
@@ -135,6 +148,17 @@ type Transcript struct {
 	Origin    string
 	Body      string
 	CreatedAt int64
+}
+
+type TranscriptFt struct {
+	SessionID string
+	TeamID    string
+	AgentID   string
+	Seq       string
+	Role      string
+	Origin    string
+	CreatedAt string
+	Body      string
 }
 
 type Wait struct {

@@ -217,5 +217,5 @@ func (m *Model) onboardingSaveFailed(err error, detail string) tea.Cmd {
 	m.addIssue(IssueError, "model setup could not be saved", detail, true, func() tea.Cmd {
 		return m.openOnboardingModal()
 	})
-	return m.notify("model setup failed: "+oneLine(detail), toastError)
+	return m.notify("model setup failed: "+b3OneLine(detail), toastError)
 }

@@ -129,7 +129,18 @@ func TestSmartPolicyBashAllowList(t *testing.T) {
 		"go test ./...",
 		"go build ./...",
 		"go vet ./...",
-		"go fmt ./...",
+		"go test ./... 2>&1",
+		"bun test",
+		"bun test ./tests/agent/...",
+		"bun check",
+		"bun run test",
+		"bun run check",
+		"bun run lint",
+		"bun run format",
+		"bun run build",
+		"go test ./... | tail -20",
+		"rg foo | head -n 5",
+		"bun run build 2>&1 | tail -5",
 		"git status",
 		"git status --short",
 		"git diff --stat",
@@ -215,7 +226,18 @@ func TestSmartPolicyBashAllowList(t *testing.T) {
 		"echo hi && rm a",
 		"echo hi || true",
 		"echo hi; rm a",
-		"echo hi | wc -l",
+		"cat a.txt | sh",
+		"ls | xargs rm",
+		"bun run build | tee out.txt",
+		"bun install",
+		"bunx vitest",
+		"bun x vitest",
+		"bun run dev",
+		"bun run",
+		"go fmt ./...",
+		"ls |",
+		"2>&1",
+		"ls | 2>&1",
 		"echo hi > a",
 		"echo hi < a",
 		"echo $(whoami)",
@@ -228,6 +250,22 @@ func TestSmartPolicyBashAllowList(t *testing.T) {
 			decision := requireVerdict(t, policy, policyCall("bash", `{"command":`+jsonString(command)+`}`), agent.VerdictAsk)
 			require.True(t, decision.Risk.Boundary, decision.Risk.Reason)
 			require.NotEmpty(t, decision.Risk.Reason)
+		})
+	}
+}
+
+// TestBashParserHandlesDegenerateCommands makes sure normalization and
+// pipeline splitting never panic or produce an allow without a reason.
+func TestBashParserHandlesDegenerateCommands(t *testing.T) {
+	policy := policyFor(t.TempDir(), agent.ModeSmart)
+	for _, command := range []string{
+		"", "   ", "\n", "\r\n", "|", "||", "a |", "| a", "a || b", "2>&1", "ls | 2>&1",
+		"echo 2>&1", "2>&1 echo", "echo hi 2>&1 && rm a", "git log 2>&1 | head",
+	} {
+		t.Run(command, func(t *testing.T) {
+			decision := policy.Decide(policyCall("bash", `{"command":`+jsonString(command)+`}`))
+			require.NotEqual(t, agent.VerdictDeny, decision.Verdict)
+			require.NotEmpty(t, decision.Reason)
 		})
 	}
 }
@@ -404,6 +442,34 @@ func TestChildApprovalAskBecomesDenial(t *testing.T) {
 	require.Equal(t, "approval required", results[0].Parts[0].Summary)
 	_, requested := r.events.find(agent.EventApprovalRequested)
 	require.False(t, requested)
+}
+
+// TestChildPolicyBlocksDoNotTripTheDenialBrake keeps a child from pausing
+// itself over policy boundaries. Only the user declining an approval may do
+// that; a child's block is deterministic and does not need the brake.
+func TestChildPolicyBlocksDoNotTripTheDenialBrake(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	calls := make([]llm.Part, 0, 5)
+	for i := range 5 {
+		calls = append(calls, call("c"+string(rune('1'+i)), "write",
+			`{"path":`+jsonString(outside)+`,"content":"x"}`))
+	}
+	r := newSafety(t, safetyArgs{
+		dir: dir, root: false, mode: agent.ModeSmart,
+		steps: []step{{calls: calls}, {text: "reported back"}},
+	})
+	r.submit("write outside")
+	r.settled(t, 1)
+
+	results := toolResultMessages(r.base.transcript("session"))
+	require.Len(t, results, 5)
+	for i, result := range results {
+		require.Equal(t, "approval required", result.Parts[0].Summary, "call %d", i)
+	}
+	require.Equal(t, 2, r.provider.count(), "the turn keeps going after five policy blocks")
+	_, err := os.Stat(outside)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestManualChildAskBecomesDenial(t *testing.T) {
@@ -608,7 +674,7 @@ func TestGrantsPersistenceRevokeAndClear(t *testing.T) {
 	require.Empty(t, r.agent.Grants())
 	require.False(t, r.agent.RevokeGrant(grant))
 
-	r.agent.SetAlwaysAllowed("bash", agent.ToolClassMutating)
+	r.agent.SetAlwaysAllowed("bash", agent.ToolClassMutating) //nolint:staticcheck // the deprecated escape hatch is under test
 	grants = r.agent.Grants()
 	require.Len(t, grants, 1)
 	require.Equal(t, "bash", grants[0].Tool)
@@ -654,7 +720,7 @@ func TestSetAlwaysAllowedBroadGrantRunsWithoutAsking(t *testing.T) {
 			{text: "done"},
 		},
 	})
-	r.agent.SetAlwaysAllowed("edit", agent.ToolClassMutating)
+	r.agent.SetAlwaysAllowed("edit", agent.ToolClassMutating) //nolint:staticcheck // the deprecated escape hatch is under test
 	r.submit("change it")
 	r.settled(t, 1)
 
@@ -748,4 +814,99 @@ func TestParseModeIncludesSmartDefault(t *testing.T) {
 	}
 	_, ok = agent.ParseMode("bogus")
 	require.False(t, ok)
+}
+
+// TestBashLexerRechecksQuotedWords pins the bypasses that the old whitespace
+// splitter auto-allowed: quotes hid dangerous flags from the analyser, and
+// expansions decided a path at run time.
+func TestBashLexerRechecksQuotedWords(t *testing.T) {
+	policy := policyFor(t.TempDir(), agent.ModeSmart)
+	ask := []string{
+		`find . '-delete'`,
+		`find . "-delete"`,
+		`find . \-delete`,
+		`sed -n 's/secret/pwned/e' a.txt`,
+		`sed -n '1w out.txt' a.txt`,
+		`go test '-exec' /tmp/evil ./...`,
+		`go test "-exec=/tmp/evil" ./...`,
+		`git diff '--output=/tmp/x'`,
+		`rg '--pre' ./evil foo`,
+		`touch "/tmp/escape"`,
+		`touch '/tmp/escape'`,
+		`touch $HOME/x`,
+		`touch ${HOME}/x`,
+		`touch ~/x`,
+		`touch 'a'$'\x2f'outside`,
+		`echo hi > 'a'`,
+	}
+	for _, command := range ask {
+		t.Run("ask/"+command, func(t *testing.T) {
+			decision := requireVerdict(t, policy, policyCall("bash", `{"command":`+jsonString(command)+`}`), agent.VerdictAsk)
+			require.True(t, decision.Risk.Boundary, decision.Risk.Reason)
+		})
+	}
+
+	// A standing prefix grant only covers commands the parser still considers
+	// safe, so quoting a dangerous flag cannot ride on "find *".
+	granted := policyFor(t.TempDir(), agent.ModeNormal, agent.Grant{Tool: "bash", Pattern: "find *"})
+	requireVerdict(t, granted, policyCall("bash", `{"command":"find . -name a"}`), agent.VerdictAllow)
+	requireVerdict(t, granted, policyCall("bash", `{"command":"find . '-delete'"}`), agent.VerdictAsk)
+
+	allow := []string{
+		"find . -name '*.go'",
+		"sed -n '1,5p' a.txt",
+		"printf '%s\\n' hi",
+		"go test ./...",
+		"git status --short",
+		"rg 'func main' .",
+		"touch new.txt",
+	}
+	for _, command := range allow {
+		t.Run("allow/"+command, func(t *testing.T) {
+			decision := requireVerdict(t, policy, policyCall("bash", `{"command":`+jsonString(command)+`}`), agent.VerdictAllow)
+			require.False(t, decision.Risk.Boundary, decision.Risk.Reason)
+		})
+	}
+}
+
+// TestPolicyResolvesSymlinkTargets makes a workspace symlink to an outside or
+// protected file a boundary, instead of trusting the textual path.
+func TestPolicyResolvesSymlinkTargets(t *testing.T) {
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	policy := policyFor(workspace, agent.ModeSmart)
+
+	outsideFile := filepath.Join(outside, "loot.txt")
+	require.NoError(t, os.WriteFile(outsideFile, []byte("x"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(workspace, "escape")))
+	require.NoError(t, os.Symlink(outsideFile, filepath.Join(workspace, "loot-link")))
+
+	for _, path := range []string{"escape/new.txt", "loot-link"} {
+		decision := requireVerdict(t, policy, policyCall("write", `{"path":`+jsonString(path)+`,"content":"x"}`), agent.VerdictAsk)
+		require.Contains(t, decision.Risk.Reason, "outside", path)
+	}
+	// mkdir/touch arguments follow the same rule.
+	for _, command := range []string{"touch escape/new.txt", "mkdir escape/sub"} {
+		decision := requireVerdict(t, policy, policyCall("bash", `{"command":`+jsonString(command)+`}`), agent.VerdictAsk)
+		require.True(t, decision.Risk.Boundary, decision.Risk.Reason)
+	}
+
+	// A link to a protected target inside the workspace, including a dangling
+	// link whose target a write would create.
+	require.NoError(t, os.MkdirAll(filepath.Join(workspace, ".git"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(workspace, ".git", "config"), filepath.Join(workspace, "settings")))
+	require.NoError(t, os.Symlink(filepath.Join(workspace, ".git", "newfile"), filepath.Join(workspace, "creds")))
+	for _, path := range []string{"settings", "creds"} {
+		decision := requireVerdict(t, policy, policyCall("edit", `{"path":`+jsonString(path)+`,"old_string":"a","new_string":"b"}`), agent.VerdictAsk)
+		require.Contains(t, decision.Risk.Reason, "protected", path)
+	}
+
+	// A link that stays inside the workspace is still an ordinary edit.
+	require.NoError(t, os.MkdirAll(filepath.Join(workspace, "src"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(workspace, "src"), filepath.Join(workspace, "alias")))
+	requireVerdict(t, policy, policyCall("write", `{"path":"alias/b.go","content":"x"}`), agent.VerdictAllow)
+
+	// A directory-glob grant does not cover a protected file reached by link.
+	granted := policyFor(workspace, agent.ModeNormal, agent.Grant{Tool: "write", Pattern: "src/**"})
+	requireVerdict(t, granted, policyCall("write", `{"path":"src/ok.go","content":"x"}`), agent.VerdictAllow)
 }

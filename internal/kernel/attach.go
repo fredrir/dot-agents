@@ -42,6 +42,8 @@ func (k *Kernel) Attach(ctx context.Context, request AttachRequest) (AttachResul
 		return k.attachRoot(ctx, request)
 	case request.Caller.DialogID != 0:
 		return k.attachResponder(ctx, request)
+	case request.Caller.AgentID == "":
+		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized, "member attach needs an agent id")
 	default:
 		return k.attachMember(ctx, request)
 	}
@@ -90,20 +92,23 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 		}); err != nil {
 			return err
 		}
-		return q.SetAgentSession(ctx, storedb.SetAgentSessionParams{ID: k.rootID, SessionFile: request.SessionFile, Now: now})
+		if err := q.SetAgentSession(ctx, storedb.SetAgentSessionParams{ID: k.rootID, SessionFile: request.SessionFile, Now: now}); err != nil {
+			return err
+		}
+		return appendJournal(ctx, q, k.team, k.rootID, "attached", map[string]any{"epoch": epoch}, now)
 	})
 	if err != nil {
 		return AttachResult{}, err
 	}
 	attached = true
-	k.journal(ctx, k.rootID, "attached", map[string]any{"epoch": epoch})
 	k.resumeTeam(ctx)
 	k.deliver(k.rootID, kindNotice)
+	depth, maxDepth := 0, k.maxDepth()
 	return AttachResult{
 		Caller:       Caller{AgentID: k.rootID, Epoch: epoch},
 		Name:         domain.RootName,
-		Tools:        protocol.Tools(),
-		SystemPrompt: protocol.SystemPrompt(),
+		Tools:        protocol.ToolsFor(depth, maxDepth),
+		SystemPrompt: protocol.SystemPromptFor(canDelegate(depth, maxDepth)),
 		Identity:     protocol.RootIdentity(),
 		Warnings:     warnings,
 		SessionDir:   k.layout.Sessions(k.team),
@@ -120,6 +125,13 @@ func (k *Kernel) authorizeRootToken(token string) error {
 }
 
 func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (AttachResult, error) {
+	// Only attachRoot, which proves the root token, may become the root. A
+	// member attach that claims the root id must be rejected before the lease
+	// check, because root epochs are small and therefore guessable.
+	if request.Caller.AgentID == k.rootID {
+		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized,
+			"the root agent can only attach with the root token")
+	}
 	if err := k.checkLease(ctx, request.Caller); err != nil {
 		return AttachResult{}, err
 	}
@@ -127,17 +139,29 @@ func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (Attac
 	if err != nil {
 		return AttachResult{}, err
 	}
+	// A stopped row means its process is gone: the kernel marks a revived
+	// child starting before it launches it. Refusing stopped rows keeps a
+	// survivor of a previous kernel from acting on an unchanged epoch.
+	if domain.Status(row.Status) == domain.StatusStopped {
+		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "agent %s is stopped", request.Caller.AgentID)
+	}
 	if request.SessionFile != "" && request.SessionFile != row.SessionFile {
 		if err := k.claimSession(ctx, request.Caller, request.SessionFile); err != nil {
 			return AttachResult{}, err
 		}
 	}
-	k.journal(ctx, row.ID, "attached", map[string]any{"epoch": request.Caller.Epoch})
+	err = k.leasedTx(ctx, request.Caller, func(q *storedb.Queries) error {
+		return appendJournal(ctx, q, k.team, row.ID, "attached", map[string]any{"epoch": request.Caller.Epoch}, k.nowMS())
+	})
+	if err != nil {
+		return AttachResult{}, err
+	}
+	depth, maxDepth := int(row.Depth), k.maxDepth()
 	return AttachResult{
 		Caller:       request.Caller,
 		Name:         domain.Address(row.Path),
-		Tools:        protocol.Tools(),
-		SystemPrompt: protocol.SystemPrompt(),
+		Tools:        protocol.ToolsFor(depth, maxDepth),
+		SystemPrompt: protocol.SystemPromptFor(canDelegate(depth, maxDepth)),
 		Identity:     k.identityOf(row),
 		SessionDir:   k.layout.Sessions(k.team),
 	}, nil
@@ -179,12 +203,27 @@ func (k *Kernel) ReportActivity(ctx context.Context, caller Caller, running bool
 	return nil
 }
 
-func (k *Kernel) AuthorizeRoot(ctx context.Context, caller Caller) error {
+// AuthorizeRoot proves the caller is the attached root. The token is required
+// in addition to the lease so a member that somehow learns the root id and
+// epoch still cannot shut the kernel down.
+func (k *Kernel) AuthorizeRoot(ctx context.Context, caller Caller, rootToken string) error {
+	if err := k.authorizeRootToken(rootToken); err != nil {
+		return err
+	}
 	if caller.AgentID != k.rootID {
 		return domain.Errorf(domain.CodeUnauthorized, "only the root agent can do this")
 	}
 	return k.checkLease(ctx, caller)
 }
+
+// AuthorizeRootToken reports whether token is the kernel's root token. Callers
+// that expose team-wide state use it to tell the trusted root from members.
+func (k *Kernel) AuthorizeRootToken(token string) error { return k.authorizeRootToken(token) }
+
+// IsRootAgent reports whether id is this kernel's root agent. The id alone is
+// not a capability: root calls must also present the root token, which a member
+// never sees.
+func (k *Kernel) IsRootAgent(id string) bool { return id != "" && id == k.rootID }
 
 func (k *Kernel) Subscribe(filter func(Event) bool) *bus.Subscription[Event] {
 	return k.bus.Subscribe(filter)

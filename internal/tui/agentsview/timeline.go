@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -311,7 +312,7 @@ func (t *Timeline) layoutFor(width int, th *theme.Theme) *timelineLayout {
 		}
 		total, unread := 0, 0
 		for k := range n {
-			index := l.entryIndex(t, k)
+			index := l.entryIndex(k)
 			l.prefix[k] = total
 			total += l.counts[index]
 			if entryUnread(t.entries[index]) {
@@ -357,7 +358,7 @@ func (l *timelineLayout) visibleCount(t *Timeline) int {
 
 // entryIndex maps a visible index to an entry index, without copying entries
 // for the unfiltered case.
-func (l *timelineLayout) entryIndex(t *Timeline, visible int) int {
+func (l *timelineLayout) entryIndex(visible int) int {
 	if l.filtered != nil {
 		return l.filtered[visible]
 	}
@@ -438,7 +439,7 @@ func (t *Timeline) Render(env overlay.Env) []string {
 }
 
 func (t *Timeline) entryLinesCached(layout *timelineLayout, index int, th *theme.Theme, width, listLines int) []string {
-	entryIndex := layout.entryIndex(t, index)
+	entryIndex := layout.entryIndex(index)
 	if block, ok := layout.cache.get(entryIndex); ok {
 		return block
 	}
@@ -465,13 +466,13 @@ func (t *Timeline) headerLine(th *theme.Theme, width int, layout *timelineLayout
 	left := "all agents"
 	leftStyle := th.Muted
 	if t.filterName != "" {
-		left = "agent: " + t.filterName
+		left = "agent: " + textsafe.OneLine(t.filterName)
 		leftStyle = th.Accent
 	}
 	count := layout.visibleCount(t)
 	right := fmt.Sprintf("%d %s", count, entryNoun(count))
 	if layout.unread > 0 {
-		right += fmt.Sprintf(" · %d unread", layout.unread)
+		right += fmt.Sprintf(", %d unread", layout.unread)
 	}
 	return spread(leftStyle.Render(left), th.Faint.Render(right), width)
 }
@@ -479,7 +480,7 @@ func (t *Timeline) headerLine(th *theme.Theme, width int, layout *timelineLayout
 func (t *Timeline) emptyLines(th *theme.Theme, width, height int) []string {
 	head, hint := "No activity yet", "Delegation, messages, tool calls and results appear here."
 	if t.filterName != "" {
-		head = "No entries for " + t.filterName
+		head = "No entries for " + textsafe.OneLine(t.filterName)
 		hint = "Press tab to show all agents."
 	}
 	lines := []string{
@@ -529,14 +530,14 @@ func measureEntryChrome(entry Entry, width int) entryChrome {
 
 func buildEntryChrome(entry Entry, width int, render bool) entryChrome {
 	var c entryChrome
-	status := oneLine(entry.Status)
+	status := textsafe.OneLine(entry.Status)
 	c.tagWidth = 14
 	hasTag := status != "" && !strings.EqualFold(status, "ok")
 	if hasTag && render {
 		c.tag = "[" + status + "]"
 	}
 	c.kind = entryKind(entry.Kind)
-	c.agent = oneLine(entry.Agent)
+	c.agent = textsafe.OneLine(entry.Agent)
 	if c.agent == "" {
 		c.agent = "system"
 	}
@@ -631,7 +632,7 @@ func asciiString(text string) bool {
 // entries outside the visible window.
 func entryLineCount(entry Entry, width int) int {
 	chrome := measureEntryChrome(entry, width)
-	text := oneLine(entry.Text)
+	text := textsafe.OneLine(entry.Text)
 	if text == "" {
 		return 1
 	}
@@ -732,7 +733,7 @@ func (t *Timeline) entryLines(th *theme.Theme, entry Entry, width int) []string 
 	prefix := strings.Join(parts, " ")
 	prefixWidth := chrome.prefixWidth
 
-	text := oneLine(entry.Text)
+	text := textsafe.OneLine(entry.Text)
 	textStyle := th.Text
 	switch {
 	case blockedStatus(entry.Status):
@@ -845,7 +846,9 @@ func kindLabel(kind string) string {
 		if kind == "" {
 			return "event"
 		}
-		return kind
+		// Unknown kinds come from app data and can carry control characters;
+		// the label is terminal-facing.
+		return textsafe.OneLine(kind)
 	}
 }
 
@@ -874,11 +877,11 @@ func (t *Timeline) Footer(env overlay.Env) string {
 	var hints string
 	switch {
 	case env.Width >= 70:
-		hints = "tab filter · j/k scroll · pgup/pgdown page · home/end · esc close"
+		hints = "tab filter, j/k scroll, pgup/pgdown page, home/end, esc close"
 	case env.Width >= 44:
-		hints = "tab · j/k · pgup/dn · home/end · esc"
+		hints = "tab, j/k, pgup/dn, home/end, esc"
 	case env.Width >= 24:
-		hints = "tab · j/k · esc"
+		hints = "tab, j/k, esc"
 	default:
 		hints = "esc"
 	}

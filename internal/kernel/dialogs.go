@@ -70,18 +70,23 @@ func (k *Kernel) onDialog(ctx context.Context, c *child, request *runtime.Dialog
 	}
 	var id int64
 	err = k.tx(ctx, func(q *storedb.Queries) error {
+		var err error
 		id, err = q.InsertDialog(ctx, storedb.InsertDialogParams{
 			TeamID: k.team, AgentID: c.id, AgentEpoch: c.epoch, RequestID: request.RequestID, Method: request.Method,
 			Request: string(encoded), Stage: dialogOpened, Deadline: deadline, Now: now,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return appendJournal(ctx, q, k.team, c.id, "dialog_opened", map[string]any{
+			"dialog": id, "method": request.Method, "title": request.Title,
+		}, now)
 	})
 	if err != nil {
 		k.log.Warn("record dialog", "agent", c.id, "err", err)
 		_ = c.proc.AnswerDialog(request.RequestID, runtime.Answer{Cancelled: true})
 		return
 	}
-	k.journal(ctx, c.id, "dialog_opened", map[string]any{"dialog": id, "method": request.Method, "title": request.Title})
 	if request.TimeoutMS > 0 {
 		k.mu.Lock()
 		k.dialogTimer[id] = time.AfterFunc(time.Duration(request.TimeoutMS)*time.Millisecond, func() {
@@ -123,6 +128,7 @@ func (k *Kernel) routeDialog(ctx context.Context, id int64) {
 	spec.Prompt = protocol.ResponderPrompt(view, parentAddressOf(row))
 	spec.Env = []string{
 		EnvSocket + "=" + k.socket,
+		EnvAgent + "=" + dialog.AgentID,
 		EnvDialog + "=" + strconv.FormatInt(id, 10),
 		EnvEpoch + "=" + strconv.FormatInt(epoch, 10),
 	}
@@ -254,11 +260,14 @@ func (k *Kernel) answerDialog(ctx context.Context, caller storedb.Agent, call To
 
 func (k *Kernel) callAsResponder(ctx context.Context, call ToolCall) (ToolResult, error) {
 	dialog, err := k.store.Q().GetDialog(ctx, call.Caller.DialogID)
-	if err != nil {
+	if err != nil || dialog.TeamID != k.team {
 		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "dialog %d not found", call.Caller.DialogID)
 	}
 	if dialog.Stage != stageResponder || dialog.ResponderEpoch != call.Caller.Epoch {
 		return ToolResult{}, domain.Errorf(domain.CodeStaleLease, "dialog %d responder lease moved", dialog.ID)
+	}
+	if call.Caller.AgentID == "" || call.Caller.AgentID != dialog.AgentID {
+		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not your dialog", dialog.ID)
 	}
 	if call.Name != protocol.ToolAnswerDialog {
 		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", protocol.ResponderOnly)
@@ -378,21 +387,31 @@ func (k *Kernel) stopResponders(ctx context.Context) {
 
 func (k *Kernel) attachResponder(ctx context.Context, request AttachRequest) (AttachResult, error) {
 	dialog, err := k.store.Q().GetDialog(ctx, request.Caller.DialogID)
-	if err != nil {
+	if err != nil || dialog.TeamID != k.team {
 		return AttachResult{}, domain.Errorf(domain.CodeNotFound, "dialog %d not found", request.Caller.DialogID)
 	}
 	if dialog.Stage != stageResponder || dialog.ResponderEpoch != request.Caller.Epoch {
 		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "dialog %d responder lease moved", dialog.ID)
 	}
+	// A responder is a fork of the agent that raised the dialog. Binding the
+	// claimed agent id to that dialog stops a sibling which guesses a dialog id
+	// from attaching as its responder.
+	// Older responders attach with only the dialog lease; when an agent id is
+	// present it must match the dialog owner. New clients always send it.
+	if id := request.Caller.AgentID; id != "" && id != dialog.AgentID {
+		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not your dialog", dialog.ID)
+	}
 	row, err := k.agent(ctx, dialog.AgentID)
 	if err != nil {
 		return AttachResult{}, err
 	}
+	caller := request.Caller
+	caller.AgentID = dialog.AgentID
 	return AttachResult{
-		Caller:       request.Caller,
+		Caller:       caller,
 		Name:         domain.Address(row.Path),
-		Tools:        protocol.Tools(),
-		SystemPrompt: protocol.SystemPrompt(),
+		Tools:        protocol.ResponderTools(),
+		SystemPrompt: protocol.SystemPromptFor(false),
 		Identity:     k.identityOf(row),
 		SessionDir:   k.layout.Sessions(k.team),
 	}, nil

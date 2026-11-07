@@ -1,30 +1,30 @@
 
-
               ╭─ Agents ─────────────────────────────────────────────────────────────╮
-              │ # agents · # working                                                 │
+              │ # agents, # working                                                  │
               │   ⠋ lead root                       running          —               │
-        dot-ag│ ▸ └─⠋ helper refactor the parser    running      <dur>           #k │
+              │ ▸ └─⠋ helper refactor the parser    running      <dur>           #k │
               │   └─○ reviewer review the diff      idle         <dur>            #k │
-        model │                                                                      │
-        provid│                                                                      │
-        thinki│                                                                      │
-        agent │                                                                      │
-        catalo│                                                                      │
-        cwd   │                                                                      │
-        config│                                                                      │
               │                                                                      │
-        Contro│                                                                      │
-           ent│                                                                      │
-           ctr│                                                                      │
               │                                                                      │
-        Type a│ ──────────────────────────────────────────────────────────────────── │
+              │                                                                      │
+              │                                                                      │
+              │                                                                      │
+        dot-ag│                                                                      │
+        openin│                                                                      │
+        esc ca│                                                                      │
+              │                                                                      │
+              │                                                                      │
+              │                                                                      │
+              │                                                                      │
+              │                                                                      │
+              │                                                                      │
+              │ ──────────────────────────────────────────────────────────────────── │
               │ task  refactor the parser                                            │
-              │ parent lead · #k ctx · # turns · # tools                            │
-              ╰─ j/k move · pgup/pgdown page · enter open · r return · esc close ────╯
+              │ parent lead, #k ctx, # turns, # tools                               │
+              ╰─ j/k move, pgup/pgdown page, enter open, r return, esc close ────────╯
 
 
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                                 ⠋ # agents   notify on
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high                                                                             ⠋ # agents

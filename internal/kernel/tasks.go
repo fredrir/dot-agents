@@ -93,12 +93,11 @@ func (k *Kernel) taskCreate(ctx context.Context, caller storedb.Agent, call Tool
 			return fmt.Errorf("insert task: %w", err)
 		}
 		view = board.View(task)
-		return nil
+		return appendJournal(ctx, q, k.team, caller.ID, "task_created", view, k.nowMS())
 	})
 	if err != nil {
 		return ToolResult{}, err
 	}
-	k.journal(ctx, caller.ID, "task_created", view)
 	return structured(view)
 }
 
@@ -226,11 +225,10 @@ func (k *Kernel) taskUpdate(ctx context.Context, caller storedb.Agent, call Tool
 			return domain.Errorf(domain.CodeTaskStaleRevision, "stale team task %q revision %d", next.ID, args.ExpectedRevision)
 		}
 		view = board.View(next)
-		return nil
+		return appendJournal(ctx, q, k.team, caller.ID, "task_updated", map[string]any{"action": args.Action, "task": view}, k.nowMS())
 	})
 	if err != nil {
 		return ToolResult{}, err
 	}
-	k.journal(ctx, caller.ID, "task_updated", map[string]any{"action": args.Action, "task": view})
 	return structured(view)
 }

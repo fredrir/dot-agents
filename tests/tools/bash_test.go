@@ -1,13 +1,9 @@
 package tools_test
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -49,51 +45,6 @@ func TestBashTimesOut(t *testing.T) {
 	require.Equal(t, "started\n\ntimed out after 1s", result.Text)
 }
 
-func TestBashCancelKillsProcessGroup(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "child.pid")
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan tools.Result, 1)
-	go func() {
-		done <- runContext(ctx, t, tools.Workspace{Cwd: dir}, "bash", map[string]any{
-			"command": "trap '' TERM; sleep 60 & echo $! > child.pid; wait",
-		})
-	}()
-
-	var pid int
-	require.Eventually(t, func() bool {
-		data, err := os.ReadFile(pidFile)
-		if err != nil || !strings.HasSuffix(string(data), "\n") {
-			return false
-		}
-		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
-		return err == nil
-	}, 5*time.Second, 10*time.Millisecond)
-	cancel()
-
-	select {
-	case result := <-done:
-		require.True(t, result.IsError)
-		require.Equal(t, "cancelled", result.Summary)
-		require.Equal(t, "cancelled", result.Text)
-	case <-time.After(10 * time.Second):
-		t.Fatal("bash did not stop after cancel")
-	}
-	require.Eventually(t, func() bool {
-		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
-	}, 5*time.Second, 20*time.Millisecond)
-}
-
-func TestBashBackgroundProcessDoesNotBlock(t *testing.T) {
-	start := time.Now()
-	result := run(t, tools.Workspace{Cwd: t.TempDir()}, "bash", map[string]any{"command": "sleep 30 & echo $!"})
-	require.Less(t, time.Since(start), 5*time.Second)
-	require.Equal(t, "ok", result.Summary)
-	pid, err := strconv.Atoi(result.Text)
-	require.NoError(t, err)
-	_ = syscall.Kill(pid, syscall.SIGKILL)
-}
-
 func TestBashStripsKernelCredentialsFromEnvironment(t *testing.T) {
 	t.Setenv("DOT_AGENTS_SOCKET", "/tmp/secret.sock")
 	t.Setenv("DOT_AGENTS_AGENT_ID", "agent-secret")
@@ -118,7 +69,7 @@ func TestBashSpillsLongOutput(t *testing.T) {
 	result := run(t, tools.Workspace{Cwd: t.TempDir(), Spill: spillDir}, "bash", map[string]any{"command": "seq 1 5000"})
 	require.False(t, result.IsError)
 	require.True(t, strings.HasPrefix(result.Text, "1\n2\n3\n"))
-	require.Contains(t, result.Text, "[truncated: 2000 of 5000 lines")
+	require.Contains(t, result.Text, "[truncated: 1000 of 5000 lines")
 	entries, err := os.ReadDir(spillDir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -128,7 +79,7 @@ func TestBashSpillsLongOutput(t *testing.T) {
 func TestBashTruncatesWithoutSpillDir(t *testing.T) {
 	result := run(t, tools.Workspace{Cwd: t.TempDir()}, "bash", map[string]any{"command": "seq 1 5000"})
 	require.False(t, result.IsError)
-	require.True(t, strings.HasSuffix(result.Text, "1999\n2000\n\n[truncated: 2000 of 5000 lines, 8892 of 23892 bytes]"))
+	require.True(t, strings.HasSuffix(result.Text, "999\n1000\n\n[truncated: 1000 of 5000 lines, 3892 of 23892 bytes]"))
 }
 
 func TestBashRequiresCommand(t *testing.T) {

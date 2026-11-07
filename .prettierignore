@@ -3,3 +3,6 @@ internal/gen
 internal/store/storedb
 bin
 bun.lock
+
+# Generated dependency notices; scripts/gen-notices.sh --check owns this file.
+THIRD_PARTY_NOTICES.md

@@ -86,6 +86,10 @@ type Viewport struct {
 	ctx    Context
 	height int
 
+	// generation counts Reset calls. Caches outside the viewport that mirror its
+	// transcript (transcript search) use it to notice a wholesale replacement.
+	generation uint64
+
 	sel      Block
 	selIndex int // last known index of sel, used when a streamed block is replaced
 }
@@ -118,7 +122,13 @@ func (v *Viewport) Reset() {
 	v.cache, v.newest, v.oldest, v.stats = map[cacheKey]*rendered{}, nil, nil, CacheStats{}
 	v.follow, v.top, v.rows, v.more = true, anchor{}, nil, false
 	v.sel, v.selIndex = nil, 0
+	v.generation++
 }
+
+// Generation reports how many times Reset has dropped the viewport state. Caches
+// outside the viewport that mirror the transcript use it to drop entries for
+// blocks that left the feed (a new session or a rewind).
+func (v *Viewport) Generation() uint64 { return v.generation }
 
 // Animated reports whether any block redraws by itself, so callers can run a ticker.
 func (v *Viewport) Animated(blocks []Block) bool {
@@ -521,7 +531,7 @@ func (v *Viewport) scrollUp(i, line, n int, budget *int) (int, int) {
 			break
 		}
 		i--
-		*budget = *budget - 1
+		(*budget)--
 		line = len(v.lines(i))
 	}
 	return i, line
@@ -560,7 +570,7 @@ func (v *Viewport) scrollDown(i, line, n int, budget *int) (i2 int, line2 int, a
 		if *budget <= 0 {
 			break
 		}
-		*budget = *budget - 1
+		(*budget)--
 		lines := v.lines(i)
 		if line < len(lines) {
 			step := min(n, len(lines)-line)

@@ -73,11 +73,10 @@ func (m *Model) LoadDraft(key string) error {
 	if err := json.Unmarshal(data, &draft); err != nil {
 		return err
 	}
-	// setAreaValue normalizes CRLF/CR so a hand-written or legacy draft
-	// cannot smuggle carriage returns into the textarea.
-	m.setAreaValue(draft.Value)
-	m.area.MoveToEnd()
-	m.setCursor(draft.Row, draft.Col)
+	// setAreaValueCursor normalizes CRLF/CR so a hand-written or legacy draft
+	// cannot smuggle carriage returns into the textarea, and restores the
+	// saved cursor in one pass instead of walking the value row by row.
+	m.setAreaValueCursor(draft.Value, draft.Row, draft.Col)
 	m.resetUndo()
 	m.resetBrowsing()
 	m.comp = completionState{}
@@ -207,17 +206,17 @@ func writeDraft(path string, data []byte) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
 	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {

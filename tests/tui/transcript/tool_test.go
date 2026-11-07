@@ -169,7 +169,7 @@ func TestCollapsedPreviewAndFullExpansion(t *testing.T) {
 	require.Contains(t, joined, "row-00")
 	require.Contains(t, joined, "row-07")
 	require.NotContains(t, joined, "row-08")
-	require.Contains(t, joined, "… 52 more lines · ctrl+x open · click to expand")
+	require.Contains(t, joined, "… 52 more lines, ctrl+x open, click to expand")
 
 	tool.Open = toolBool(true)
 	lines = toolPlain(tool, c)
@@ -286,7 +286,7 @@ func TestDiffPreviewUsesStandardHint(t *testing.T) {
 	tool := &transcript.Tool{Name: "edit", Label: "big.go", Output: b.String()}
 	lines := toolPlain(tool, c)
 	require.Len(t, lines, 1+8+1)
-	require.Contains(t, strings.Join(lines, "\n"), "… 23 more lines · ctrl+x open · click to expand")
+	require.Contains(t, strings.Join(lines, "\n"), "… 23 more lines, ctrl+x open, click to expand")
 
 	tool.Open = toolBool(true)
 	lines = toolPlain(tool, c)
@@ -323,8 +323,10 @@ func TestEditFallsBackToPlainOutput(t *testing.T) {
 func TestWidthSafetyWithLongAndANSIOutput(t *testing.T) {
 	long := strings.Repeat("x", 500)
 	ansiLine := "\x1b[31m" + strings.Repeat("r", 120) + "\x1b[0m tail"
-	tool := &transcript.Tool{Name: "bash", Label: long, Summary: strings.Repeat("s", 120),
-		Output: long + "\n" + ansiLine + "\n\tindented\n    four spaces"}
+	tool := &transcript.Tool{
+		Name: "bash", Label: long, Summary: strings.Repeat("s", 120),
+		Output: long + "\n" + ansiLine + "\n\tindented\n    four spaces",
+	}
 
 	for _, width := range []int{10, 20, 40, 80} {
 		c := toolContext(width)
@@ -340,7 +342,9 @@ func TestWidthSafetyWithLongAndANSIOutput(t *testing.T) {
 	require.Contains(t, plain, "    four spaces")
 	require.Contains(t, plain, "rrrr")
 	require.NotContains(t, plain, "\x1b")
-	require.Contains(t, strings.Join(tool.Render(c), "\n"), "\x1b[31m", "ANSI escapes survive wrapping")
+	require.NotContains(t, strings.Join(tool.Render(c), "\n"), "\x1b[31m",
+		"tool-program ANSI is stripped before the theme styles the line")
+	require.Contains(t, plain, "tail", "visible text after the escape survives")
 }
 
 func TestContextCompactAndHighlightHooks(t *testing.T) {

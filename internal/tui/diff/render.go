@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
@@ -74,10 +75,12 @@ func Render(t *theme.Theme, f File, width int, opts Options) []string {
 }
 
 // visible drops file headers that the path header already summarizes, so the
-// body does not repeat "diff --git", "---" and "+++" lines.
+// body does not repeat "diff --git", "---" and "+++" lines. Line text is
+// sanitized here as well, covering Files assembled without the parser.
 func visible(lines []Line) []Line {
 	out := make([]Line, 0, len(lines))
 	for _, line := range lines {
+		line.Text = textsafe.Sanitize(line.Text)
 		if line.Kind == Header && redundantHeader(line.Text) {
 			continue
 		}
@@ -122,7 +125,9 @@ func renderHeader(t *theme.Theme, f File, width int, opts Options) string {
 	if room < 1 {
 		return xansi.Truncate(stats, width, "")
 	}
-	path := xansi.Truncate(f.Path, room, "…")
+	// f.Path comes from the diff parser (already sanitized) or a directly
+	// assembled File; keep the header single-line and escape-free.
+	path := xansi.Truncate(textsafe.OneLine(f.Path), room, "…")
 	header := t.Text.Render(path)
 	if stats != "" {
 		header += "  " + stats
@@ -131,6 +136,7 @@ func renderHeader(t *theme.Theme, f File, width int, opts Options) string {
 }
 
 func renderLine(t *theme.Theme, line Line, width int, numbers bool, numWidth, tabWidth int) []string {
+	// visible sanitized every line Text before this point.
 	text := expandTabs(line.Text, tabWidth)
 	switch line.Kind {
 	case Hunk:

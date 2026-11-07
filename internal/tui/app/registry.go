@@ -86,7 +86,7 @@ func featureStatus() []func(*Model) (left, right string) {
 }
 
 // registerModeHook installs the execution-mode observer. Phase C propagates
-// normal/plan/auto to the running agent here.
+// smart/plan/auto/normal to the running agent here.
 func registerModeHook(fn func(*Model, Mode) tea.Cmd) {
 	if fn == nil {
 		panic("app: registerModeHook: nil handler")
@@ -152,8 +152,6 @@ func registerOverlay(kind string, fn func(*Model, overlay.Event) tea.Cmd) {
 // registerPick binds a palette picker kind to a handler. The core kinds
 // "command", "model", "thinking", "agent" and "resume" are always handled
 // first, so features should introduce new kinds.
-//
-//nolint:unused // extension point for phase B/C pickers
 func registerPick(kind string, fn func(*Model, palette.Item) tea.Cmd) {
 	switch kind {
 	case "", pickCommand, pickModel, pickThinking, pickAgent, pickResume:

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title desc">
+  <title id="title">dot-agents</title>
+  <desc id="desc">A prompt chevron and an agent dot.</desc>
+  <path d="M4.62 6.65 L12.3 12 L4.62 17.35" fill="none" stroke="#D5D8DE" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="17.85" cy="12.0" r="2.8" fill="#7AA2F7"/>
+</svg>

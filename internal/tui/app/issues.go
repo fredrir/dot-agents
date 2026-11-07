@@ -4,9 +4,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/fredrir/dot-agents/internal/tui/keymap"
-	"github.com/fredrir/dot-agents/internal/tui/ui"
 )
 
 // IssueKind classifies a persistent failure or warning.
@@ -164,52 +161,23 @@ func (m *Model) visibleIssues(limit int) []*issue {
 	return visible
 }
 
-// issueLine renders one issue, keeping the text on a single line.
-func (m *Model) issueLine(existing *issue, width int) string {
-	t := m.theme
-	glyph, style := t.Muted.Render("●"), t.Muted
-	switch existing.kind {
-	case IssueWarn:
-		glyph, style = t.Warning.Render("⚠"), t.Warning
-	case IssueError:
-		glyph, style = t.Error.Render("✗"), t.Error
-	case IssueInfo:
-	}
-	text := existing.text
-	if existing.detail != "" {
-		text += " — " + oneLine(existing.detail)
-	}
-	left := glyph + " " + style.Render(text)
-	right := ""
-	if existing.retry != nil {
-		if key := m.keys.Hint(keymap.Retry); key != "" {
-			right = t.Faint.Render(key + " retry")
-		}
-	}
-	return fitSpread(left, right, width)
-}
-
-// drawFailures renders the persistent issue banner. Clicks on a row retry or
-// dismiss that issue.
-func (m *Model) drawFailures(scr ui.Screen, area ui.Rect) {
-	m.failuresArea = area
-	m.failureRows = m.failureRows[:0]
-	for i, existing := range m.visibleIssues(area.Dy()) {
-		ui.Line(scr, ui.Area(area.Min.X, area.Min.Y+i, area.Dx(), 1), m.issueLine(existing, area.Dx()))
-		m.failureRows = append(m.failureRows, existing.id)
-	}
-}
-
-// clickIssue handles a click on the failure banner, returning true when it was
-// inside the banner.
+// clickIssue handles a click on the failure banner, returning true when the
+// click was consumed by a banner row. The geometry comes from the current
+// layout, not the last frame: once the last issue is dismissed the banner is
+// gone, and a click on the row it used to cover belongs to the transcript.
 func (m *Model) clickIssue(x, y int) (tea.Cmd, bool) {
-	if m.failuresArea.Empty() || y < m.failuresArea.Min.Y || y >= m.failuresArea.Max.Y {
+	_ = x
+	area := m.layout().Failures
+	if area.Empty() || y < area.Min.Y || y >= area.Max.Y {
 		return nil, false
 	}
-	row := y - m.failuresArea.Min.Y
+	m.failuresArea = area
+	row := y - area.Min.Y
 	if row < 0 || row >= len(m.failureRows) {
 		return nil, true
 	}
+	// Revalidate the id: the row list is written during render, so a dismissal
+	// between the frame and the click could otherwise act on a stale issue.
 	id := m.failureRows[row]
 	for _, existing := range m.issues {
 		if existing.id != id {
@@ -223,6 +191,5 @@ func (m *Model) clickIssue(x, y int) (tea.Cmd, bool) {
 		}
 		return nil, true
 	}
-	_ = x
-	return nil, true
+	return nil, false
 }

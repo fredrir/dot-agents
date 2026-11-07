@@ -57,10 +57,21 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 		}
 		state.turnErr = ""
 		m.recordTimeline("turn", domainRoot, detail, status)
+		// A settled turn is the moment held prompts become runnable. Root
+		// messages go to the agent now; child messages flush once that child
+		// is idle too.
+		if cmd := m.flushQueue(domainRoot); cmd != nil {
+			scheduled = append(scheduled, cmd)
+		}
+		if cmd := m.flushIdleChildQueues(); cmd != nil {
+			scheduled = append(scheduled, cmd)
+		}
 		if cmd := m.notifyEvent(Notification{Kind: kind, Title: "turn " + status, Text: detail}); cmd != nil {
 			scheduled = append(scheduled, cmd)
 		}
 	case agent.EventRestored:
+		// The agent handed back typed messages it never reached; held local
+		// messages are untouched and flush after the next settle.
 		m.unqueue(event.Texts)
 		m.restoreComposer(strings.Join(event.Texts, "\n\n"))
 	case agent.EventLost:
@@ -68,6 +79,8 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 		m.recordTimeline("session", domainRoot, "", "lost")
 	case agent.EventApprovalRequested, agent.EventApprovalResolved:
 		// Approval UI and timeline entries belong to the feature event hook.
+	case agent.EventCompacted, agent.EventCompactionUndone:
+		// Compaction is summarized by the feed and the compaction modal.
 	}
 	if featureEventHook != nil {
 		if cmd := featureEventHook(m, event); cmd != nil {

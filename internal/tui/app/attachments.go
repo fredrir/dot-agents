@@ -118,7 +118,7 @@ func readFilePart(attachment input.Attachment) (llm.Part, string) {
 	if err != nil {
 		return llm.Part{}, fmt.Sprintf("%s could not be read: %v", attachment.Name, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	head := make([]byte, attachmentHeadRead)
 	n, _ := io.ReadFull(file, head)
@@ -345,12 +345,11 @@ func (m *Model) attachmentSendFailed(recipient, text, detail string) {
 		return
 	}
 	existing := m.drafts[recipient]
-	switch {
-	case existing == "":
+	if existing == "" {
 		m.persistDraft(recipient, text)
-	default:
-		m.persistDraft(recipient, text+"\n\n"+existing)
+		return
 	}
+	m.persistDraft(recipient, text+"\n\n"+existing)
 }
 
 // receivedDraft clears the persisted draft and staged files for a message that

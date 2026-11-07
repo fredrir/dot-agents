@@ -97,9 +97,9 @@ func b3MessageTimeline(m *Model, message llm.Message) {
 			}
 			if part.Summary == "plan mode" || strings.HasPrefix(part.Text, "plan mode:") {
 				m.recordTimeline("permission", domainRoot,
-					part.Name+" blocked: mutations and delegation are blocked in plan mode", "blocked")
+					b3OneLine(part.Name)+" blocked: mutations and delegation are blocked in plan mode", "blocked")
 			} else if part.Summary == "denied" || strings.HasPrefix(part.Text, "permission denied:") {
-				m.recordTimeline("permission", domainRoot, part.Name+" denied by the user", "denied")
+				m.recordTimeline("permission", domainRoot, b3OneLine(part.Name)+" denied by the user", "denied")
 			}
 		}
 	case llm.RoleAssistant:
@@ -108,6 +108,3 @@ func b3MessageTimeline(m *Model, message llm.Message) {
 		}
 	}
 }
-
-// b3TimelineEmpty is the empty state hint for tests and integration checks.
-const b3TimelineEmpty = "activity will appear here"

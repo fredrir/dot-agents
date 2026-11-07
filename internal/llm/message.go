@@ -36,6 +36,9 @@ const (
 	OriginNotice   Origin = "notice"
 	OriginUser     Origin = "user"
 	OriginSystem   Origin = "system"
+	// OriginCompaction marks the synthetic summary that replaces messages
+	// before a compaction boundary. It is never persisted as a transcript row.
+	OriginCompaction Origin = "compaction"
 )
 
 type StopReason string

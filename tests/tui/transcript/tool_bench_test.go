@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/markdown"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
@@ -63,6 +64,18 @@ func toolBenchDiff() string {
 		fmt.Fprintf(&b, "+func generated%05d() { return %d }\n", i, i)
 	}
 	return b.String()
+}
+
+// BenchmarkSanitize10kOutput isolates the plain-text fast path of the
+// sanitizer over the same 10k-line output the tool benchmarks use. Plain
+// output has no escapes, so this is the added cost of one cold body build.
+func BenchmarkSanitize10kOutput(b *testing.B) {
+	output := toolBenchOutput()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		toolBenchSink = len(textsafe.Sanitize(output))
+	}
 }
 
 // BenchmarkToolRender10kCold measures the first collapsed render of a fresh

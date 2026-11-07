@@ -58,16 +58,25 @@ func (k *Kernel) enqueueSeq(ctx context.Context, recipient, sender, kind string,
 		return 0, err
 	}
 	var seq int64
+	now := k.nowMS()
 	err = k.tx(ctx, func(q *storedb.Queries) error {
+		var err error
 		seq, err = q.InsertInbox(ctx, storedb.InsertInboxParams{
-			TeamID: k.team, AgentID: recipient, SenderID: sender, Kind: kind, Body: body, Now: k.nowMS(),
+			TeamID: k.team, AgentID: recipient, SenderID: sender, Kind: kind, Body: body, Now: now,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		// The audit row commits with the message so a crash cannot leave one
+		// without the other, and each enqueue costs one transaction. bytes and
+		// parts make inbox growth measurable without decoding the body.
+		return appendJournal(ctx, q, k.team, recipient, "inbox", map[string]any{
+			"seq": seq, "kind": kind, "sender": sender, "bytes": len(body), "parts": len(parts),
+		}, now)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("enqueue: %w", err)
 	}
-	k.journal(ctx, recipient, "inbox", map[string]any{"seq": seq, "kind": kind, "sender": sender})
 	if kind != kindTask {
 		k.deliver(recipient, kind)
 	}
@@ -113,7 +122,7 @@ func (k *Kernel) PullInbox(ctx context.Context, caller Caller) ([]InboxMessage, 
 	if err := k.checkLease(ctx, caller); err != nil {
 		return nil, err
 	}
-	rows, err := k.store.Q().ListPendingInbox(ctx, caller.AgentID)
+	rows, err := k.store.Q().ListPendingInboxWithSender(ctx, caller.AgentID)
 	if err != nil {
 		return nil, fmt.Errorf("pull inbox: %w", err)
 	}
@@ -126,26 +135,28 @@ func (k *Kernel) PullInbox(ctx context.Context, caller Caller) ([]InboxMessage, 
 		if err != nil {
 			return nil, err
 		}
-		messages = append(messages, InboxMessage{Seq: row.Seq, Kind: row.Kind, Sender: k.addressOf(ctx, row.SenderID), Parts: parts})
+		sender := ""
+		if row.SenderID != "" && row.SenderFound != 0 {
+			sender = domain.Address(row.SenderPath)
+		}
+		messages = append(messages, InboxMessage{Seq: row.Seq, Kind: row.Kind, Sender: sender, Parts: parts})
 	}
 	return messages, nil
 }
 
-func (k *Kernel) addressOf(ctx context.Context, id string) string {
-	if id == "" {
-		return ""
-	}
-	row, err := k.store.Q().GetAgent(ctx, id)
-	if err != nil {
-		return ""
-	}
-	return domain.Address(row.Path)
-}
-
 func (k *Kernel) AckInbox(ctx context.Context, caller Caller, seqs []int64) error {
+	if len(seqs) == 0 {
+		return nil
+	}
+	now := k.nowMS()
 	return k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
-		for _, seq := range seqs {
-			if _, err := q.MarkInboxDelivered(ctx, storedb.MarkInboxDeliveredParams{AgentID: caller.AgentID, Seq: seq, Now: k.nowMS()}); err != nil {
+		// Chunk the IN list so a large ack stays under SQLite's variable limit.
+		const chunk = 256
+		for start := 0; start < len(seqs); start += chunk {
+			end := min(start+chunk, len(seqs))
+			if _, err := q.MarkInboxDeliveredBatch(ctx, storedb.MarkInboxDeliveredBatchParams{
+				AgentID: caller.AgentID, Seqs: seqs[start:end], Now: now,
+			}); err != nil {
 				return fmt.Errorf("ack inbox: %w", err)
 			}
 		}

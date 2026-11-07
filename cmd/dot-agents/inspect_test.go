@@ -71,7 +71,7 @@ func captureStdout(t *testing.T, fn func()) string {
 	return string(data)
 }
 
-func seedUnsafeState(t *testing.T) (env, paths.Layout) {
+func seedUnsafeState(t *testing.T) env {
 	t.Helper()
 	ctx := context.Background()
 	layout := paths.Layout{Home: t.TempDir()}
@@ -131,11 +131,11 @@ func seedUnsafeState(t *testing.T) (env, paths.Layout) {
 		})
 		return err
 	}))
-	return env{ctx: ctx, layout: layout}, layout
+	return env{ctx: ctx, layout: layout}
 }
 
 func TestContextHumanOutputStripsControlSequences(t *testing.T) {
-	e, _ := seedUnsafeState(t)
+	e := seedUnsafeState(t)
 	out := captureStdout(t, func() {
 		require.NoError(t, (&contextCmd{
 			teamFlag: teamFlag{Team: "team"}, Agent: "lead", Full: true,
@@ -152,7 +152,7 @@ func TestContextHumanOutputStripsControlSequences(t *testing.T) {
 }
 
 func TestContextJSONOutputStaysValid(t *testing.T) {
-	e, _ := seedUnsafeState(t)
+	e := seedUnsafeState(t)
 	out := captureStdout(t, func() {
 		require.NoError(t, (&contextCmd{teamFlag: teamFlag{Team: "team"}, Agent: "lead", JSON: true}).Run(e))
 	})
@@ -167,7 +167,7 @@ func TestContextJSONOutputStaysValid(t *testing.T) {
 }
 
 func TestListHumanOutputStripsControlSequences(t *testing.T) {
-	e, _ := seedUnsafeState(t)
+	e := seedUnsafeState(t)
 	out := captureStdout(t, func() {
 		require.NoError(t, (&lsCmd{teamFlag: teamFlag{Team: "team"}}).Run(e))
 	})
@@ -178,7 +178,7 @@ func TestListHumanOutputStripsControlSequences(t *testing.T) {
 }
 
 func TestPinsHumanOutputStripsControlSequences(t *testing.T) {
-	e, _ := seedUnsafeState(t)
+	e := seedUnsafeState(t)
 	out := captureStdout(t, func() {
 		require.NoError(t, (&pinsCmd{teamFlag: teamFlag{Team: "team"}, Agent: "lead"}).Run(e))
 	})

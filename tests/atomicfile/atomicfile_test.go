@@ -28,7 +28,7 @@ func TestWriteFileCreatesParentsAndFile(t *testing.T) {
 	require.Equal(t, "hello\n", string(saved))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	require.Equal(t, fs.FileMode(0o644), info.Mode().Perm())
+	require.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), "new files default to 0600")
 	require.Empty(t, tempFiles(t, filepath.Dir(path)))
 }
 

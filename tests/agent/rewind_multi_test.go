@@ -186,7 +186,7 @@ func TestRewindKeepsIrreversibleCheckpointBetweenReplies(t *testing.T) {
 		"the transcript stops before the reply that ran bash")
 	assertToolExchangesComplete(t, r.agent.Messages())
 
-	result, err = r.agent.Rewind(-1)
+	_, err = r.agent.Rewind(-1)
 	require.NoError(t, err)
 	require.Equal(t, "hello\n", readTestFile(t, a))
 	require.Empty(t, r.agent.Checkpoints())

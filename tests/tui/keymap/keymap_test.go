@@ -16,8 +16,9 @@ var allActions = []keymap.Action{
 	keymap.ToggleThinking, keymap.ToggleTools, keymap.Expand, keymap.Output, keymap.Agents,
 	keymap.Timeline, keymap.Mode, keymap.Plan, keymap.Rewind, keymap.Sessions, keymap.Export,
 	keymap.Preferences, keymap.ScrollUp, keymap.ScrollDown, keymap.PageUp, keymap.PageDown,
-	keymap.Bottom, keymap.Back, keymap.QueueEdit, keymap.Retry, keymap.Attach, keymap.Shell,
-	keymap.Editor, keymap.Complete, keymap.Copy, keymap.Interrupt,
+	keymap.Bottom, keymap.Back, keymap.QueueEdit, keymap.Queue, keymap.QueueRecall,
+	keymap.Retry, keymap.Attach, keymap.Shell, keymap.Editor, keymap.Complete, keymap.Copy,
+	keymap.Interrupt,
 }
 
 func TestDefaultsCoverEveryAction(t *testing.T) {
@@ -47,8 +48,9 @@ func TestDefaultsResolveExpectedKeys(t *testing.T) {
 	}{
 		{"enter", keymap.Send},
 		{"shift+enter", keymap.Newline},
-		{"alt+enter", keymap.Newline},
 		{"ctrl+j", keymap.Newline},
+		{"alt+enter", keymap.Queue},
+		{"alt+up", keymap.QueueRecall},
 		{"esc", keymap.Cancel},
 		{"ctrl+d", keymap.Quit},
 		{"ctrl+c", keymap.Clear},
@@ -98,6 +100,9 @@ func TestDefaultsResolveExpectedKeys(t *testing.T) {
 	require.Equal(t, "esc", m.Hint(keymap.Back))
 
 	require.Equal(t, "shift+enter", m.Hint(keymap.Newline))
+	require.Equal(t, []string{"shift+enter", "ctrl+j"}, m.Keys(keymap.Newline))
+	require.Equal(t, "alt+enter", m.Hint(keymap.Queue))
+	require.Equal(t, "alt+up", m.Hint(keymap.QueueRecall))
 	require.Equal(t, "N", m.Hint(keymap.SearchPrev))
 	require.Equal(t, "ctrl+,", m.Hint(keymap.Preferences))
 	require.Equal(t, "alt+m", m.Hint(keymap.Mode), "ctrl+m is only a Kitty-protocol alias")
@@ -188,6 +193,11 @@ func TestFromAppliesCustomBindings(t *testing.T) {
 	require.Equal(t, []string{"alt+enter"}, m.Keys(keymap.Newline))
 	_, ok = m.Action("ctrl+j")
 	require.False(t, ok)
+	// queue outranks newline for a shared key, so an old config that still
+	// lists alt+enter under newline cannot hide the queue action.
+	action, ok = m.Action("alt+enter")
+	require.True(t, ok)
+	require.Equal(t, keymap.Queue, action)
 
 	// Disabled actions lose their key and hint.
 	require.Nil(t, m.Keys(keymap.Search))
@@ -257,7 +267,7 @@ func TestFromAcceptsNamedAndRuneKeys(t *testing.T) {
 }
 
 func TestFromNormalizesModifierOrderAndCase(t *testing.T) {
-	m, err := keymap.From(map[string][]string{
+	_, err := keymap.From(map[string][]string{
 		"copy":   {"SHIFT+CTRL+C"},
 		"send":   {"CtrL+Enter"},
 		"retry":  {"ALT+r"},
@@ -266,7 +276,7 @@ func TestFromNormalizesModifierOrderAndCase(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `action "bottom": invalid key "Control+End": unknown key "Control+End"`)
 
-	m, err = keymap.From(map[string][]string{
+	m, err := keymap.From(map[string][]string{
 		"copy":  {"SHIFT+CTRL+C"},
 		"send":  {"CtrL+Enter"},
 		"retry": {"ALT+r"},

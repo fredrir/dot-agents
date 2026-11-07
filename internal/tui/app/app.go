@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"image"
 	"log/slog"
 	"time"
 
@@ -113,6 +115,13 @@ type Model struct {
 	toast        toast
 	opening      bool
 	quitting     bool
+	// focused/focusKnown track terminal focus reports. Completion notices are
+	// suppressed only when focus is known and the window is focused.
+	focused    bool
+	focusKnown bool
+	// dead marks a root session whose kernel connection was lost. It accepts
+	// no further messages until it is reopened.
+	dead bool
 
 	modals       []overlay.Modal
 	modalBox     ui.Rect
@@ -134,8 +143,16 @@ type Model struct {
 	recipient string
 	drafts    map[string]string
 	queued    []string
-	mode      Mode
-	timeline  []TimelineEntry
+	// pending holds prompts the queue action kept out of the agent queue until
+	// the recipient's turn settles (see queueui.go).
+	pending  []queuedPrompt
+	mode     Mode
+	timeline []TimelineEntry
+
+	// historyDraft is the composer text a prompt-history insertion replaced. It
+	// stays the recipient's draft until the composer changes again, so inserting
+	// a prompt never throws the draft away.
+	historyDraft *historyStash
 
 	cursor *tea.Cursor
 }
@@ -176,7 +193,7 @@ func New(ctx context.Context, deps Deps) *Model {
 	m := &Model{
 		deps: deps, ctx: ctx, theme: theme.New(true), dark: true,
 		feed: transcript.NewFeed(), view: transcript.NewViewport(), agents: newRoster(),
-		input: input.New(theme.New(true)), mode: ModeNormal,
+		input: input.New(theme.New(true)), mode: ModeSmart,
 		teamID: deps.Team, recipient: domainRoot, drafts: map[string]string{},
 	}
 	m.opening = deps.Model != "" || (deps.Catalog != nil && len(deps.Catalog.Refs()) > 0)
@@ -208,7 +225,12 @@ func (m *Model) open(team, model, thinking string) tea.Cmd {
 	old := m.session
 	m.session, m.opening, m.child = nil, true, nil
 	m.sessionCwd = ""
+	m.dead = false
 	m.recipient, m.teamID = domainRoot, team
+	// The draft just saved belongs to the recipient the composer was showing;
+	// switch the composer to the root draft now so nothing that follows can
+	// write the old recipient's text into the root slot.
+	m.restoreDraft(domainRoot)
 	m.gen++
 	gen, events := m.gen, newPump[agent.Event]()
 	m.events = events
@@ -257,8 +279,11 @@ func (m *Model) detach() {
 }
 
 func (m *Model) attach(s *session.Session) tea.Cmd {
+	// open() already moved the composer to the root draft. Saving here keeps
+	// anything typed while the session was opening.
 	m.saveDraft()
 	m.session, m.opening, m.running, m.teamID = s, false, false, s.Team
+	m.dead = false
 	if mode, ok := m.sessionMode(); ok {
 		m.mode = mode
 	}
@@ -315,12 +340,16 @@ func waitDone(gen int, s *session.Session) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if cmd, handled := m.routeModal(msg); handled {
+	if cmd, handled := m.routeModalMouse(msg); handled {
 		return m, cmd
 	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case tea.FocusMsg:
+		m.focused, m.focusKnown = true, true
+	case tea.BlurMsg:
+		m.focused, m.focusKnown = false, true
 	case tea.BackgroundColorMsg:
 		m.setTerminalDark(msg.IsDark())
 	case sessionMsg:
@@ -362,6 +391,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.savePrefs()
 			})
 		}
+		m.settingsSaveFinished(msg.err)
 		return m, nil
 	case tickMsg:
 		return m, m.onTick()
@@ -413,12 +443,13 @@ func (m *Model) onSession(msg sessionMsg) tea.Cmd {
 }
 
 // onDone handles the agent stopping. A lost connection keeps the transcript
-// on screen with a retry issue instead of quitting.
+// on screen with a retry issue instead of quitting, and marks the session dead
+// so it cannot pretend to accept more messages.
 func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	if msg.gen != m.gen || msg.err == nil || m.quitting {
 		return nil
 	}
-	m.running = false
+	m.running, m.dead = false, true
 	m.feed.Settle()
 	team := m.teamID
 	id := m.addIssue(IssueError, "kernel connection lost", msg.err.Error(), true, func() tea.Cmd {
@@ -426,8 +457,52 @@ func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	})
 	m.sessionIssues = append(m.sessionIssues, id)
 	notify := m.notifyEvent(Notification{Kind: "failed", Title: "connection lost", Text: msg.err.Error()})
-	m.recordTimeline("session", domainRoot, msg.err.Error(), "lost")
+	m.recordLost(msg.err.Error())
 	return tea.Batch(notify, m.animate())
+}
+
+// recordLost writes one "session lost" timeline entry. The agent's lost event
+// usually arrives first; enriching that entry beats showing the same loss twice.
+func (m *Model) recordLost(detail string) {
+	if n := len(m.timeline); n > 0 {
+		last := &m.timeline[n-1]
+		if last.Kind == "session" && last.Agent == domainRoot && last.Status == "lost" {
+			if last.Text == "" {
+				last.Text = detail
+			}
+			return
+		}
+	}
+	m.recordTimeline("session", domainRoot, detail, "lost")
+}
+
+// sessionDead reports a root session that lost its kernel connection. It keeps
+// no transcript value but must refuse to swallow new messages silently.
+func (m *Model) sessionDead() bool { return m.dead && m.session != nil }
+
+// refuseDeadSession keeps the composer and draft, explains why nothing was
+// sent, and makes sure a retry issue is available. Reopening the session clears
+// the dead state in open().
+func (m *Model) refuseDeadSession() tea.Cmd {
+	m.saveDraft()
+	if m.latestIssue(func(existing *issue) bool { return existing.text == "kernel connection lost" }) == nil {
+		team := m.teamID
+		id := m.addIssue(IssueError, "kernel connection lost", "the session is disconnected", true, func() tea.Cmd {
+			return m.open(team, "", "")
+		})
+		m.sessionIssues = append(m.sessionIssues, id)
+	}
+	return m.notify("session disconnected, retry the failure to reconnect", toastWarn)
+}
+
+// SessionLost applies a kernel connection loss exactly as the session's done
+// message does. Tests and embedders that own the transport use it to exercise
+// the dead-session path without starting a kernel.
+func (m *Model) SessionLost(err error) tea.Cmd {
+	if err == nil {
+		err = errors.New("connection lost")
+	}
+	return m.onDone(doneMsg{gen: m.gen, err: err})
 }
 
 // newToast builds a toast with a visible lifetime. Constructing a toastMsg
@@ -499,6 +574,35 @@ func (m *Model) Shutdown(ctx context.Context) {
 		m.session.Close(closing)
 		cancel()
 	}
+}
+
+// routeModalMouse guards the shell's mouse routing before it reaches the
+// focused dialog. A click or wheel event outside the dialog's box is dropped:
+// the user aimed at the transcript behind it, and a dialog must never act on
+// input it does not cover. Keys and paste still go straight to routeModal.
+//
+// It also rechecks deferred approvals after every handled message: a request
+// queued because a dialog was open can take focus as soon as that dialog closes,
+// without the shell having to know which key closed it.
+func (m *Model) routeModalMouse(msg tea.Msg) (tea.Cmd, bool) {
+	if m.modal() == nil {
+		return nil, false
+	}
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		if !m.modalBox.Empty() && !image.Pt(msg.X, msg.Y).In(m.modalBox) {
+			return nil, true
+		}
+	case tea.MouseWheelMsg:
+		if !m.modalBox.Empty() && !image.Pt(msg.X, msg.Y).In(m.modalBox) {
+			return nil, true
+		}
+	}
+	cmd, handled := m.routeModal(msg)
+	if handled && !m.quitting {
+		m.syncPermissionModal()
+	}
+	return cmd, handled
 }
 
 // Accessors used by feature files and dialogs.

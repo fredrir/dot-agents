@@ -45,7 +45,7 @@ func TestWriteLargeContentIsComplete(t *testing.T) {
 	require.Equal(t, content, string(saved))
 	info, err := os.Stat(filepath.Join(dir, "large.txt"))
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "new agent-written files are private")
 	temps, err := filepath.Glob(filepath.Join(dir, ".*.tmp"))
 	require.NoError(t, err)
 	require.Empty(t, temps)

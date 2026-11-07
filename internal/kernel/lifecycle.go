@@ -29,6 +29,14 @@ const (
 	EnvSettingsJSON = "DOT_AGENTS_SETTINGS_JSON"
 	EnvBridgeEntry  = "DOT_AGENTS_BRIDGE_ENTRY"
 	EnvLauncherJSON = "DOT_AGENTS_LAUNCHER"
+
+	// noticeCapBytes bounds one settlement or crash notice delivered to a
+	// parent. The full text is kept in the spill file named by the marker, so
+	// capping the notice does not lose evidence.
+	noticeCapBytes = 4 << 10
+	// noticeCapLines is generous because bytes bind first; it only stops a
+	// pathological run of tiny lines from beating the byte cap.
+	noticeCapLines = 1000
 )
 
 type child struct {
@@ -222,18 +230,21 @@ func (k *Kernel) spec(row storedb.Agent, epoch int64) runtime.Spec {
 
 func (k *Kernel) failStart(ctx context.Context, row storedb.Agent, cause error) {
 	now := k.nowMS()
+	detail, truncated := k.capNotice(row.ID+"-diagnostic", cause.Error())
 	err := k.tx(ctx, func(q *storedb.Queries) error {
 		if err := q.SetAgentStatus(ctx, storedb.SetAgentStatusParams{ID: row.ID, Status: string(domain.StatusStopped), Now: now}); err != nil {
 			return err
 		}
-		return q.SetAgentError(ctx, storedb.SetAgentErrorParams{ID: row.ID, LastError: cause.Error(), Now: now})
+		if err := q.SetAgentError(ctx, storedb.SetAgentErrorParams{ID: row.ID, LastError: detail, Now: now}); err != nil {
+			return err
+		}
+		return appendJournal(ctx, q, k.team, row.ID, "process_failed", map[string]any{"error": detail, "truncated": truncated}, now)
 	})
 	if err != nil {
 		k.log.Warn("record start failure", "agent", row.ID, "err", err)
 	}
-	k.journal(ctx, row.ID, "process_failed", map[string]any{"error": cause.Error()})
 	k.publishAgent(ctx, row.ID)
-	k.notifyParent(ctx, row, domain.StopError, "", false, cause.Error())
+	k.notifyParent(ctx, row, domain.StopError, "", false, detail)
 }
 
 func (k *Kernel) supervise(parent context.Context, c *child) {
@@ -255,17 +266,25 @@ func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 		if c.idleTimer != nil {
 			c.idleTimer.Stop()
 		}
+		epoch := c.epoch
 		c.mu.Unlock()
 		k.setStatus(ctx, c.id, domain.StatusRunning)
+		// One audit row per turn makes it possible to separate turn starts from
+		// settle/exit rows when reading a transcript of journal events.
+		k.journal(ctx, c.id, "run_started", map[string]any{"epoch": epoch})
 	case runtime.EventToolStarted:
 		c.mu.Lock()
 		c.activeTools[event.ToolCallID] = event.ToolLabel
 		c.activeToolOrder = append(c.activeToolOrder, event.ToolCallID)
 		c.toParentLast = event.ToolName == protocol.ToolSendMessage && argString(event.ToolArgs, "agent") == c.parentAddress
+		status := c.status
 		c.mu.Unlock()
-		k.setTool(ctx, c.id, event.ToolLabel, 1)
+		// Tool status is presentation state: coalesce bursts into one write and
+		// one publish per flush interval while keeping tool_calls exact.
+		k.status.queue(ctx, c.id, statusUpdate{Status: string(status), Tool: event.ToolLabel, HasTool: true, Increment: 1})
 	case runtime.EventToolEnded:
-		k.setTool(ctx, c.id, c.endTool(event.ToolCallID), 0)
+		label, status := c.endTool(event.ToolCallID)
+		k.status.queue(ctx, c.id, statusUpdate{Status: string(status), Tool: label, HasTool: true})
 	case runtime.EventAssistant:
 		c.mu.Lock()
 		if event.Text != "" {
@@ -287,7 +306,7 @@ func (k *Kernel) onEvent(ctx context.Context, c *child, event runtime.Event) {
 	}
 }
 
-func (c *child) endTool(callID string) string {
+func (c *child) endTool(callID string) (string, domain.Status) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.activeTools, callID)
@@ -299,9 +318,9 @@ func (c *child) endTool(callID string) string {
 	}
 	c.activeToolOrder = order
 	if len(order) == 0 {
-		return ""
+		return "", c.status
 	}
-	return c.activeTools[order[len(order)-1]]
+	return c.activeTools[order[len(order)-1]], c.status
 }
 
 // consumeTask acknowledges the spawn task once the child has proven it started a
@@ -330,16 +349,6 @@ func (k *Kernel) recordSession(ctx context.Context, id, file string) {
 	}
 }
 
-func (k *Kernel) setTool(ctx context.Context, id, label string, increment int64) {
-	err := k.tx(ctx, func(q *storedb.Queries) error {
-		return q.SetAgentTool(ctx, storedb.SetAgentToolParams{ID: id, CurrentTool: label, Increment: increment, Now: k.nowMS()})
-	})
-	if err != nil {
-		k.log.Warn("record tool", "agent", id, "err", err)
-	}
-	k.publishAgent(ctx, id)
-}
-
 func (k *Kernel) settle(ctx context.Context, c *child, aborted bool) {
 	c.mu.Lock()
 	reason := domain.StopReasonFromPi(c.stopReason)
@@ -355,23 +364,48 @@ func (k *Kernel) settle(ctx context.Context, c *child, aborted bool) {
 	c.activeTools, c.activeToolOrder = map[string]string{}, nil
 	c.mu.Unlock()
 
+	closing, closingTruncated := k.capNotice(c.id+"-closing", closing)
+	diagnostic, diagnosticTruncated := k.capNotice(c.id+"-diagnostic", diagnostic)
+	// When the child's last action was a message to its parent, the parent has
+	// already seen the result. A completed settlement would only repeat it, so
+	// it is suppressed; failures and aborts still notify because the message
+	// does not explain them.
+	notify := !omit || reason != domain.StopCompleted
+
+	// Fold any coalesced tool delta into the turn-end transaction. Applying the
+	// pending update first keeps tool_calls exact, and SetAgentTurnEnded clears
+	// current_tool, so a late flush can never resurrect the running label.
+	pending, hasPending := k.status.takeForSettle(c.id)
 	now := k.nowMS()
 	err := k.tx(ctx, func(q *storedb.Queries) error {
+		if hasPending {
+			if err := applyStatus(ctx, q, c.id, pending, now); err != nil {
+				return err
+			}
+		}
 		if err := q.SetAgentTurnEnded(ctx, storedb.SetAgentTurnEndedParams{
 			ID: c.id, StopReason: string(reason), LastError: diagnostic, Now: now,
 		}); err != nil {
 			return err
 		}
-		return q.SetAgentStatus(ctx, storedb.SetAgentStatusParams{ID: c.id, Status: string(domain.StatusIdle), Now: now})
+		if err := q.SetAgentStatus(ctx, storedb.SetAgentStatusParams{ID: c.id, Status: string(domain.StatusIdle), Now: now}); err != nil {
+			return err
+		}
+		return appendJournal(ctx, q, k.team, c.id, "settled", map[string]any{
+			"reason": reason, "closingBytes": len(closing), "closingTruncated": closingTruncated,
+			"diagnosticTruncated": diagnosticTruncated, "noticeParts": len(protocol.Settlement("", reason, closing, omit, diagnostic)),
+			"notified": notify,
+		}, now)
 	})
 	if err != nil {
 		k.log.Warn("record settle", "agent", c.id, "err", err)
 	}
 	k.cancelDialogs(ctx, c.id, false)
-	k.journal(ctx, c.id, "settled", map[string]any{"reason": reason})
-	k.publishAgent(ctx, c.id)
 	if row, err := k.agent(ctx, c.id); err == nil {
-		k.notifyParent(ctx, row, reason, closing, omit, diagnostic)
+		k.publishRow(row)
+		if notify {
+			k.notifyParent(ctx, row, reason, closing, omit, diagnostic)
+		}
 	}
 	k.armIdleTimer(c)
 }
@@ -397,18 +431,36 @@ func (k *Kernel) notifyParent(ctx context.Context, row storedb.Agent, reason dom
 	if parent == "" {
 		return
 	}
-	if closing != "" {
-		capped, err := k.spill.Cap(row.ID, closing)
-		if err != nil {
-			k.log.Warn("spill closing message", "agent", row.ID, "err", err)
-		} else {
-			closing = capped.Text
-		}
-	}
 	parts := protocol.Settlement(domain.Address(row.Path), reason, closing, omit, diagnostic)
 	if err := k.enqueue(ctx, parent, row.ID, kindNotice, parts); err != nil {
 		k.log.Warn("settlement notice", "agent", row.ID, "err", err)
 	}
+}
+
+// capNotice bounds text that the kernel delivers to a parent or stores as a
+// last error. The full text is spilled, so the notice names the file that
+// still has all of it. Callers pass the capped text on so one oversized
+// closing message does not cost a token flood or a second spill.
+func (k *Kernel) capNotice(label, text string) (string, bool) {
+	if len(text) <= noticeCapBytes {
+		return text, false
+	}
+	capped, err := k.noticeSpill.Cap(label, text)
+	if err != nil {
+		k.log.Warn("spill notice", "agent", label, "err", err)
+		return truncateNotice(text), true
+	}
+	return capped.Text, capped.Truncated
+}
+
+// truncateNotice is the no-spill fallback: it keeps a 4 KiB head on a newline
+// boundary and says how much was dropped.
+func truncateNotice(text string) string {
+	head := strings.ToValidUTF8(text[:noticeCapBytes], "")
+	if end := strings.LastIndexByte(head, '\n'); end > 0 {
+		head = head[:end]
+	}
+	return fmt.Sprintf("%s\n\n[truncated: %d of %d bytes; the rest was dropped]", head, len(head), len(text))
 }
 
 // stopChild ends a live process; resume marks working agents for revival when the team resumes.
@@ -448,10 +500,20 @@ func (k *Kernel) onExit(ctx context.Context, c *child, event runtime.Event) {
 	c.mu.Unlock()
 
 	crashed := !intentional && working
-	detail := exitDetail(event)
+	detail, detailTruncated := k.capNotice(c.id+"-diagnostic", exitDetail(event))
 	now := k.nowMS()
+	// Fold the last coalesced tool label and tool_calls delta into the exit
+	// transaction, then overwrite both with the stopped state.
+	pending, hasPending := k.status.takeForSettle(c.id)
+	pending.HasTool = false // stopping clears the label below
+	var row storedb.Agent
 	err := k.tx(ctx, func(q *storedb.Queries) error {
-		if err := q.SetAgentStatus(ctx, storedb.SetAgentStatusParams{ID: c.id, Status: string(domain.StatusStopped), Now: now}); err != nil {
+		if hasPending {
+			if err := applyStatus(ctx, q, c.id, pending, now); err != nil {
+				return err
+			}
+		}
+		if err := q.SetAgentStopped(ctx, storedb.SetAgentStoppedParams{ID: c.id, Status: string(domain.StatusStopped), Now: now}); err != nil {
 			return err
 		}
 		if resume {
@@ -460,21 +522,29 @@ func (k *Kernel) onExit(ctx context.Context, c *child, event runtime.Event) {
 			}
 		}
 		if crashed {
-			return q.SetAgentError(ctx, storedb.SetAgentErrorParams{ID: c.id, LastError: detail, Now: now})
+			if err := q.SetAgentError(ctx, storedb.SetAgentErrorParams{ID: c.id, LastError: detail, Now: now}); err != nil {
+				return err
+			}
 		}
-		return nil
+		if err := appendJournal(ctx, q, k.team, c.id, "process_exited", map[string]any{
+			"intentional": intentional, "crashed": crashed, "detail": detail, "truncated": detailTruncated,
+		}, now); err != nil {
+			return err
+		}
+		var readErr error
+		row, readErr = q.GetAgent(ctx, c.id)
+		return readErr
 	})
 	if err != nil && domain.CodeOf(err) != domain.CodeFenced {
 		k.log.Warn("record exit", "agent", c.id, "err", err)
 	}
 	k.cancelDialogs(ctx, c.id, false)
-	k.journal(ctx, c.id, "process_exited", map[string]any{"intentional": intentional, "crashed": crashed, "detail": detail})
-	k.publishAgent(ctx, c.id)
+	if row.ID != "" {
+		k.publishRow(row)
+	}
 	close(c.exited)
-	if crashed {
-		if row, err := k.agent(ctx, c.id); err == nil {
-			k.notifyParent(ctx, row, domain.StopError, "", false, detail)
-		}
+	if crashed && row.ID != "" {
+		k.notifyParent(ctx, row, domain.StopError, "", false, detail)
 	}
 }
 
@@ -499,13 +569,28 @@ func (k *Kernel) resumeTeam(ctx context.Context) {
 		k.log.Warn("list resume pending", "err", err)
 		return
 	}
+	// One query resolves every agent's last interrupted wait instead of one per
+	// resumed agent.
+	interrupted, err := k.store.Q().ListInterruptedWaits(ctx, k.team)
+	if err != nil {
+		k.log.Warn("list interrupted waits", "err", err)
+	}
+	lastInterrupted := make(map[string]int64, len(interrupted))
+	for _, wait := range interrupted {
+		lastInterrupted[wait.AgentID] = wait.Latest
+	}
 	for _, row := range rows {
 		if row.SessionFile != "" {
-			waitInterrupted := false
-			if wait, err := k.store.Q().LatestInterruptedWait(ctx, row.ID); err == nil {
-				waitInterrupted = wait.CreatedAt >= row.StartedAt
+			at, ok := lastInterrupted[row.ID]
+			waitInterrupted := ok && at >= row.StartedAt
+			// An interrupted wait means no turn was in flight, so the child has
+			// nothing to finish. A notice records the restart without starting a
+			// turn; the next message revives the child and it sees the notice then.
+			kind := kindSystem
+			if waitInterrupted {
+				kind = kindNotice
 			}
-			if err := k.enqueue(ctx, row.ID, "", kindSystem, protocol.Restarted(waitInterrupted)); err != nil {
+			if err := k.enqueue(ctx, row.ID, "", kind, protocol.Restarted(waitInterrupted)); err != nil {
 				k.log.Warn("restart notice", "agent", row.ID, "err", err)
 			}
 			continue

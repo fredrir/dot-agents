@@ -1,9 +1,10 @@
 // Package output implements the full-screen scrollable viewer used for tool output.
 //
-// The app opens it with the raw lines a tool produced (ANSI escape sequences are allowed) and
-// routes every message to it until it emits overlay.Close. The viewer wraps long lines, keeps
-// line numbers, scrolls by line/page and can search its own content without involving the
-// transcript viewport.
+// The app opens it with the raw lines a tool produced; the viewer strips terminal escape
+// sequences (including SGR styling) before storing them, so rendering, wrapping, search and
+// copy only ever see the visible text. It routes every message to it until it emits
+// overlay.Close. The viewer wraps long lines, keeps line numbers, scrolls by line/page and can
+// search its own content without involving the transcript viewport.
 //
 // Layout is lazy. New and SetLines only copy the source lines; the viewer wraps a source line
 // the first time it needs its height, and keeps the wrapped segments of a bounded window of
@@ -24,6 +25,7 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/find"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
@@ -132,9 +134,31 @@ var _ overlay.Modal = (*Model)(nil)
 // content later (for example while a tool is still streaming). No line is wrapped until the
 // viewer is rendered.
 func New(title string, lines []string) *Model {
-	m := &Model{title: title, lineNumbers: true, cacheWidth: -1}
+	m := &Model{title: textsafe.OneLine(title), lineNumbers: true, cacheWidth: -1}
 	m.SetLines(lines)
 	return m
+}
+
+// sanitizedLines returns lines with terminal escape sequences and C0/C1
+// controls removed. It reuses the input slice when nothing changed, so the
+// streaming fast path (which passes an already sanitized prefix) allocates
+// nothing. Newlines inside a line survive sanitization, so the line count is
+// preserved.
+func sanitizedLines(lines []string) []string {
+	for i, line := range lines {
+		clean := textsafe.Sanitize(line)
+		if clean == line {
+			continue
+		}
+		out := make([]string, len(lines))
+		copy(out[:i], lines[:i])
+		out[i] = clean
+		for j := i + 1; j < len(lines); j++ {
+			out[j] = textsafe.Sanitize(lines[j])
+		}
+		return out
+	}
+	return lines
 }
 
 // SetLines replaces the content. Long outputs can be updated while the viewer is open; the
@@ -145,6 +169,7 @@ func New(title string, lines []string) *Model {
 // already wrapped lines keep their cached layout. Shrinking or rewriting content resets the
 // layout caches and reindexes an active search.
 func (m *Model) SetLines(lines []string) {
+	lines = sanitizedLines(lines)
 	if m.canAppend(lines) {
 		m.appendLines(lines)
 		return
@@ -666,21 +691,21 @@ func (m *Model) Footer(env overlay.Env) string {
 		left += t.Faint.Render("  " + summary)
 	}
 	if m.search.open {
-		left += t.Faint.Render("  /") + t.Text.Render(m.search.text()) + t.Accent.Render("▏")
+		left += t.Faint.Render("  /") + t.Text.Render(textsafe.OneLine(m.search.text())) + t.Accent.Render("▏")
 		if m.search.text() != "" {
 			left += t.Faint.Render("  " + m.search.countSummary())
 		}
 	} else if summary := m.search.querySummary(); summary != "" {
-		left += t.Faint.Render("  /" + summary)
+		left += t.Faint.Render("  /" + textsafe.OneLine(summary))
 	}
-	right := t.Faint.Render("? keys · / search · y copy · esc close")
+	right := t.Faint.Render("? keys, / search, y copy, esc close")
 	switch {
 	case m.status != "":
 		right = t.Success.Render(m.status)
 	case m.search.open:
-		right = t.Faint.Render("enter keep · esc cancel")
+		right = t.Faint.Render("enter keep, esc cancel")
 	case m.help:
-		right = t.Faint.Render("j/k scroll · pgup/pgdn page · g/G ends · / search · n/N next")
+		right = t.Faint.Render("j/k scroll, pgup/pgdn page, g/G ends, / search, n/N next")
 	}
 	return fit(left, right, width)
 }

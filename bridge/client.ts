@@ -3,6 +3,7 @@ import {
   ConnectError,
   createClient,
   type Client,
+  type Interceptor,
 } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { KernelService } from "./gen/dotagents/v1/kernel_pb.ts";
@@ -18,11 +19,23 @@ export interface Caller {
   dialogId: bigint;
 }
 
-export function connect(socketPath: string): KernelClient {
+export function connect(socketPath: string, rootToken?: string): KernelClient {
+  // A root session presents the kernel token on every call, so the token never
+  // has to be threaded through individual request options. The kernel requires
+  // it for team-wide RPCs and for any caller that claims the root agent id.
+  const interceptors: Interceptor[] = rootToken
+    ? [
+        (next) => async (request) => {
+          request.header.set(ROOT_TOKEN_HEADER, rootToken);
+          return next(request);
+        },
+      ]
+    : [];
   const transport = createConnectTransport({
     baseUrl: "http://dot-agents",
     httpVersion: "1.1",
     nodeOptions: { socketPath },
+    interceptors,
   });
   return createClient(KernelService, transport);
 }

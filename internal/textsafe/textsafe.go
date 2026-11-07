@@ -84,7 +84,7 @@ func clean(s string, o options) string {
 		case c >= 0x80 && c <= 0x9f:
 			// Raw 8-bit C1 controls are not valid UTF-8. Treat the
 			// introducers like their ESC forms; drop the rest.
-			i = c1(s, i, o, &b)
+			i = c1(s, i, &b)
 		default:
 			r, size := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && size == 1 {
@@ -182,7 +182,7 @@ func escape(s string, i int, o options, b *strings.Builder) int {
 }
 
 // c1 consumes a raw 8-bit C1 control at s[i].
-func c1(s string, i int, o options, b *strings.Builder) int {
+func c1(s string, i int, b *strings.Builder) int {
 	switch s[i] {
 	case 0x9b:
 		// Never preserve a raw C1 CSI: the result must stay valid UTF-8.

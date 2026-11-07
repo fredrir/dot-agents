@@ -42,7 +42,7 @@ func open(t *testing.T) *session.Session {
 func TestSetModeUpdatesRootAndTeam(t *testing.T) {
 	s := open(t)
 	require.Equal(t, agent.ModeSmart, s.Agent.Mode())
-	require.Equal(t, "normal", s.Mode())
+	require.Equal(t, "smart", s.Mode(), "the session and kernel default to smart")
 
 	require.NoError(t, s.SetMode("plan"))
 	require.Equal(t, agent.ModePlan, s.Agent.Mode())
@@ -51,6 +51,10 @@ func TestSetModeUpdatesRootAndTeam(t *testing.T) {
 	require.NoError(t, s.SetMode("auto"))
 	require.Equal(t, agent.ModeAuto, s.Agent.Mode())
 	require.Equal(t, "auto", s.Mode())
+
+	require.NoError(t, s.SetMode("smart"))
+	require.Equal(t, agent.ModeSmart, s.Agent.Mode())
+	require.Equal(t, "smart", s.Mode())
 }
 
 func TestSetModeRejectsInvalidMode(t *testing.T) {

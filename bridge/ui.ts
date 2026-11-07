@@ -8,7 +8,8 @@ import { throttle } from "es-toolkit/function";
 import { errorText } from "./client.ts";
 import { type Delivered, MESSAGE_TYPE } from "./delivery.ts";
 import type { AgentView } from "./gen/dotagents/v1/kernel_pb.ts";
-import type { Session } from "./session.ts";
+import { sanitizeText } from "./sanitize.ts";
+import { type Session } from "./session.ts";
 
 const STATUS_KEY = "dot-agents";
 const STATUS_INTERVAL_MS = 500;
@@ -38,6 +39,7 @@ function describe(agent: AgentView): string {
     agent.currentTool,
   ]
     .filter(Boolean)
+    .map(sanitizeText)
     .join("  ");
 }
 
@@ -67,8 +69,8 @@ export function registerRenderer(pi: ExtensionAPI): void {
     (message, _options, theme) => {
       const container = new Container();
       const from = message.details?.sender
-        ? `from ${message.details.sender}`
-        : (message.details?.kind ?? "message");
+        ? `from ${sanitizeText(message.details.sender)}`
+        : sanitizeText(message.details?.kind ?? "message");
       container.addChild(
         new Text(theme.fg("accent", `dot-agents  ${from}`), 0, 0),
       );
@@ -78,7 +80,9 @@ export function registerRenderer(pi: ExtensionAPI): void {
           : message.content
               .flatMap((part) => (part.type === "text" ? [part.text] : []))
               .join("\n\n");
-      container.addChild(new Markdown(body, 2, 0, getMarkdownTheme()));
+      container.addChild(
+        new Markdown(sanitizeText(body), 2, 0, getMarkdownTheme()),
+      );
       return container;
     },
   );
@@ -95,11 +99,12 @@ async function pick(
   const picked = await ctx.ui.select("dot-agents", labels);
   const agent = picked ? children[labels.indexOf(picked)] : undefined;
   if (!agent) return;
-  const action = await ctx.ui.select(agent.name, ["message", "interrupt"]);
-  if (action === "interrupt") return interrupt(ctx, session, agent.name);
+  const name = sanitizeText(agent.name);
+  const action = await ctx.ui.select(name, ["message", "interrupt"]);
+  if (action === "interrupt") return interrupt(ctx, session, name);
   if (action !== "message") return;
-  const text = await ctx.ui.input(`message ${agent.name}`);
-  if (text?.trim()) await message(ctx, session, agent.name, text.trim());
+  const text = await ctx.ui.input(`message ${name}`);
+  if (text?.trim()) await message(ctx, session, name, text.trim());
 }
 
 async function message(
@@ -109,7 +114,7 @@ async function message(
   text: string,
 ): Promise<void> {
   await session.client.sendUserMessage({ caller: session.caller, agent, text });
-  ctx.ui.notify(`sent to ${agent}`, "info");
+  ctx.ui.notify(`sent to ${sanitizeText(agent)}`, "info");
 }
 
 async function interrupt(
@@ -118,7 +123,7 @@ async function interrupt(
   agent: string,
 ): Promise<void> {
   await session.client.interrupt({ caller: session.caller, agent });
-  ctx.ui.notify(`interrupting ${agent}`, "info");
+  ctx.ui.notify(`interrupting ${sanitizeText(agent)}`, "info");
 }
 
 export function registerCommand(

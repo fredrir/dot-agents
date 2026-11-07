@@ -243,8 +243,8 @@ func TestFailurePersistsRetriesAndDismisses(t *testing.T) {
 	require.True(t, retried, "retry runs the stored callback")
 	require.Len(t, model.Issues(), 1, "a failed retry keeps the issue visible")
 
-	_, _ = model.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl | tea.ModShift})
-	require.Empty(t, model.Issues())
+	_, _ = model.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModAlt})
+	require.Empty(t, model.Issues(), "alt+x dismisses the latest issue")
 	require.NotContains(t, plainView(model), "boom goes the kernel")
 
 	model.AddIssue(app.IssueError, "again", "", true, nil)
@@ -327,11 +327,12 @@ func TestFooterIsStableAcrossSizes(t *testing.T) {
 		footer := lines[len(lines)-1]
 		require.Contains(t, footer, "GPT", "%dx%d footer keeps the model", size.width, size.height)
 		require.Contains(t, footer, "high", "%dx%d footer keeps thinking", size.width, size.height)
-		require.Contains(t, footer, "notify on")
+		require.NotContains(t, footer, "notify on", "notification state is not permanent chrome")
+		require.NotContains(t, footer, "notify off")
 	}
 	_, _ = model.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	lines := contentLines(plainView(model))
-	require.Contains(t, lines[len(lines)-1], "1k / 128k")
+	require.NotContains(t, lines[len(lines)-1], "1k / 128k", "the context meter stays hidden below 80%")
 }
 
 func TestSlashOpensCommandsWithoutTyping(t *testing.T) {

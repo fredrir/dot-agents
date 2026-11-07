@@ -1,0 +1,14 @@
+# Keep the repository LF-only regardless of the authoring platform. Git checks
+# out text files with LF and normalizes CRLF on commit.
+* text=auto eol=lf
+
+# Golden frames, fixtures and other byte-exact test data must never be
+# normalized or merged; a stray CRLF changes terminal rendering assertions.
+**/testdata/** -text
+*.golden -text
+*.sock binary
+
+# Generated code is checked in; keep it diffable but do not treat it as binary.
+internal/gen/** linguist-generated=true
+internal/store/storedb/** linguist-generated=true
+bridge/gen/** linguist-generated=true

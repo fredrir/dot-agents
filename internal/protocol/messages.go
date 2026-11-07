@@ -16,16 +16,10 @@ func RootIdentity() string {
 	return fmt.Sprintf(rootIdentityFormat, domain.RootName) + "\n\n" + messagingGuidance
 }
 
-func ChildIdentity(parentAddress, selfAddress string, depth, maxDepth int) string {
-	identity := fmt.Sprintf(childIdentityFormat, parentAddress, selfAddress, domain.RootName) + "\n\n" + messagingGuidance
-	if depth < maxDepth {
-		return identity
-	}
-	limits := make([]string, 0, 2)
-	for _, name := range delegationToolNames() {
-		limits = append(limits, fmt.Sprintf(depthLimitFormat, name, depth, maxDepth, name))
-	}
-	return identity + "\n\n" + strings.Join(limits, "\n")
+func ChildIdentity(parentAddress, selfAddress string) string {
+	// Depth is not repeated here: an agent at the limit is not offered the
+	// delegation tools at all, so a second warning would only be noise.
+	return fmt.Sprintf(childIdentityFormat, parentAddress, selfAddress, domain.RootName) + "\n\n" + messagingGuidance
 }
 
 func ChildPrompt(identity, prompt string) []string {

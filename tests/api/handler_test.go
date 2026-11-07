@@ -77,9 +77,11 @@ func setupWith(t *testing.T, configure func(*kernel.Options)) fixture {
 
 func (f fixture) call(t *testing.T, caller *v1.Caller, name, args string) *v1.CallToolResponse {
 	t.Helper()
-	response, err := f.client.CallTool(context.Background(), connect.NewRequest(&v1.CallToolRequest{
+	request := connect.NewRequest(&v1.CallToolRequest{
 		Caller: caller, ToolCallId: "call", Name: name, ArgumentsJson: args,
-	}))
+	})
+	request.Header().Set(kernel.RootTokenHeader, rootToken)
+	response, err := f.client.CallTool(context.Background(), request)
 	require.NoError(t, err)
 	return response.Msg
 }
@@ -96,7 +98,13 @@ func TestAttachToolsMatchForEveryRole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "scout", member.Msg.GetName())
 	require.NotEmpty(t, member.Msg.GetSessionDir())
-	require.Len(t, member.Msg.GetTools(), 13)
+	// The child is already at maxDepth 1, so the two delegation tools are not
+	// offered; every other kernel tool remains.
+	require.Len(t, member.Msg.GetTools(), 11)
+	for _, tool := range member.Msg.GetTools() {
+		require.NotEqual(t, "subagent", tool.GetName())
+		require.NotEqual(t, "subagent_fork", tool.GetName())
+	}
 }
 
 func TestResponderAttachKeepsDialogIdentity(t *testing.T) {
@@ -116,6 +124,8 @@ func TestResponderAttachKeepsDialogIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, fork.DialogID, attached.Msg.GetCaller().GetDialogId())
 	require.Equal(t, fork.Epoch, attached.Msg.GetCaller().GetLeaseEpoch())
+	require.Len(t, attached.Msg.GetTools(), 1, "a responder only gets answer_dialog")
+	require.Equal(t, "answer_dialog", attached.Msg.GetTools()[0].GetName())
 
 	answered := f.call(t, attached.Msg.GetCaller(), "answer_dialog", `{"dialog_id":1,"confirmed":true}`)
 	require.False(t, answered.GetIsError(), answered.GetText())
@@ -125,9 +135,11 @@ func TestResponderAttachKeepsDialogIdentity(t *testing.T) {
 func TestStaleLeaseIsFailedPrecondition(t *testing.T) {
 	f := setup(t)
 	stale := &v1.Caller{AgentId: f.root.GetAgentId(), LeaseEpoch: f.root.GetLeaseEpoch() + 1}
-	_, err := f.client.CallTool(context.Background(), connect.NewRequest(&v1.CallToolRequest{
+	staleRequest := connect.NewRequest(&v1.CallToolRequest{
 		Caller: stale, Name: "list_agents", ArgumentsJson: `{}`,
-	}))
+	})
+	staleRequest.Header().Set(kernel.RootTokenHeader, rootToken)
+	_, err := f.client.CallTool(context.Background(), staleRequest)
 	var connectErr *connect.Error
 	require.ErrorAs(t, err, &connectErr)
 	require.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
@@ -202,9 +214,11 @@ func TestChildRPCsCannotReachRootOrSiblings(t *testing.T) {
 	require.ErrorAs(t, err, &connectErr)
 	require.Contains(t, connectErr.Message(), "UNAUTHORIZED")
 
-	_, err = f.client.SendUserMessage(ctx, connect.NewRequest(&v1.SendUserMessageRequest{
+	sendRequest := connect.NewRequest(&v1.SendUserMessageRequest{
 		Caller: f.root, Agent: "scout", Text: "from the user",
-	}))
+	})
+	sendRequest.Header().Set(kernel.RootTokenHeader, rootToken)
+	_, err = f.client.SendUserMessage(ctx, sendRequest)
 	require.NoError(t, err)
 	inbox, err := f.client.PullInbox(ctx, connect.NewRequest(&v1.PullInboxRequest{Caller: childCaller}))
 	require.NoError(t, err)

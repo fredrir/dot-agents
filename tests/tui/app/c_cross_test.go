@@ -69,10 +69,14 @@ func TestCTurnFailureIsClassifiedAtSettlement(t *testing.T) {
 
 func TestCModeChangesReachTheBoundAgent(t *testing.T) {
 	model, fake := cBoundModel(t, app.Deps{})
+	require.Equal(t, agent.ModeSmart, fake.Mode())
+	require.Equal(t, app.ModeSmart, model.Mode())
 	_ = model.SetMode(app.ModePlan)
 	require.Equal(t, agent.ModePlan, fake.Mode())
 	_ = model.SetMode(app.ModeAuto)
 	require.Equal(t, agent.ModeAuto, fake.Mode())
 	_ = model.SetMode(app.ModeNormal)
 	require.Equal(t, agent.ModeNormal, fake.Mode())
+	_ = model.SetMode(app.ModeSmart)
+	require.Equal(t, agent.ModeSmart, fake.Mode())
 }

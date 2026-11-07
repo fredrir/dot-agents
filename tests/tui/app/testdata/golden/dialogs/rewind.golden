@@ -3,28 +3,28 @@
 
 
 
-        dot-agents  test  ● working
 
-        model     GPT
-        provid╭─ Rewind ─────────────────────────────────────────────────────────────╮
-        thinki│ # targets · c keeps code · C restores code                           │
-        agent │   <time>  # edit  a.go                                             │
-        catalo│ ▸ <time>  # write  b.go                                            │
-        cwd   │ … # more                                                             │
-        config│                                                                      │
+
+
+              ╭─ Rewind ─────────────────────────────────────────────────────────────╮
+              │ # targets, enter to choose a target                                  │
+              │   <time>  # edit  a.go                                             │
+        dot-ag│ ▸ <time>  # write  b.go                                            │
+        openin│   --:--:--  message, before the refactor                             │
+        esc ca│                                                                      │
               │ write b.go                                                           │
-        Contro│ c keeps the current files · C also restores snapshot files · esc ca… │
-           ent╰─ c conversation only · C code + conversation · j/k move · esc canc… ─╯
-           ctrl+f  search   ctrl+g  agents     ctrl+,  preferences
-
-        Type a message below to begin.
+              │ c keeps the current files, C also restores snapshot files, esc canc… │
+              ╰─ enter choose, c conversation only, C code+conversation, esc ────────╯
 
 
 
 
 
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+
+
+
+
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                                              notify on
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high

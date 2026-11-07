@@ -41,6 +41,15 @@ type process struct {
 	proc           *subprocess.Proc
 	events         chan runtime.Event
 	forwardDialogs bool
+
+	// ready closes once Start published proc or recorded why starting the child
+	// failed. handle runs on the child's stdout reader goroutine, which
+	// subprocess.Start launches before returning, so a dialog can be answered
+	// before Start reaches its own assignment of proc. The reader must therefore
+	// never touch proc before ready is closed, and startErr is only read after
+	// that same close.
+	ready    chan struct{}
+	startErr error
 }
 
 func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process, error) {
@@ -54,13 +63,20 @@ func (r Runtime) Start(ctx context.Context, spec runtime.Spec) (runtime.Process,
 	cmd := exec.Command(r.Launcher.Command, args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = append(os.Environ(), spec.Env...)
-	p := &process{events: make(chan runtime.Event, eventBuffer), forwardDialogs: spec.ForwardDialogs}
+	p := &process{
+		events:         make(chan runtime.Event, eventBuffer),
+		forwardDialogs: spec.ForwardDialogs,
+		ready:          make(chan struct{}),
+	}
 	proc, err := subprocess.Start(cmd, p.handle)
 	if err != nil {
+		p.startErr = err
+		close(p.ready)
 		return nil, err
 	}
 	p.proc = proc
 	go p.wait()
+	close(p.ready)
 	if spec.Prompt != "" {
 		if err := p.send(map[string]any{"type": "prompt", "message": spec.Prompt}); err != nil {
 			return nil, errors.Join(err, p.Stop(context.WithoutCancel(ctx)))
@@ -91,9 +107,27 @@ func (p *process) AnswerDialog(requestID string, answer runtime.Answer) error {
 	return p.send(record)
 }
 
-func (p *process) Stop(ctx context.Context) error { return p.proc.Stop(ctx) }
+func (p *process) Stop(ctx context.Context) error {
+	if p.await() != nil {
+		// Start already failed and reported the error; there is no process to stop.
+		return nil //nolint:nilerr // a child that never started has nothing to stop
+	}
+	return p.proc.Stop(ctx)
+}
 
-func (p *process) send(record map[string]any) error { return p.proc.Send(record) }
+// await blocks until Start has published the child process and reports the
+// startup error, if the child never started.
+func (p *process) await() error {
+	<-p.ready
+	return p.startErr
+}
+
+func (p *process) send(record map[string]any) error {
+	if err := p.await(); err != nil {
+		return fmt.Errorf("process not started: %w", err)
+	}
+	return p.proc.Send(record)
+}
 
 func (p *process) wait() {
 	<-p.proc.Exited()

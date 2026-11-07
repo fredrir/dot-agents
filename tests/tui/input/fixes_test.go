@@ -403,7 +403,7 @@ func TestAttachmentsRejectNonRegularFiles(t *testing.T) {
 	socket := filepath.Join(dir, "sock")
 	listener, err := net.Listen("unix", socket)
 	if err == nil {
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		if err := m.AddAttachment(socket); err == nil {
 			t.Fatal("socket attachment accepted")
 		}

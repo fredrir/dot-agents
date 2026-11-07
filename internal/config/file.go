@@ -20,6 +20,12 @@ const (
 
 var apis = []string{APIResponses, APICompletions}
 
+// utf8BOM is the byte order mark some editors (and Windows tools) write at the
+// start of a file. JSON does not allow it, so it is stripped before decoding,
+// matching the Lua loader. A UTF-16 BOM is left alone: the decode error names
+// the file and the offending byte far better than a guessed re-encoding.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 type File struct {
 	Model     string              `json:"model"`
 	Thinking  string              `json:"thinking,omitempty"`
@@ -72,7 +78,7 @@ func Load(path string) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("read config: %w", err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, utf8BOM)))
 	decoder.DisallowUnknownFields()
 	var file File
 	if err := decoder.Decode(&file); err != nil {

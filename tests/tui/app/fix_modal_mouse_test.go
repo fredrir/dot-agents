@@ -53,6 +53,7 @@ func TestFixRewindWheelAndClickSelectRows(t *testing.T) {
 		model.View()
 		fixWheelDown(t, model)
 		_ = b3Key(model, 'c', "c", 0)
+		_ = b3Key(model, 'y', "y", 0)
 		require.Equal(t, 1, picked.Index, "wheel did not move the rewind selection")
 	})
 	t.Run("click", func(t *testing.T) {
@@ -70,6 +71,7 @@ func TestFixRewindWheelAndClickSelectRows(t *testing.T) {
 			X: content.Min.X + 2, Y: content.Min.Y + 2, Button: tea.MouseLeft,
 		})
 		_ = b3Key(model, 'c', "c", 0)
+		_ = b3Key(model, 'y', "y", 0)
 		require.Equal(t, 1, picked.Index, "click did not select the second rewind row")
 	})
 }

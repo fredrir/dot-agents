@@ -85,7 +85,7 @@ func (k *Kernel) delegate(mode domain.Mode) handler {
 			}); err != nil {
 				return err
 			}
-			identity := protocol.ChildIdentity(domain.Address(caller.Path), domain.Address(path), int(caller.Depth)+1, settings.MaxDepth)
+			identity := protocol.ChildIdentity(domain.Address(caller.Path), domain.Address(path))
 			body, err := encodeParts(protocol.ChildPrompt(identity, args.Prompt))
 			if err != nil {
 				return err
@@ -110,6 +110,7 @@ func (k *Kernel) delegate(mode domain.Mode) handler {
 }
 
 func resolveCwd(base, requested string) (string, error) {
+	original := requested
 	requested = strings.TrimPrefix(strings.TrimSpace(requested), "@")
 	if requested == "" {
 		return base, nil
@@ -127,7 +128,55 @@ func resolveCwd(base, requested string) (string, error) {
 	if info, err := os.Stat(requested); err != nil || !info.IsDir() {
 		return "", domain.Errorf(domain.CodeInvalidArgument, "cwd not found: %s", requested)
 	}
+	// A child's workspace is its caller's cwd. Without this check a child could
+	// delegate into /, ~ or any absolute directory and then run there as if it
+	// were the workspace, which silently moves every path boundary.
+	if !withinDir(realPath(base), realPath(requested)) {
+		return "", domain.Errorf(domain.CodeInvalidArgument,
+			"cwd must stay inside your workspace: %s", strings.TrimSpace(original))
+	}
 	return filepath.Clean(requested), nil
+}
+
+// withinDir reports whether target is root or below it. Both paths must be
+// already resolved.
+func withinDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// realPath resolves symlinks in the longest existing prefix of path, so a
+// workspace symlink cannot point a delegated cwd outside the workspace. A
+// dangling link is followed by hand, since EvalSymlinks requires the target to
+// exist.
+func realPath(path string) string { return realPathDepth(filepath.Clean(path), 0) }
+
+func realPathDepth(path string, depth int) string {
+	if depth > 32 {
+		return path
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Readlink(path); err == nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+			return realPathDepth(target, depth+1)
+		}
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPathDepth(parent, depth+1), filepath.Base(path))
 }
 
 func (k *Kernel) sendMessage(ctx context.Context, caller storedb.Agent, call ToolCall) (ToolResult, error) {

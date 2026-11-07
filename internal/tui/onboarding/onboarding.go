@@ -695,9 +695,13 @@ func (m *Model) Render(env overlay.Env) []string {
 		add("")
 		switch m.validation {
 		case validationRunning:
-			addTail(t.Accent.Render(spinnerFrames[env.Frame%len(spinnerFrames)] + " contacting " + m.orPlaceholder(m.baseURLText(), "the endpoint")))
+			glyph := spinnerFrames[env.Frame%len(spinnerFrames)]
+			if env.Accessible {
+				glyph = "…"
+			}
+			addTail(t.Accent.Render(glyph + " contacting " + m.orPlaceholder(m.baseURLText(), "the endpoint")))
 		case validationDone:
-			addTail(t.Success.Render("✓ connected") + t.Faint.Render(fmt.Sprintf(" · %d model%s listed", len(m.probeIDs), plural(len(m.probeIDs)))))
+			addTail(t.Success.Render("✓ connected") + t.Faint.Render(fmt.Sprintf(", %d model%s listed", len(m.probeIDs), plural(len(m.probeIDs)))))
 			if len(m.probeIDs) > 0 {
 				addTail("")
 				addTail(t.Muted.Render("available:"))
@@ -743,7 +747,7 @@ func (m *Model) Render(env overlay.Env) []string {
 		case validationRunning:
 			addTail(t.Warning.Render("Validation: running…"))
 		case validationDone:
-			addTail(t.Success.Render("Validation: passed") + t.Faint.Render(fmt.Sprintf(" · %d models listed", len(m.probeIDs))))
+			addTail(t.Success.Render("Validation: passed") + t.Faint.Render(fmt.Sprintf(", %d models listed", len(m.probeIDs))))
 		case validationFailed:
 			addTail(t.Error.Render("Validation: failed"))
 			if m.probeErr != nil {
@@ -797,7 +801,7 @@ func (m *Model) Render(env overlay.Env) []string {
 			}
 		}
 	}
-	lines := append(body, tail...)
+	lines := slices.Concat(body, tail)
 	if trimmed && m.cursorY >= visibleBody {
 		m.cursorHidden = true
 	}
@@ -880,6 +884,8 @@ func (m *Model) Footer(env overlay.Env) string {
 			hints = append(hints, footerHint{"r retry", 80})
 		case validationIdle:
 			hints = append(hints, footerHint{"r validate", 80})
+		default:
+			// A running or finished probe has nothing to retry yet.
 		}
 		hints = append(hints,
 			footerHint{"x skip validation", 50}, footerHint{"shift+tab back", 10}, footerHint{"esc back", 100})
@@ -922,7 +928,7 @@ func fitHints(hints []footerHint, width int) string {
 	for _, index := range order {
 		cost := xansi.StringWidth(hints[index].text)
 		if used > 0 {
-			cost += 3 // " · "
+			cost += 3 // ", "
 		}
 		if used+cost <= width {
 			keep[index] = true
@@ -942,7 +948,7 @@ func fitHints(hints []footerHint, width int) string {
 			parts = append(parts, hint.text)
 		}
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {

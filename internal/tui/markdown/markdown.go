@@ -9,6 +9,7 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/fredrir/dot-agents/internal/tui/theme"
@@ -66,10 +67,11 @@ type cacheEntry struct {
 type Renderer struct {
 	mu sync.Mutex
 
-	style   ansi.StyleConfig
-	inline  inlineStyles
-	seed    maphash.Seed
-	styleID uint64
+	style           ansi.StyleConfig
+	inline          inlineStyles
+	chromaFormatter string
+	seed            maphash.Seed
+	styleID         uint64
 
 	byWidth map[int]*glamour.TermRenderer
 	order   []int
@@ -89,15 +91,16 @@ type Renderer struct {
 func New(t *theme.Theme) *Renderer {
 	seed := maphash.MakeSeed()
 	r := &Renderer{
-		style:      style(t),
-		inline:     newInlineStyles(t),
-		seed:       seed,
-		styleID:    styleID(t, seed),
-		byWidth:    map[int]*glamour.TermRenderer{},
-		cache:      map[cacheKey]*list.Element{},
-		lru:        list.New(),
-		entryLimit: DefaultCacheEntries,
-		byteLimit:  DefaultCacheBytes,
+		style:           style(t),
+		inline:          newInlineStyles(t),
+		chromaFormatter: chromaFormatter(t),
+		seed:            seed,
+		styleID:         styleID(t, seed),
+		byWidth:         map[int]*glamour.TermRenderer{},
+		cache:           map[cacheKey]*list.Element{},
+		lru:             list.New(),
+		entryLimit:      DefaultCacheEntries,
+		byteLimit:       DefaultCacheBytes,
 	}
 	return r
 }
@@ -267,7 +270,13 @@ func (r *Renderer) renderer(width int) *glamour.TermRenderer {
 	if renderer, ok := r.byWidth[width]; ok {
 		return renderer
 	}
-	renderer, err := glamour.NewTermRenderer(glamour.WithStyles(r.style), glamour.WithWordWrap(width))
+	renderer, err := glamour.NewTermRenderer(
+		glamour.WithStyles(r.style),
+		glamour.WithWordWrap(width),
+		// glamour defaults to chroma's terminal256 formatter, which would
+		// emit 256-color SGR even on a 16-color or monochrome terminal.
+		glamour.WithChromaFormatter(r.chromaFormatter),
+	)
 	if err != nil {
 		return nil
 	}
@@ -310,7 +319,12 @@ func linesBytes(lines []string) int {
 func styleID(t *theme.Theme, seed maphash.Seed) uint64 {
 	var h maphash.Hash
 	h.SetSeed(seed)
-	p := t.Palette
+	// The key has to cover everything that changes the emitted SGR: the render
+	// palette values, the light/dark choice and the profile itself (which also
+	// selects the chroma formatter). NoColor is covered by the empty palette but
+	// is hashed explicitly so a future palette tweak cannot silently make a
+	// colored and a monochrome renderer share cached lines.
+	p := t.RenderPalette
 	for _, value := range []string{
 		p.Text, p.Muted, p.Faint, p.Rule, p.Surface, p.Selected,
 		p.Accent, p.Agent, p.Success, p.Warning, p.Error, p.Code, p.Inline, p.Link,
@@ -319,6 +333,12 @@ func styleID(t *theme.Theme, seed maphash.Seed) uint64 {
 		h.WriteByte(0)
 	}
 	if t.Dark {
+		h.WriteByte(1)
+	} else {
+		h.WriteByte(0)
+	}
+	h.WriteByte(byte(t.Profile))
+	if t.NoColor {
 		h.WriteByte(1)
 	} else {
 		h.WriteByte(0)
@@ -341,14 +361,50 @@ func trimBlank(lines []string) []string {
 	return lines[start:end]
 }
 
+// chromaFormatter returns the richest chroma formatter that stays inside the
+// theme's color profile. Chroma's "terminal16"/"terminal256"/"terminal16m"
+// formatters emit 4-bit/8-bit/24-bit SGR respectively, so passing the formatter
+// that matches the profile is what keeps syntax highlighting from leaking
+// truecolor into a degraded terminal. Monochrome disables highlighting: the
+// "noop" formatter writes plain tokens, and style() also clears the chroma
+// theme so glamour skips tokenising the fence entirely.
+func chromaFormatter(t *theme.Theme) string {
+	if !t.ColorEnabled() {
+		return "noop"
+	}
+	switch t.Profile {
+	case colorprofile.ANSI256:
+		return "terminal256"
+	case colorprofile.ANSI:
+		// chroma's plain "terminal" formatter only has 8 colors; the profile
+		// supports 16, so keep the bright variants available.
+		return "terminal16"
+	default:
+		return "terminal16m"
+	}
+}
+
 func style(t *theme.Theme) ansi.StyleConfig {
-	p := t.Palette
-	color := func(hex string) *string { return &hex }
+	// Colors come from the effective render palette: hex for truecolor,
+	// indexes for ANSI/ANSI256 and nothing at all when colors are disabled.
+	p := t.RenderPalette
+	colorEnabled := t.ColorEnabled()
+	color := func(value string) *string {
+		if !colorEnabled {
+			return nil
+		}
+		return &value
+	}
 	yes, zero, two := true, uint(0), uint(2)
 	quote := "│ "
 	chroma := "onedark"
 	if !t.Dark {
 		chroma = "github"
+	}
+	if !colorEnabled {
+		// glamour only runs chroma when the block has a theme; an empty theme
+		// renders the fence with the CodeBlock style and no escapes.
+		chroma = ""
 	}
 	return ansi.StyleConfig{
 		Document:   ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: color(p.Text)}, Margin: &zero},

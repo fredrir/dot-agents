@@ -150,9 +150,9 @@ func b3CheckpointAt(checkpoints []agent.Checkpoint, keep int) int {
 }
 
 func b3CheckpointPreview(target RewindTarget) string {
-	parts := []string{target.Tool}
-	if target.Path != "" {
-		parts = append(parts, target.Path)
+	parts := []string{b3OneLine(target.Tool)}
+	if path := b3OneLine(target.Path); path != "" {
+		parts = append(parts, path)
 	} else if target.Detail != "" {
 		parts = append(parts, b3Clip(b3OneLine(target.Detail), 120))
 	}
@@ -190,6 +190,8 @@ type rewindModal struct {
 	apply      RewindApplyFunc
 	scroll     int
 	listHeight int
+	confirm    bool
+	mode       RewindMode
 }
 
 var _ overlay.Modal = (*rewindModal)(nil)
@@ -202,46 +204,86 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "j", "down":
-			r.move(1)
+			if !r.confirm {
+				r.move(1)
+			}
 			return overlay.Event{}, nil, true
 		case "k", "up":
-			r.move(-1)
+			if !r.confirm {
+				r.move(-1)
+			}
 			return overlay.Event{}, nil, true
 		case "pgdown":
-			r.move(5)
+			if !r.confirm {
+				r.move(5)
+			}
 			return overlay.Event{}, nil, true
 		case "pgup":
-			r.move(-5)
+			if !r.confirm {
+				r.move(-5)
+			}
 			return overlay.Event{}, nil, true
 		case "home", "g":
-			r.selected = 0
+			if !r.confirm {
+				r.selected = 0
+			}
 			return overlay.Event{}, nil, true
 		case "end", "G":
-			r.selected = max(len(r.targets)-1, 0)
+			if !r.confirm {
+				r.selected = max(len(r.targets)-1, 0)
+			}
 			return overlay.Event{}, nil, true
 		case "c":
-			return r.run(RewindConversationOnly)
+			if r.confirm {
+				return r.run(RewindConversationOnly)
+			}
+			return r.beginConfirm(RewindConversationOnly)
 		case "C", "shift+c":
-			return r.run(RewindCodeAndConversation)
+			if r.confirm {
+				return r.run(RewindCodeAndConversation)
+			}
+			return r.beginConfirm(RewindCodeAndConversation)
 		case "enter":
-			return r.run(RewindCodeAndConversation)
+			if r.confirm {
+				// Enter only opens the confirmation; applying is y/C.
+				r.confirm = false
+				return overlay.Event{}, nil, true
+			}
+			return r.beginConfirm(RewindCodeAndConversation)
+		case "y", "Y":
+			if r.confirm {
+				return r.run(r.mode)
+			}
+			return overlay.Event{}, nil, true
+		case "n", "N":
+			if r.confirm {
+				r.confirm = false
+			}
+			return overlay.Event{}, nil, true
 		case "esc":
+			if r.confirm {
+				// Back to the list. Closing the whole picker is a second esc.
+				r.confirm = false
+				return overlay.Event{}, nil, true
+			}
 			return overlay.Close(), nil, true
 		}
 		return overlay.Event{}, nil, true
 	case tea.PasteMsg:
 		return overlay.Event{}, nil, true
 	case tea.MouseWheelMsg:
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			r.move(-1)
-		case tea.MouseWheelDown:
-			r.move(1)
-		default:
+		if !r.confirm {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				r.move(-1)
+			case tea.MouseWheelDown:
+				r.move(1)
+			default:
+			}
 		}
 		return overlay.Event{}, nil, true
 	case tea.MouseClickMsg:
-		if msg.Button == tea.MouseLeft {
+		if !r.confirm && msg.Button == tea.MouseLeft {
 			r.click(msg.Y)
 		}
 		return overlay.Event{}, nil, true
@@ -249,9 +291,35 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	return overlay.Event{}, nil, false
 }
 
+// beginConfirm opens the second step. Nothing is applied until the confirm
+// page, so Enter on the list can never destroy files by accident.
+func (r *rewindModal) beginConfirm(mode RewindMode) (overlay.Event, tea.Cmd, bool) {
+	if len(r.targets) == 0 || r.apply == nil {
+		return overlay.Event{}, nil, true
+	}
+	if r.targets[r.selected].Disabled {
+		return overlay.Event{}, nil, true
+	}
+	r.mode = mode
+	r.confirm = true
+	return overlay.Event{}, nil, true
+}
+
+// StatusLine is the one-line fallback when the confirm page cannot draw.
+func (r *rewindModal) StatusLine(width int) string {
+	if r.confirm {
+		return "confirm rewind, y confirm, esc cancel"
+	}
+	return "rewind: enter choose, esc cancel"
+}
+
 // Scroll moves the selected row; the shell forwards wheel and pgup/pgdn here
 // when the dialog declines them.
-func (r *rewindModal) Scroll(delta int) { r.move(delta) }
+func (r *rewindModal) Scroll(delta int) {
+	if !r.confirm {
+		r.move(delta)
+	}
+}
 
 // click selects the list row under the translated content Y coordinate.
 func (r *rewindModal) click(y int) {
@@ -293,6 +361,10 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 	if t == nil {
 		t = theme.New(true)
 	}
+	if r.confirm {
+		r.listHeight = 0
+		return r.renderConfirm(env, t)
+	}
 	if len(r.targets) == 0 {
 		r.listHeight = 0
 		lines := []string{
@@ -311,7 +383,7 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 		return lines
 	}
 
-	header := fmt.Sprintf("%d %s · c keeps code · C restores code", len(r.targets), b3Plural(len(r.targets), "target"))
+	header := fmt.Sprintf("%d %s, enter to choose a target", len(r.targets), b3Plural(len(r.targets), "target"))
 	checkpoints := false
 	for _, target := range r.targets {
 		if target.Kind == rewindKindCheckpoint || target.Kind == rewindKindBeforeAll {
@@ -320,7 +392,7 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 		}
 	}
 	if !checkpoints {
-		header = "no file checkpoints yet · conversation-only rewind keeps the workspace"
+		header = "no file checkpoints yet, conversation-only rewind keeps the workspace"
 	}
 	lines := []string{b3Fit(t.Faint.Render(header), width)}
 
@@ -356,6 +428,60 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 	return lines
 }
 
+// renderConfirm is the second step. It states exactly what changes, names the
+// irreversible part, and defaults to cancel: only y (or a deliberate c/C) on
+// this page applies the rewind.
+func (r *rewindModal) renderConfirm(env overlay.Env, t *theme.Theme) []string {
+	width, height := env.Width, env.Height
+	target := r.targets[r.selected]
+	lines := make([]string, 0, height)
+	title := "code + conversation"
+	if r.mode == RewindConversationOnly {
+		title = "conversation only"
+	}
+	lines = append(lines, b3Fit(t.Warning.Bold(true).Render("Confirm rewind: "+title), width))
+	files := "files restored"
+	if r.mode == RewindConversationOnly {
+		files = "files kept"
+	}
+	lines = append(lines, b3Fit(t.Text.Render("Irreversible: "+files+", messages removed"), width))
+
+	var detail string
+	switch target.Kind {
+	case rewindKindBeforeAll:
+		detail = "from before every recorded action"
+	case rewindKindMessage:
+		detail = fmt.Sprintf("conversation rewinds to message %d", target.Keep)
+	default:
+		if r.mode == RewindConversationOnly {
+			detail = "the workspace stays as it is now"
+		} else {
+			detail = fmt.Sprintf("files go back to checkpoint %d", target.Index)
+			if path := b3FirstNonEmpty(b3OneLine(target.Path), b3Clip(b3OneLine(target.Detail), 60)); path != "" {
+				detail += ": " + path
+			}
+		}
+	}
+	if detail != "" && len(lines) < height {
+		for _, line := range b3Wrap(detail, width) {
+			if len(lines) >= height {
+				break
+			}
+			lines = append(lines, b3Fit(t.Muted.Render(line), width))
+		}
+	}
+	if target.Unreversible && len(lines) < height {
+		lines = append(lines, b3Fit(t.Warning.Render("bash changes in this target cannot be undone"), width))
+	}
+	if len(lines) < height {
+		lines = append(lines, b3Fit(t.Faint.Render("Default: cancel. y confirms; c confirms conversation-only."), width))
+	}
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	return lines
+}
+
 func b3RewindRow(t *theme.Theme, target RewindTarget, selected bool, width int) string {
 	base := t.Text
 	if selected {
@@ -369,15 +495,15 @@ func b3RewindRow(t *theme.Theme, target RewindTarget, selected bool, width int) 
 	if !target.At.IsZero() {
 		when = target.At.Format("15:04:05")
 	}
-	label := ""
+	var label string
 	switch target.Kind {
 	case rewindKindBeforeAll:
 		label = "before all actions"
 	case rewindKindMessage:
-		label = "message · " + target.Preview
+		label = "message, " + b3OneLine(target.Preview)
 	default:
-		path := b3FirstNonEmpty(target.Path, b3Clip(b3OneLine(target.Detail), 40))
-		label = fmt.Sprintf("%d %s", target.Index, target.Tool)
+		path := b3FirstNonEmpty(b3OneLine(target.Path), b3Clip(b3OneLine(target.Detail), 40))
+		label = fmt.Sprintf("%d %s", target.Index, b3OneLine(target.Tool))
 		if path != "" {
 			label += "  " + path
 		}
@@ -402,13 +528,13 @@ func b3RewindDetail(t *theme.Theme, target RewindTarget, width, budget int) []st
 	}
 	lines := make([]string, 0, budget)
 	if target.Reason != "" {
-		lines = append(lines, b3Fit(t.Warning.Render(target.Reason), width))
+		lines = append(lines, b3Fit(t.Warning.Render(b3OneLine(target.Reason)), width))
 	}
-	description := target.Preview
+	description := b3OneLine(target.Preview)
 	if target.Kind == rewindKindCheckpoint {
 		description = b3CheckpointPreview(target)
 		if target.Detail != "" && target.Tool == "bash" {
-			description += " · " + b3Clip(b3OneLine(target.Detail), 160)
+			description += ", " + b3Clip(b3OneLine(target.Detail), 160)
 		}
 	}
 	for _, line := range b3Wrap(description, width) {
@@ -418,9 +544,9 @@ func b3RewindDetail(t *theme.Theme, target RewindTarget, width, budget int) []st
 		lines = append(lines, b3Fit(t.Muted.Render(line), width))
 	}
 	if len(lines) < budget {
-		hint := "c keeps the current files · C also restores snapshot files · esc cancel"
+		hint := "c keeps the current files, C also restores snapshot files, esc cancel"
 		if target.Unreversible {
-			hint = "bash changes cannot be undone · c keeps code · esc cancel"
+			hint = "bash changes cannot be undone, c keeps code, esc cancel"
 		}
 		lines = append(lines, b3Fit(t.Faint.Render(hint), width))
 	}
@@ -439,15 +565,30 @@ func (r *rewindModal) Footer(env overlay.Env) string {
 		t = theme.New(true)
 	}
 	var hints string
+	if r.confirm {
+		switch {
+		case env.Width >= 58:
+			hints = "y confirm, c conversation only, esc cancel"
+		case env.Width >= 34:
+			hints = "y, c convo, esc cancel"
+		case env.Width >= 16:
+			hints = "y, esc"
+		default:
+			hints = "y confirm"
+		}
+		return b3Fit(t.Faint.Render(hints), env.Width)
+	}
 	switch {
-	case env.Width >= 62:
-		hints = "c conversation only · C code + conversation · j/k move · esc cancel"
-	case env.Width >= 36:
-		hints = "c convo · C code+convo · j/k · esc"
+	case env.Width >= 82:
+		hints = "enter choose, c conversation only, C code+conversation, j/k move, esc cancel"
+	case env.Width >= 52:
+		hints = "enter choose, c conversation only, C code+conversation, esc"
+	case env.Width >= 34:
+		hints = "enter choose, c convo, C code, esc"
 	case env.Width >= 16:
-		hints = "c · C · j/k · esc"
+		hints = "enter choose, c, C, esc"
 	default:
-		hints = "esc"
+		hints = "enter choose"
 	}
 	return b3Fit(t.Faint.Render(hints), env.Width)
 }
@@ -553,5 +694,5 @@ func b3RewindSummary(result agent.RewindResult) string {
 	if result.TranscriptTruncated {
 		parts = append(parts, "transcript truncated")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }

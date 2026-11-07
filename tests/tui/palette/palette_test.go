@@ -47,7 +47,9 @@ func TestRenderMarksSelectedRow(t *testing.T) {
 
 	// Reserving the marker column keeps every title aligned.
 	column := func(line, title string) int {
-		return xansi.StringWidth(line[:strings.Index(line, title)])
+		before, _, found := strings.Cut(line, title)
+		require.True(t, found, "title %q is rendered", title)
+		return xansi.StringWidth(before)
 	}
 	for i, title := range []string{"alpha", "beta", "gamma"} {
 		require.Equal(t, column(plain[0], "alpha"), column(plain[i], title))

@@ -18,10 +18,10 @@ import (
 
 // vpContext builds a stable rendering context. Tests that count renders must reuse
 // the same value (theme pointer included) or every draw invalidates the cache.
-func vpContext(width int) transcript.Context {
+func vpContext() transcript.Context {
 	t := theme.New(true)
 	return transcript.Context{
-		Width: width, Theme: t, Markdown: markdown.New(t), Now: time.Unix(1_700_000_000, 0),
+		Width: 40, Theme: t, Markdown: markdown.New(t), Now: time.Unix(1_700_000_000, 0),
 	}
 }
 
@@ -90,7 +90,7 @@ func vpDraw(v *transcript.Viewport, blocks []transcript.Block, width, height int
 
 // vpDrawLegacy keeps the original helper shape used by the pre-existing tests.
 func vpDrawLegacy(v *transcript.Viewport, blocks []transcript.Block, height int) []string {
-	return vpDraw(v, blocks, 40, height, vpContext(40))
+	return vpDraw(v, blocks, 40, height, vpContext())
 }
 
 func TestFollowShowsTheNewestBlocks(t *testing.T) {
@@ -101,7 +101,7 @@ func TestFollowShowsTheNewestBlocks(t *testing.T) {
 }
 
 func TestFollowSticksToTheBottomWhileContentStreams(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(10)
 	vpDraw(v, blocks, 40, 4, ctx)
@@ -119,7 +119,7 @@ func TestShortContentStartsAtTheTop(t *testing.T) {
 }
 
 func TestPagingShortContentKeepsFollowing(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(3)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -132,7 +132,7 @@ func TestPagingShortContentKeepsFollowing(t *testing.T) {
 }
 
 func TestPageUpMovesAWindowAndPageDownReturnsToFollow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpUsers(20)
 	before := vpDraw(v, blocks, 40, 10, ctx)
@@ -148,7 +148,7 @@ func TestPageUpMovesAWindowAndPageDownReturnsToFollow(t *testing.T) {
 }
 
 func TestScrollStopsAtTheTop(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpUsers(20)
 	vpDraw(v, blocks, 40, 6, ctx)
@@ -159,7 +159,7 @@ func TestScrollStopsAtTheTop(t *testing.T) {
 }
 
 func TestAtMapsRowsToBlocks(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpUsers(3)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -169,7 +169,7 @@ func TestAtMapsRowsToBlocks(t *testing.T) {
 }
 
 func TestBlocksInsertedAboveKeepTheAnchoredWindow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -190,7 +190,7 @@ func TestBlocksInsertedAboveKeepTheAnchoredWindow(t *testing.T) {
 }
 
 func TestAppendBelowKeepsTheAnchoredWindow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -205,7 +205,7 @@ func TestAppendBelowKeepsTheAnchoredWindow(t *testing.T) {
 }
 
 func TestStreamingUpdateOfTheAnchorKeepsItsIdentity(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -225,7 +225,7 @@ func TestStreamingUpdateOfTheAnchorKeepsItsIdentity(t *testing.T) {
 }
 
 func TestCommitReplacingABlockKeepsTheWindow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -246,7 +246,7 @@ func TestCommitReplacingABlockKeepsTheWindow(t *testing.T) {
 }
 
 func TestAnchorFallbackWhenBlockDisappears(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -263,7 +263,7 @@ func TestAnchorFallbackWhenBlockDisappears(t *testing.T) {
 }
 
 func TestAnchorFallbackWhenEverythingBelowDisappears(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -288,7 +288,7 @@ func mustTop(t *testing.T, v *transcript.Viewport) transcript.Block {
 }
 
 func TestResizeKeepsTheAnchorAndDoesNotJumpToBottom(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -309,7 +309,7 @@ func TestResizeKeepsTheAnchorAndDoesNotJumpToBottom(t *testing.T) {
 }
 
 func TestWidthChangeKeepsTheAnchorWithRewrappedContent(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := make([]transcript.Block, 30)
 	for i := range blocks {
@@ -329,7 +329,7 @@ func TestWidthChangeKeepsTheAnchorWithRewrappedContent(t *testing.T) {
 }
 
 func TestThemeToggleKeepsTheAnchor(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -347,7 +347,7 @@ func TestThemeToggleKeepsTheAnchor(t *testing.T) {
 }
 
 func TestCompactToggleKeepsTheAnchorBlockAndDoesNotFollow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := make([]transcript.Block, 40)
 	for i := range blocks {
@@ -371,7 +371,7 @@ func TestCompactToggleKeepsTheAnchorBlockAndDoesNotFollow(t *testing.T) {
 }
 
 func TestExpandedOverrideSurvivesStreamingResizeAndGlobalToggle(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	open := true
 	thinking := &transcript.Thinking{Text: "because", Open: &open}
 	blocks := []transcript.Block{thinking}
@@ -401,7 +401,7 @@ func TestExpandedOverrideSurvivesStreamingResizeAndGlobalToggle(t *testing.T) {
 }
 
 func TestToolCompletionKeepsTheScrolledWindow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	tool := &vpFake{lines: []string{"⠋ tool", "output"}, animated: true, compact: true}
 	for i := 0; i < 300; i++ {
 		tool.lines = append(tool.lines, fmt.Sprintf("line %d", i))
@@ -428,7 +428,7 @@ func TestToolCompletionKeepsTheScrolledWindow(t *testing.T) {
 }
 
 func TestMoreIndicatorTracksContentBelow(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -456,7 +456,7 @@ func TestMoreIndicatorTracksContentBelow(t *testing.T) {
 }
 
 func TestHomeAndBottom(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(40)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -473,7 +473,7 @@ func TestHomeAndBottom(t *testing.T) {
 }
 
 func TestSelectionNavigationClampsAndReveals(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -517,7 +517,7 @@ func TestSelectionNavigationClampsAndReveals(t *testing.T) {
 }
 
 func TestSelectDoesNotScrollButMovingOffscreenDoes(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -537,7 +537,7 @@ func TestSelectDoesNotScrollButMovingOffscreenDoes(t *testing.T) {
 }
 
 func TestSelectAtMapsRowsAndIgnoresSeparators(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := make([]transcript.Block, 20)
 	for i := range blocks {
@@ -552,7 +552,7 @@ func TestSelectAtMapsRowsAndIgnoresSeparators(t *testing.T) {
 }
 
 func TestSelectionSurvivesStreamingResizeAndReplacement(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(40)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -583,7 +583,7 @@ func TestSelectionSurvivesStreamingResizeAndReplacement(t *testing.T) {
 }
 
 func TestRevealSelectionAfterResize(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(60)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -607,7 +607,7 @@ func TestRevealSelectionAfterResize(t *testing.T) {
 }
 
 func TestHighlightIsAppliedPerDrawWithoutMutatingTheCache(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	blocks := []transcript.Block{
 		&vpFake{lines: []string{"\x1b[31mone match\x1b[0m", "two"}, compact: true},
 		&vpFake{lines: []string{"three match", "four"}, compact: true},
@@ -649,7 +649,7 @@ func TestHighlightIsAppliedPerDrawWithoutMutatingTheCache(t *testing.T) {
 }
 
 func TestHighlightSkipsGapRowsAndReportsBlockLineIndexes(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	blocks := []transcript.Block{
 		&vpFake{lines: []string{"first"}},
 		&vpFake{lines: []string{"second"}},
@@ -675,7 +675,7 @@ func TestHighlightSkipsGapRowsAndReportsBlockLineIndexes(t *testing.T) {
 }
 
 func TestOnlyVisibleBlocksRender(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(500)
 	vpDraw(v, blocks, 40, 10, ctx)
@@ -692,7 +692,7 @@ func TestOnlyVisibleBlocksRender(t *testing.T) {
 }
 
 func TestHugeExpandedBlockOnlyRendersOnce(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	lines := make([]string, 10_000)
 	for i := range lines {
 		lines[i] = fmt.Sprintf("output %d", i)
@@ -715,7 +715,7 @@ func TestHugeExpandedBlockOnlyRendersOnce(t *testing.T) {
 }
 
 func TestHugeOutputAmongDeepHistoryStaysCheap(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	huge := &vpFake{compact: true}
 	for i := 0; i < 10_000; i++ {
 		huge.lines = append(huge.lines, fmt.Sprintf("line %d", i))
@@ -736,7 +736,7 @@ func TestHugeOutputAmongDeepHistoryStaysCheap(t *testing.T) {
 }
 
 func TestDeepHistoryStaysBoundedPerFrame(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(2_000)
 	const height = 20
@@ -757,7 +757,7 @@ func TestDeepHistoryStaysBoundedPerFrame(t *testing.T) {
 }
 
 func TestCacheIsBounded(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	blocks := vpCompact(300)
 	vpDraw(v, blocks, 40, 5, ctx)
@@ -769,7 +769,7 @@ func TestCacheIsBounded(t *testing.T) {
 }
 
 func TestCacheKeyInvalidatesOnVersionCompactThemeAndAnimationOnly(t *testing.T) {
-	ctx := vpContext(40)
+	ctx := vpContext()
 	v := transcript.NewViewport()
 	block := &vpFake{lines: []string{"b"}}
 	blocks := []transcript.Block{block}
@@ -792,7 +792,7 @@ func TestCacheKeyInvalidatesOnVersionCompactThemeAndAnimationOnly(t *testing.T) 
 	vpDraw(v, blocks, 40, 4, compact)
 	require.Equal(t, 3, block.renders, "compact mode changes invalidate the cache")
 
-	other := vpContext(40)
+	other := vpContext()
 	vpDraw(v, blocks, 40, 4, other)
 	require.Equal(t, 4, block.renders, "theme changes invalidate the cache")
 
@@ -807,7 +807,7 @@ func TestCacheKeyInvalidatesOnVersionCompactThemeAndAnimationOnly(t *testing.T) 
 
 func TestDrawWithNoBlocks(t *testing.T) {
 	v := transcript.NewViewport()
-	lines := vpDraw(v, nil, 40, 5, vpContext(40))
+	lines := vpDraw(v, nil, 40, 5, vpContext())
 	require.Equal(t, []string{"", "", "", "", ""}, lines)
 	require.False(t, v.More())
 	require.Nil(t, v.At(0))

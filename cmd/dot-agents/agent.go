@@ -28,7 +28,7 @@ type agentCmd struct {
 	SessionID string `name:"session-id" help:"Session to start."`
 	Model     string `help:"Model reference."`
 	Thinking  string `help:"Thinking level."`
-	Mode      string `help:"Execution mode: normal, plan or auto."`
+	Mode      string `help:"Execution mode: smart, normal, plan or auto."`
 }
 
 func (c *agentCmd) Run(e env) error {
@@ -37,7 +37,7 @@ func (c *agentCmd) Run(e env) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	mode, valid := agent.ParseMode(c.Mode)
 	if c.Mode != "" && !valid {
-		logger.Warn("invalid execution mode, using normal", "mode", c.Mode)
+		logger.Warn("invalid execution mode, using smart", "mode", c.Mode)
 	}
 	commands := bufio.NewReaderSize(os.Stdin, 1<<20)
 	catalog, err := readInit(commands)
@@ -117,7 +117,7 @@ func readCommands(commands *bufio.Reader, child *agent.Agent, logger *slog.Logge
 			case native.CommandMode:
 				mode, ok := agent.ParseMode(command.Mode)
 				if !ok {
-					logger.Warn("invalid execution mode, using normal", "mode", command.Mode)
+					logger.Warn("invalid execution mode, using smart", "mode", command.Mode)
 				}
 				child.SetMode(mode)
 			}
@@ -175,6 +175,7 @@ func (w *wire) relay(event agent.Event) {
 	case agent.EventSettled:
 		_ = w.send(native.Event{Type: native.EventSettled, Aborted: event.Aborted})
 	case agent.EventTextDelta, agent.EventThinkingDelta, agent.EventToolCallDelta, agent.EventRestored,
-		agent.EventLost, agent.EventApprovalRequested, agent.EventApprovalResolved:
+		agent.EventLost, agent.EventApprovalRequested, agent.EventApprovalResolved,
+		agent.EventCompacted, agent.EventCompactionUndone:
 	}
 }

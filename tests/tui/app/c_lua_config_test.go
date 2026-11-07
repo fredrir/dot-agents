@@ -61,7 +61,7 @@ func luaAppDeps(t *testing.T, source configsource.Source, path string) app.Deps 
 	}
 }
 
-func TestCLuaConfigWelcomeShowsLuaPathAndMergedDisplay(t *testing.T) {
+func TestCLuaConfigStatusAndMergedDisplay(t *testing.T) {
 	source, path := luaAppSource(t)
 	model := b2NewModel(t, luaAppDeps(t, source, path))
 	b2Size(t, model, 100, 30)
@@ -70,12 +70,24 @@ func TestCLuaConfigWelcomeShowsLuaPathAndMergedDisplay(t *testing.T) {
 	require.True(t, status.Configured)
 	require.Equal(t, path, status.ConfigPath)
 	require.Equal(t, "Model", status.Model)
+
+	// The empty screen keeps only the state and the action; the config path
+	// lives in the setup wizard instead of the welcome body. The warning banner
+	// may still name the file, so this checks the body region only.
 	view := b2PlainView(model)
-	require.Contains(t, view, "config")
-	require.Contains(t, view, "init.", "the welcome screen names init.lua")
+	area := model.Layout().Body
+	rows := strings.Split(view, "\n")
+	body := strings.Join(rows[area.Min.Y:min(area.Max.Y, len(rows))], "\n")
+	require.Contains(t, body, "opening session")
+	require.NotContains(t, body, path, "the welcome screen does not print the config path")
 	require.False(t, model.Snapshot().ThemeDark, "Lua display theme is applied")
 	require.True(t, model.Snapshot().Compact)
 	require.Equal(t, "alt+enter", model.KeyHint(keymap.Send), "Lua keys override the default map")
+
+	model.SetComposer("/setup")
+	b2Send(t, model, "enter")
+	require.Contains(t, b2PlainView(model), path, "the setup wizard names the config file")
+	b2Send(t, model, "esc")
 
 	// Non-fatal subagents warnings are persistent issues, not a load error.
 	require.Empty(t, model.WelcomeStatus().Problem)
@@ -98,9 +110,10 @@ func TestCLuaConfigLoadErrorIsShownInTUI(t *testing.T) {
 	})
 	b2Size(t, model, 100, 30)
 
-	require.Contains(t, b2PlainView(model), path)
 	require.Contains(t, model.WelcomeStatus().Problem, "'}' expected")
 	require.Contains(t, b2PlainView(model), "configuration could not be loaded")
+	require.NotEmpty(t, model.Issues(), "the load error is a persistent issue")
+	require.Contains(t, model.Issues()[0].Detail, "'}' expected", "the banner keeps the error detail")
 }
 
 func TestCLuaConfigOnboardingSaveIsRefused(t *testing.T) {

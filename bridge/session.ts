@@ -98,7 +98,7 @@ export async function openSession(
     },
   );
   try {
-    const client = connect(kernel.socket);
+    const client = connect(kernel.socket, kernel.rootToken);
     const attached = await client.attach(
       { ...base, root: {} },
       { headers: { [ROOT_TOKEN_HEADER]: kernel.rootToken } },

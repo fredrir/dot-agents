@@ -28,6 +28,9 @@ const (
 	settingsRowThinking
 	settingsRowTools
 	settingsRowNotifications
+	settingsRowMouse
+	settingsRowAltScreen
+	settingsRowScreenReader
 	settingsRowModel
 	settingsRowKeybindings
 	settingsRowCount
@@ -38,6 +41,10 @@ const (
 	settingsKeyName    = 18
 	widthStep          = 4
 	widthFirstStep     = 80
+
+	// settingsStatusSaving is shown until prefsSavedMsg confirms the write.
+	settingsStatusSaving = "saving…"
+	settingsStatusSaved  = "saved"
 )
 
 func init() {
@@ -91,6 +98,10 @@ type settingsPanel struct {
 	err       string
 	keyErr    string
 	keyStatus string
+	// saving and savingKeys track asynchronous preference writes so the panel
+	// only reports success after prefsSavedMsg arrives.
+	saving     bool
+	savingKeys bool
 }
 
 var _ overlay.Modal = (*settingsPanel)(nil)
@@ -133,7 +144,9 @@ func (m *Model) settingsPanelInStack() *settingsPanel {
 	return nil
 }
 
-// onSettingsDisplay applies a live display change and persists it.
+// onSettingsDisplay applies a live display change and persists it. The panel
+// reports "saving…" until prefsSavedMsg confirms the write, so it never claims
+// success before the asynchronous save finished.
 func (m *Model) onSettingsDisplay(event overlay.Event) tea.Cmd {
 	display, ok := event.Data.(prefs.Display)
 	if !ok {
@@ -151,9 +164,37 @@ func (m *Model) onSettingsDisplay(event overlay.Event) tea.Cmd {
 	if panel != nil {
 		panel.display = normalized
 		panel.err = ""
-		panel.status = "saved"
+		panel.status = settingsStatusSaving
+		panel.saving = true
 	}
 	return m.setDisplay(normalized)
+}
+
+// settingsSaveFinished reports the outcome of the asynchronous preference
+// write to the settings panel, if one is still open. The issue added for a
+// failure already tells the user, so the panel shows the error inline too.
+func (m *Model) settingsSaveFinished(err error) {
+	panel := m.settingsPanelInStack()
+	if panel == nil {
+		return
+	}
+	switch {
+	case err != nil:
+		if panel.saving {
+			panel.status = ""
+		}
+		if panel.savingKeys {
+			panel.keyStatus = ""
+		}
+		panel.err = err.Error()
+	case panel.saving:
+		panel.status = settingsStatusSaved
+	case panel.savingKeys:
+		panel.keyStatus = "keybindings saved"
+	default:
+		return
+	}
+	panel.saving, panel.savingKeys = false, false
 }
 
 // onSettingsSaveKeys validates the overrides as a whole before they reach the
@@ -177,7 +218,8 @@ func (m *Model) onSettingsSaveKeys(event overlay.Event) tea.Cmd {
 	if panel != nil {
 		panel.overrides = b2CloneOverrides(overrides)
 		panel.keyErr = ""
-		panel.keyStatus = "keybindings saved"
+		panel.keyStatus = settingsStatusSaving
+		panel.savingKeys = true
 	}
 	return m.setDisplay(display)
 }
@@ -330,7 +372,8 @@ func (s *settingsPanel) adjust(delta int) overlay.Event {
 		return s.changed(display)
 	case settingsRowWidth:
 		return s.stepWidth(delta)
-	case settingsRowCompact, settingsRowReducedMotion, settingsRowThinking, settingsRowTools, settingsRowNotifications:
+	case settingsRowCompact, settingsRowReducedMotion, settingsRowThinking, settingsRowTools, settingsRowNotifications,
+		settingsRowMouse, settingsRowAltScreen, settingsRowScreenReader:
 		return s.toggle(s.row)
 	case settingsRowModel, settingsRowKeybindings:
 	case settingsRowCount:
@@ -359,7 +402,8 @@ func (s *settingsPanel) activate() overlay.Event {
 		s.keyErr, s.keyStatus = "", ""
 		return overlay.Event{}
 	case settingsRowTheme, settingsRowCompact, settingsRowReducedMotion,
-		settingsRowThinking, settingsRowTools, settingsRowNotifications:
+		settingsRowThinking, settingsRowTools, settingsRowNotifications,
+		settingsRowMouse, settingsRowAltScreen, settingsRowScreenReader:
 		return s.adjust(1)
 	case settingsRowCount:
 		// Sentinel; activate is only reached for a real row.
@@ -380,6 +424,12 @@ func (s *settingsPanel) toggle(row settingsRow) overlay.Event {
 		display.Tools = !display.Tools
 	case settingsRowNotifications:
 		display.Notifications = !display.Notifications
+	case settingsRowMouse:
+		display.Mouse = !display.Mouse
+	case settingsRowAltScreen:
+		display.AltScreen = !display.AltScreen
+	case settingsRowScreenReader:
+		display.ScreenReader = !display.ScreenReader
 	default:
 		return overlay.Event{}
 	}
@@ -434,7 +484,8 @@ func (s *settingsPanel) changed(display prefs.Display) overlay.Event {
 	}
 	s.display = normalized
 	s.err = ""
-	s.status = "saved"
+	s.status = settingsStatusSaving
+	s.saving = true
 	return overlay.Event{Kind: "settings-display", Data: normalized}
 }
 
@@ -622,7 +673,7 @@ func (s *settingsPanel) renderMain(env overlay.Env) []string {
 	case s.status != "":
 		statusLine = t.Success.Render(fitWidth("✓ "+s.status, width))
 	case s.widthEdit:
-		statusLine = t.Muted.Render(fitWidth("width: "+s.widthDraft+"  (enter apply · esc cancel)", width))
+		statusLine = t.Muted.Render(fitWidth("width: "+s.widthDraft+"  (enter apply, esc cancel)", width))
 	}
 	reserve := 0
 	if statusLine != "" {
@@ -671,6 +722,12 @@ func settingsLabel(row settingsRow) string {
 		return "Show tools"
 	case settingsRowNotifications:
 		return "Notifications"
+	case settingsRowMouse:
+		return "Mouse"
+	case settingsRowAltScreen:
+		return "Alternate screen"
+	case settingsRowScreenReader:
+		return "Screen reader"
 	case settingsRowModel:
 		return "Model setup…"
 	case settingsRowKeybindings:
@@ -702,6 +759,12 @@ func (s *settingsPanel) rowValue(row settingsRow) string {
 		return onOff(s.display.Tools)
 	case settingsRowNotifications:
 		return onOff(s.display.Notifications)
+	case settingsRowMouse:
+		return onOff(s.display.Mouse)
+	case settingsRowAltScreen:
+		return onOff(s.display.AltScreen)
+	case settingsRowScreenReader:
+		return onOff(s.display.ScreenReader)
 	case settingsRowModel:
 		return "change provider, models and key"
 	case settingsRowKeybindings:
@@ -714,14 +777,14 @@ func (s *settingsPanel) rowValue(row settingsRow) string {
 func (s *settingsPanel) renderKeys(env overlay.Env) []string {
 	t := settingsTheme(env)
 	width := max(env.Width, 1)
-	lines := []string{t.Faint.Render(fitWidth("enter replace · a add · r reset · d disable · backspace remove · ctrl+s save · esc back", width))}
+	lines := []string{t.Faint.Render(fitWidth("enter replace, a add, r reset, d disable, backspace remove, ctrl+s save, esc back", width))}
 
 	statusLine := ""
 	switch {
 	case s.keyErr != "":
 		statusLine = t.Error.Render(fitWidth("✗ "+s.keyErr, width))
 	case s.keyCapture:
-		statusLine = t.Accent.Render(fitWidth("capturing: "+s.capturePreview()+"  (enter done · esc cancel)", width))
+		statusLine = t.Accent.Render(fitWidth("capturing: "+s.capturePreview()+"  (enter done, esc cancel)", width))
 	case s.keyStatus != "":
 		statusLine = t.Success.Render(fitWidth("✓ "+s.keyStatus, width))
 	}
@@ -776,9 +839,9 @@ func (s *settingsPanel) capturePreview() string {
 
 func (s *settingsPanel) Footer(env overlay.Env) string {
 	t := settingsTheme(env)
-	hint := "↑/↓ rows · ←/→ change · enter edit · esc close"
+	hint := "↑/↓ rows, ←/→ change, enter edit, esc close"
 	if s.keysMode {
-		hint = "↑/↓ actions · enter replace · a add · r reset · d disable · ctrl+s save · esc back"
+		hint = "↑/↓ actions, enter replace, a add, r reset, d disable, ctrl+s save, esc back"
 	}
 	return fitWidth(t.Faint.Render(hint), max(env.Width, 1))
 }

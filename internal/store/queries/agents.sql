@@ -71,3 +71,26 @@ WHERE team_id = @team_id AND path <> '' AND status <> 'stopped';
 
 -- name: ListResumePending :many
 SELECT * FROM agents WHERE team_id = @team_id AND resume_pending = 1 ORDER BY depth, created_at;
+
+-- name: ListAgentsByIDs :many
+SELECT * FROM agents WHERE id IN (sqlc.slice('ids'));
+
+-- ApplyAgentStatus writes a coalesced status/tool-call update. The kernel
+-- batches these so one SQLite transaction covers every dirty agent.
+-- name: ApplyAgentStatus :exec
+UPDATE agents
+SET status = @status,
+    tool_calls = tool_calls + @increment,
+    updated_at = @now
+WHERE id = @id;
+
+-- name: ApplyAgentToolStatus :exec
+UPDATE agents
+SET status = @status,
+    current_tool = @current_tool,
+    tool_calls = tool_calls + @increment,
+    updated_at = @now
+WHERE id = @id;
+
+-- name: SetAgentStopped :exec
+UPDATE agents SET status = @status, current_tool = '', updated_at = @now WHERE id = @id;

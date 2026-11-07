@@ -80,11 +80,16 @@ func (a *Agent) RewindConversation(ctx context.Context, keepMessages int) (Rewin
 	if a.running {
 		return RewindResult{}, errors.New("agent is running; abort or wait before rewinding")
 	}
-	keep := a.truncateMessagesLocked(keepMessages)
+	keep, dropped := a.truncateMessagesLocked(keepMessages)
 	result := RewindResult{Index: -1, Messages: keep}
 	truncated, afterSeq, err := a.truncateTranscriptLocked(ctx, keep)
 	if err != nil {
 		return result, err
+	}
+	if dropped {
+		if err := a.clearPersistedCompaction(ctx); err != nil {
+			return result, err
+		}
 	}
 	result.TranscriptTruncated, result.TranscriptSeq = truncated, afterSeq
 	return result, nil
@@ -127,7 +132,7 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	undone := slices.Clone(a.checkpoints[start:])
 	a.checkpoints = a.checkpoints[:start]
 	a.recountSnapshotsLocked()
-	keep = a.truncateMessagesLocked(keep)
+	keep, dropped := a.truncateMessagesLocked(keep)
 
 	result := RewindResult{Index: index, Checkpoints: len(undone), Messages: keep}
 	var failures []error
@@ -155,6 +160,11 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	case truncated:
 		result.TranscriptTruncated = true
 		result.TranscriptSeq = seq
+	}
+	if dropped {
+		if err := a.clearPersistedCompaction(ctx); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	return result, errors.Join(failures...)
 }
@@ -207,17 +217,29 @@ func (a *Agent) rewindPlanLocked(index int) (start, keep int, noop bool) {
 }
 
 // truncateMessagesLocked clamps keep, drops the messages after it and recomputes
-// usage. It must be called with a.mu held and returns the number kept.
-func (a *Agent) truncateMessagesLocked(keep int) int {
+// usage. It also drops an active compaction when the kept messages end inside
+// the summarized prefix, and invalidates the token cache. It must be called
+// with a.mu held and reports whether a persisted compaction should be cleared.
+func (a *Agent) truncateMessagesLocked(keep int) (int, bool) {
 	if keep < 0 {
 		keep = 0
 	}
 	if keep > len(a.messages) {
 		keep = len(a.messages)
 	}
+	dropped := false
+	if a.compaction != nil && keep <= a.compaction.at {
+		a.compaction = nil
+		a.usageIndex = -1
+		a.contextGen++
+		dropped = true
+	}
 	a.messages = slices.Clone(a.messages[:keep])
 	a.usage = lastUsage(a.messages)
-	return keep
+	a.tokenRef = ""
+	a.tokenTokens = nil
+	a.tokenPrefix = []int64{0}
+	return keep, dropped
 }
 
 // truncateTranscriptLocked deletes persisted rows after the kept messages. It

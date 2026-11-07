@@ -100,27 +100,3 @@ func skipEscape(runes []rune, i int) int {
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(clean(s)), " ")
 }
-
-// indent prefixes every non-empty line with prefix. Empty lines are left empty
-// so blank lines in tool output keep their shape.
-func indent(lines []string, prefix string) []string {
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		if line == "" {
-			out[i] = ""
-			continue
-		}
-		out[i] = prefix + line
-	}
-	return out
-}
-
-// trimRightLines removes terminal padding from rendered lines while preserving
-// intentional leading indentation.
-func trimRightLines(lines []string) []string {
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		out[i] = strings.TrimRight(line, " \t")
-	}
-	return out
-}

@@ -11,13 +11,11 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
-// appOnlyBindings are not part of the configurable keymap because the keymap
-// package reserves the composer keys they would collide with.
-const (
-	dismissIssueKey   = "ctrl+shift+x"
-	commandPaletteKey = "ctrl+k"
-	thinkingLevelKey  = "shift+tab"
-)
+// appOnlyBindings used to live here: ctrl+k (command palette), ctrl+shift+x
+// (dismiss issue) and shift+tab (thinking level) were hardcoded and therefore
+// invisible to remapping, help and the settings editor. They are keymap actions
+// now (palette, dismiss-issue, thinking-level) with safe defaults that work on
+// terminals without the Kitty keyboard protocol.
 
 // stubActionLabels are phase B/C features. A feature replaces one by calling
 // registerAction with the same action from its own file.
@@ -37,14 +35,6 @@ var stubActionLabels = map[keymap.Action]string{
 }
 
 func (m *Model) onKey(msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.String() {
-	case dismissIssueKey:
-		return m.dismissLatestIssue()
-	case commandPaletteKey:
-		return m.openCommands()
-	case thinkingLevelKey:
-		return m.cycleThinking()
-	}
 	if action, ok := m.keys.Action(msg.String()); ok {
 		if cmd, handled := m.onAction(action); handled {
 			return cmd
@@ -59,6 +49,10 @@ func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
 	switch action {
 	case keymap.Send:
 		return m.submit(), true
+	case keymap.Queue:
+		return m.queuePrompt(), true
+	case keymap.QueueRecall:
+		return m.queueRecall(), true
 	case keymap.Newline, keymap.Complete:
 		// The composer owns these keys.
 		return nil, false
@@ -82,13 +76,19 @@ func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
 		if strings.TrimSpace(m.input.Value()) != "" {
 			return nil, false
 		}
+	case keymap.Palette:
+		return m.openCommands(), true
+	case keymap.DismissIssue:
+		return m.dismissLatestIssue(), true
+	case keymap.ThinkingLevel:
+		m.cycleThinking()
+		return nil, true
 	case keymap.ToggleThinking:
 		return m.toggleThinking(), true
 	case keymap.ToggleTools:
 		return m.toggleTools(), true
 	case keymap.Expand:
-		m.expandAllTools()
-		return nil, true
+		return m.expandAllTools(), true
 	case keymap.Agents:
 		if handler := actionHandler(action); handler != nil {
 			return handler(m), true
@@ -201,6 +201,8 @@ func (m *Model) clear() tea.Cmd {
 	if m.input.Value() != "" {
 		m.input.Reset()
 		m.saveDraft()
+		// A cleared draft is no longer in the way of a deferred approval.
+		m.syncPermissionModal()
 		return nil
 	}
 	if m.recipientWorking() {
@@ -233,13 +235,19 @@ func (m *Model) submit() tea.Cmd {
 	if m.session == nil {
 		return m.notify("no session; configure a model first", toastWarn)
 	}
+	if m.sessionDead() {
+		// The composer is untouched: a dead connection must not eat the draft.
+		return m.refuseDeadSession()
+	}
 	if m.Recipient() == domainRoot {
 		if len(attachments) > 0 {
 			m.input.SetValue("")
 			m.invalidateDraftTick()
+			m.syncPermissionModal()
 			return m.rootSendCommand(text, attachments)
 		}
 		m.input.SetValue("")
+		m.syncPermissionModal()
 		if m.viewingAgent(domainRoot) {
 			m.view.Bottom()
 		}
@@ -251,6 +259,7 @@ func (m *Model) submit() tea.Cmd {
 	}
 	m.input.SetValue("")
 	m.invalidateDraftTick()
+	m.syncPermissionModal()
 	recipient := m.Recipient()
 	if m.child != nil {
 		m.child.stale = true

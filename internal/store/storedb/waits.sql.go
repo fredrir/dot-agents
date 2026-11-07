@@ -71,6 +71,44 @@ func (q *Queries) LatestInterruptedWait(ctx context.Context, agentID string) (Wa
 	return i, err
 }
 
+const listInterruptedWaits = `-- name: ListInterruptedWaits :many
+SELECT agent_id, CAST(MAX(created_at) AS INTEGER) AS latest
+FROM waits
+WHERE outcome = 'interrupted'
+  AND agent_id IN (SELECT id FROM agents WHERE team_id = ?1)
+GROUP BY agent_id
+`
+
+type ListInterruptedWaitsRow struct {
+	AgentID string
+	Latest  int64
+}
+
+// ListInterruptedWaits returns the newest interrupted wait timestamp for every
+// agent of one team, so resume checks do not query once per agent.
+func (q *Queries) ListInterruptedWaits(ctx context.Context, teamID string) ([]ListInterruptedWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInterruptedWaits, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInterruptedWaitsRow{}
+	for rows.Next() {
+		var i ListInterruptedWaitsRow
+		if err := rows.Scan(&i.AgentID, &i.Latest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenWaits = `-- name: ListOpenWaits :many
 SELECT id, agent_id, lease_epoch, call_id, deadline, created_at, resolved_at, outcome FROM waits WHERE agent_id = ?1 AND resolved_at IS NULL ORDER BY id
 `

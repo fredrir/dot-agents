@@ -20,7 +20,6 @@ import (
 type cShellRun struct {
 	seq       int
 	cancel    func()
-	command   string
 	tool      *transcript.Tool
 	cancelled bool
 }

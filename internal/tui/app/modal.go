@@ -75,6 +75,7 @@ type modalLayout struct {
 	env     overlay.Env
 	lines   []string
 	footer  string
+	status  string
 }
 
 // modalScroller is the optional interface for dialogs with content larger than
@@ -84,11 +85,13 @@ type modalScroller interface {
 	Scroll(delta int)
 }
 
-// layoutContent renders a dialog at up to maxHeight rows. When Render returns
-// more lines than fit, the last content row is reserved for a dim overflow cue
-// and the dialog is rendered one row shorter, so no real content hides behind
-// the cue. Modals that window their own content and never return more lines
-// than Env.Height keep their own affordance (help, permissions and rewind do).
+// layoutContent renders a dialog exactly once at maxHeight, the largest
+// content area it can get this frame, and returns the lines the box will show.
+// Modals window their own content to Env.Height; a modal that returns more
+// lines than fit is clamped, with the last content row reserved for a dim
+// overflow cue so no real content hides behind it. The box height follows the
+// returned line count, capped at maxHeight, so a dialog that draws fewer rows
+// than it could still gets a compact box.
 func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight int) ([]string, int, overlay.Env) {
 	maxHeight = max(maxHeight, 1)
 	env.Height = maxHeight
@@ -96,16 +99,14 @@ func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight in
 	if len(raw) <= maxHeight {
 		height := max(len(raw), 1)
 		env.Height = height
-		lines := clampLines(modal.Render(env), height)
-		return lines, max(len(lines), 1), env
+		return clampLines(raw, height), height, env
 	}
 	height := maxHeight
 	renderHeight := height
 	if height > 1 {
 		renderHeight = height - 1
 	}
-	env.Height = renderHeight
-	lines := clampLines(modal.Render(env), renderHeight)
+	lines := clampLines(raw, renderHeight)
 	_, scrollable := modal.(modalScroller)
 	cue := m.overflowCue(len(raw), renderHeight, scrollable)
 	if height <= 1 {
@@ -127,16 +128,17 @@ func (m *Model) overflowCue(total, visible int, scrollable bool) string {
 	if scrollable {
 		hint = "pgup/pgdn"
 	}
-	return m.theme.Faint.Render(fmt.Sprintf("… %d more · %s", hidden, hint))
+	return m.theme.Faint.Render(fmt.Sprintf("… %d more, %s", hidden, hint))
 }
 
-// layoutModal computes the box and content area, then renders the content at
-// the exact size the box can hold.
+// layoutModal computes the box and content area from one render of the focused
+// dialog at the largest content height available this frame.
 func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 	env := overlay.Env{
 		Theme: m.theme, Frame: m.spinnerFrame(), Now: m.now(),
-		Compact: m.display.Compact,
+		Compact: m.display.Compact, Accessible: m.display.ScreenReader,
 	}
+	status := m.modalStatus(modal, max(area.Column.Dx()-4, 1))
 	var box ui.Rect
 	var lines []string
 	var height int
@@ -170,12 +172,25 @@ func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 		env.Width = max(box.Dx()-4, 1)
 		env.Compact = m.display.Compact
 		lines, _, env = m.layoutContent(modal, env, max(box.Dy()-2, 1))
-		return modalLayout{box: box, content: modalContent(box), env: env, lines: lines, footer: modal.Footer(env)}
+		return modalLayout{box: box, content: modalContent(box), env: env, lines: lines, footer: modal.Footer(env), status: m.modalStatus(modal, env.Width)}
 	}
 	return modalLayout{
 		box: box, content: modalContent(box), env: env, lines: lines,
-		footer: modal.Footer(env),
+		footer: modal.Footer(env), status: status,
 	}
+}
+
+// modalStatus is the compact line a dialog shows when the terminal is too
+// small for its box. Dialogs with a pending/safety status (permissions) can
+// implement StatusLine; everything else falls back to title plus the escape
+// key that closes it, so no dialog ever owns keys with nothing on screen.
+func (m *Model) modalStatus(modal overlay.Modal, width int) string {
+	if status, ok := modal.(interface{ StatusLine(int) string }); ok {
+		if line := strings.TrimSpace(status.StatusLine(width)); line != "" {
+			return line
+		}
+	}
+	return oneLine(modal.Title()) + "  esc close"
 }
 
 // modalContent is the padded inner area of a box.
@@ -213,36 +228,79 @@ func (m *Model) drawModal(area Layout, modal overlay.Modal) (ui.Layer, *tea.Curs
 	return ui.Layer{Area: layout.box, View: ui.Lines(lines)}, cursor
 }
 
-// boxLines draws border, title, padding and footer hints.
+// boxLines draws border, title, padding and footer hints. Below two rows or
+// two columns there is no box to draw, so it returns one compact status line
+// instead of an invisible layer that would still consume every key.
 func (m *Model) boxLines(layout modalLayout, title, footer string) []string {
 	box, content, rule := layout.box, layout.content, m.theme.Rule
-	if box.Dx() < 2 || box.Dy() < 2 {
+	if box.Dx() <= 0 || box.Dy() <= 0 {
 		return nil
 	}
+	if box.Dx() < 2 || box.Dy() < 2 {
+		status := layout.status
+		if status == "" {
+			status = oneLine(title) + "  esc close"
+		}
+		style := m.theme.Muted
+		if strings.HasPrefix(status, "permission") || strings.HasPrefix(status, "pending") {
+			style = m.theme.Warning
+		}
+		return []string{m.tinyLine(style.Render(status), box.Dx())}
+	}
 	inner := box.Dx() - 2
+	ascii := m.display.ScreenReader
+	leftCorner, rightCorner := "╭", "╮"
+	bottomLeft, bottomRight, vertical := "╰", "╯", "│"
+	if ascii {
+		leftCorner, rightCorner, bottomLeft, bottomRight, vertical = "+", "+", "+", "+", "|"
+	}
 	lines := make([]string, 0, box.Dy())
-	lines = append(lines, rule.Render("╭")+m.borderLabel(title, inner, m.theme.Muted)+rule.Render("╮"))
+	lines = append(lines, rule.Render(leftCorner)+m.borderLabel(title, inner, m.theme.Muted, ascii)+rule.Render(rightCorner))
 	for y := range content.Dy() {
 		text := ""
 		if y < len(layout.lines) {
 			text = layout.lines[y]
 		}
-		lines = append(lines, rule.Render("│")+" "+fitWidth(text, content.Dx())+" "+rule.Render("│"))
+		lines = append(lines, rule.Render(vertical)+" "+fitWidth(text, content.Dx())+" "+rule.Render(vertical))
 	}
-	lines = append(lines, rule.Render("╰")+m.borderLabel(footer, inner, m.theme.Faint)+rule.Render("╯"))
+	if footer == "" {
+		footer = "esc close"
+	}
+	lines = append(lines, rule.Render(bottomLeft)+m.borderLabel(footer, inner, m.theme.Faint, ascii)+rule.Render(bottomRight))
 	return lines
 }
 
+// tinyLine fits a status line into a one-row surface. Very narrow terminals
+// keep the first characters rather than an ellipsis-only row, which would look
+// like an empty dialog.
+func (m *Model) tinyLine(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if width <= 3 {
+		plain := []rune(xansi.Strip(oneLine(text)))
+		if len(plain) > width {
+			plain = plain[:width]
+		}
+		return string(plain) + strings.Repeat(" ", max(width-len(plain), 0))
+	}
+	return fitWidth(text, width)
+}
+
 // borderLabel draws "─ label ────┘" chrome content of exactly width cells.
-func (m *Model) borderLabel(label string, width int, style lipgloss.Style) string {
+func (m *Model) borderLabel(label string, width int, style lipgloss.Style, ascii bool) string {
 	rule := m.theme.Rule.Render
 	label = oneLine(label)
+	fill, gap := "─", "─"
+	if ascii {
+		fill, gap = "-", "-"
+	}
 	if label == "" || width < 6 {
-		return rule(strings.Repeat("─", max(width, 0)))
+		return rule(strings.Repeat(fill, max(width, 0)))
 	}
 	label = xansi.Truncate(label, width-4, "…")
-	gap := width - 4 - xansi.StringWidth(label)
-	return rule("─ ") + style.Render(label) + rule(" "+strings.Repeat("─", max(gap, 0))+"─")
+	space := width - 4 - xansi.StringWidth(label)
+	return rule(fill+" ") + style.Render(label) + rule(" "+strings.Repeat(gap, max(space, 0))+gap)
 }
 
 // fitWidth truncates and pads text to exactly width cells.
@@ -304,6 +362,8 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 				scroller.Scroll(-modalWheelLines)
 			case tea.MouseWheelDown:
 				scroller.Scroll(modalWheelLines)
+			default:
+				// Other wheel buttons are not part of the modal contract.
 			}
 		}
 		return cmd, true

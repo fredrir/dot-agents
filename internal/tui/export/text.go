@@ -14,13 +14,10 @@ import (
 // writes every section through this one buffer.
 type textBuf struct{ b []byte }
 
-func (t *textBuf) Reset()                 { t.b = t.b[:0] }
-func (t *textBuf) Bytes() []byte          { return t.b }
-func (t *textBuf) WriteByte(c byte) error { t.b = append(t.b, c); return nil }
-func (t *textBuf) WriteString(s string) (int, error) {
-	t.b = append(t.b, s...)
-	return len(s), nil
-}
+func (t *textBuf) Reset()             { t.b = t.b[:0] }
+func (t *textBuf) Bytes() []byte      { return t.b }
+func (t *textBuf) addByte(c byte)     { t.b = append(t.b, c) }
+func (t *textBuf) addString(s string) { t.b = append(t.b, s...) }
 
 // renderText serialises blocks as human-readable plain text.
 //
@@ -39,9 +36,9 @@ func renderText(blocks []transcript.Block, e env) string {
 	if underline := strings.Repeat("=", min(xansi.StringWidth(title), width)); underline != "" {
 		title += "\n" + underline
 	}
-	scratch.WriteString(title)
+	scratch.addString(title)
 	if cwd := oneLine(e.opts.Cwd); cwd != "" {
-		scratch.WriteByte('\n')
+		scratch.addByte('\n')
 		writeTextLines(&scratch, "cwd: "+cwd, width, true)
 	}
 	j.addBytes(scratch.Bytes())
@@ -130,7 +127,7 @@ func writeTextBlock(out *textBuf, block transcript.Block, e env, width int) {
 }
 
 func writeTextUser(out *textBuf, b *transcript.User, width int) {
-	out.WriteString("You\n")
+	out.addString("You\n")
 	if text := strings.Trim(clean(b.Text), "\n"); strings.TrimSpace(text) != "" {
 		writeTextLines(out, text, width, true)
 	}
@@ -171,8 +168,8 @@ func writeTextThinking(out *textBuf, b *transcript.Thinking, width int) {
 }
 
 // writeTextTool writes a single plain header line followed by the complete
-// tool output, verbatim. The viewport preview ("... N more lines · ctrl+x
-// open · click to expand") is deliberately not used: its lines would duplicate
+// tool output, verbatim. The viewport preview ("... N more lines, ctrl+x
+// open, click to expand") is deliberately not used: its lines would duplicate
 // the output and it is meaningless in a file.
 func writeTextTool(out *textBuf, b *transcript.Tool, width int) {
 	writeTextLine(out, textToolHeader(b), width, true)
@@ -282,12 +279,12 @@ func cutLine(s string) (line, rest string, more bool) {
 func writeTextLine(out *textBuf, line string, width int, wordWrap bool) {
 	line = strings.TrimRight(line, " ")
 	if line == "" {
-		out.WriteByte('\n')
+		out.addByte('\n')
 		return
 	}
 	if cellWidth(line) <= width {
-		out.WriteString(line)
-		out.WriteByte('\n')
+		out.addString(line)
+		out.addByte('\n')
 		return
 	}
 	if wordWrap {
@@ -313,7 +310,7 @@ func writeWordWrapped(out *textBuf, line string, width int) {
 		prefix = lead
 	}
 	rest := line[start:]
-	out.WriteString(lead)
+	out.addString(lead)
 	col := start
 	first := true
 	for rest != "" {
@@ -331,19 +328,19 @@ func writeWordWrapped(out *textBuf, line string, width int) {
 		}
 		if !first {
 			if col+1+cellWidth(word) <= width {
-				out.WriteByte(' ')
+				out.addByte(' ')
 				col++
 			} else {
-				out.WriteByte('\n')
-				out.WriteString(prefix)
+				out.addByte('\n')
+				out.addString(prefix)
 				col = cont
 			}
 		}
 		for word != "" {
 			room := width - col
 			if room < 1 {
-				out.WriteByte('\n')
-				out.WriteString(prefix)
+				out.addByte('\n')
+				out.addString(prefix)
 				col = cont
 				room = width - col
 			}
@@ -351,18 +348,18 @@ func writeWordWrapped(out *textBuf, line string, width int) {
 			if head == "" {
 				head, tail = firstCluster(word)
 			}
-			out.WriteString(head)
+			out.addString(head)
 			col += cellWidth(head)
 			word = tail
 			if word != "" {
-				out.WriteByte('\n')
-				out.WriteString(prefix)
+				out.addByte('\n')
+				out.addString(prefix)
 				col = cont
 			}
 		}
 		first = false
 	}
-	out.WriteByte('\n')
+	out.addByte('\n')
 }
 
 // writeHardWrapped cuts one long line at exactly width cells and repeats its
@@ -375,13 +372,13 @@ func writeHardWrapped(out *textBuf, line string, width int) {
 	}
 	prefix := line[:lead]
 	rest := line[lead:]
-	out.WriteString(prefix)
+	out.addString(prefix)
 	col := lead
 	for rest != "" {
 		room := width - col
 		if room < 1 {
-			out.WriteByte('\n')
-			out.WriteString(prefix)
+			out.addByte('\n')
+			out.addString(prefix)
 			col = lead
 			room = width - col
 		}
@@ -389,15 +386,15 @@ func writeHardWrapped(out *textBuf, line string, width int) {
 		if head == "" {
 			head, tail = firstCluster(rest)
 		}
-		out.WriteString(head)
+		out.addString(head)
 		rest = tail
 		if rest != "" {
-			out.WriteByte('\n')
-			out.WriteString(prefix)
+			out.addByte('\n')
+			out.addString(prefix)
 			col = lead
 		}
 	}
-	out.WriteByte('\n')
+	out.addByte('\n')
 }
 
 // textIndent returns the continuation prefix for a wrapped prose line. Bullet

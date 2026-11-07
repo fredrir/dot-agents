@@ -304,7 +304,7 @@ func TestKernelStartBackfillsExistingConversation(t *testing.T) {
 	db, dir := openStoreWithConversation(t, "", "", storedMessage{
 		role: "user", body: userJSON(llm.OriginTyped, "## Existing opener\nwith more detail"),
 	})
-	_ = startKernel(t, db, dir)
+	startKernel(t, db, dir)
 	row, err := db.Q().GetTeam(context.Background(), team)
 	require.NoError(t, err)
 	require.Equal(t, "Existing opener", row.Name)
@@ -315,7 +315,7 @@ func TestKernelStartBackfillKeepsManualMetadata(t *testing.T) {
 	db, dir := openStoreWithConversation(t, "Manual title", "Manual preview", storedMessage{
 		role: "user", body: userJSON(llm.OriginTyped, "Existing opener"),
 	})
-	_ = startKernel(t, db, dir)
+	startKernel(t, db, dir)
 	row, err := db.Q().GetTeam(context.Background(), team)
 	require.NoError(t, err)
 	require.Equal(t, "Manual title", row.Name)
@@ -365,7 +365,7 @@ func openStoreWithConversation(t *testing.T, name, summary string, messages ...s
 	return db, dir
 }
 
-func startKernel(t *testing.T, db *store.Store, dir string) *kernel.Kernel {
+func startKernel(t *testing.T, db *store.Store, dir string) {
 	t.Helper()
 	k := kernel.New(kernel.Options{
 		Team: team, Cwd: dir, Socket: filepath.Join(dir, "k.sock"), Store: db, Layout: paths.Layout{Home: dir},
@@ -373,5 +373,4 @@ func startKernel(t *testing.T, db *store.Store, dir string) *kernel.Kernel {
 	})
 	require.NoError(t, k.Start(context.Background()))
 	t.Cleanup(func() { k.Shutdown(context.Background()) })
-	return k
 }

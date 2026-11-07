@@ -3,28 +3,28 @@
 
 
 
-        dot-agents  test  ● working
               ╭─ Settings ───────────────────────────────────────────────────────────╮
-        model │ Changes apply live and are saved immediately.                        │
-        provid│   Theme             dark                                             │
-        thinki│ › Reading width     terminal default                                 │
-        agent │   Compact display   off                                              │
-        catalo│   Reduced motion    on                                               │
-        cwd   │   Show thinking     off                                              │
-        config│   Show tools        off                                              │
-              │   Notifications     on                                               │
-        Contro│   Model setup…      change provider, models and key                  │
-           ent│   Keybindings…      edit, reset or disable keys                      │
-           ctr╰─ ↑/↓ rows · ←/→ change · enter edit · esc close ─────────────────────╯
-
-        Type a message below to begin.
-
-
-
+              │ Changes apply live and are saved immediately.                        │
+              │   Theme             dark                                             │
+              │ › Reading width     terminal default                                 │
+              │   Compact display   off                                              │
+              │   Reduced motion    on                                               │
+        dot-ag│   Show thinking     off                                              │
+        openin│   Show tools        off                                              │
+        esc ca│   Notifications     on                                               │
+              │   Mouse             on                                               │
+              │   Alternate screen  on                                               │
+              │   Screen reader     off                                              │
+              │   Model setup…      change provider, models and key                  │
+              │   Keybindings…      edit, reset or disable keys                      │
+              ╰─ ↑/↓ rows, ←/→ change, enter edit, esc close ────────────────────────╯
 
 
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+
+
+
+
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                                              notify on
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high

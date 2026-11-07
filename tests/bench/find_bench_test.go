@@ -11,8 +11,10 @@ const benchFindLongQuery = "needle-in-a-very-long-query-that-does-not-appear-oft
 
 // benchFindLines produces 10k lines; every third is ANSI styled, every seventh
 // contains the short needle, and every eleventh contains the long query.
-func benchFindLines(n int) []string {
-	lines := make([]string, n)
+const benchFindLineCount = 10_000
+
+func benchFindLines() []string {
+	lines := make([]string, benchFindLineCount)
 	for i := range lines {
 		line := fmt.Sprintf("line %05d: the quick brown fox jumps over the lazy dog", i)
 		if i%7 == 0 {
@@ -41,21 +43,21 @@ func benchFindSearch(b *testing.B, lines []string, query string) {
 }
 
 func BenchmarkFindSearch10k(b *testing.B) {
-	benchFindSearch(b, benchFindLines(10_000), "needle")
+	benchFindSearch(b, benchFindLines(), "needle")
 }
 
 func BenchmarkFindSearch10kLongQuery(b *testing.B) {
-	benchFindSearch(b, benchFindLines(10_000), benchFindLongQuery)
+	benchFindSearch(b, benchFindLines(), benchFindLongQuery)
 }
 
 func BenchmarkFindSearch10kNoMatch(b *testing.B) {
-	benchFindSearch(b, benchFindLines(10_000), "zzzz-not-present-anywhere")
+	benchFindSearch(b, benchFindLines(), "zzzz-not-present-anywhere")
 }
 
 // BenchmarkFindSearchAndHighlight searches 10k lines and splices highlight ANSI
 // into every matched line, as the output viewer does for visible matches.
 func BenchmarkFindSearchAndHighlight10k(b *testing.B) {
-	lines := benchFindLines(10_000)
+	lines := benchFindLines()
 	state := find.State{Query: find.Query{Text: "needle"}}
 	style := benchTheme().Selected
 	b.ReportAllocs()
@@ -75,7 +77,7 @@ func BenchmarkFindSearchAndHighlight10k(b *testing.B) {
 // BenchmarkFindNext steps through a large match set and reads the current match,
 // the path used by n/N navigation.
 func BenchmarkFindNext(b *testing.B) {
-	lines := benchFindLines(10_000)
+	lines := benchFindLines()
 	state := find.State{Query: find.Query{Text: "the"}}
 	state.Search(lines)
 	b.ReportAllocs()
@@ -93,7 +95,7 @@ func BenchmarkFindNext(b *testing.B) {
 // BenchmarkFindSpans measures the per-line span lookup used by every rendered
 // output-viewer row.
 func BenchmarkFindSpans(b *testing.B) {
-	lines := benchFindLines(10_000)
+	lines := benchFindLines()
 	state := find.State{Query: find.Query{Text: "needle"}}
 	state.Search(lines)
 	b.ReportAllocs()

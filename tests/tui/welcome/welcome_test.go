@@ -3,6 +3,7 @@ package welcome_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,7 +19,24 @@ func view(st welcome.Status, width, height int, controls []welcome.Control) []st
 }
 
 func joined(lines []string) string {
-	return strings.Join(lines, "\n")
+	return xansi.Strip(strings.Join(lines, "\n"))
+}
+
+// nonblank drops the padding rows so the block's copy can be compared without
+// depending on where it was centered.
+func nonblank(lines []string) []string {
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(xansi.Strip(line)) != "" {
+			kept = append(kept, xansi.Strip(line))
+		}
+	}
+	return kept
+}
+
+func requireAtMostThree(t *testing.T, lines []string) {
+	t.Helper()
+	require.LessOrEqual(t, len(nonblank(lines)), 3, "the welcome screen is at most three lines: %q", nonblank(lines))
 }
 
 func userPath(t *testing.T, parts ...string) string {
@@ -28,151 +46,215 @@ func userPath(t *testing.T, parts ...string) string {
 	return filepath.Join(append([]string{home}, parts...)...)
 }
 
-func TestDefaultControlsCoverTheEssentials(t *testing.T) {
+func unconfigured() welcome.Status {
+	return welcome.Status{
+		Version:    "v0.1.0",
+		Cwd:        "",
+		ConfigPath: "/home/someone/.config/dot-agents/settings.json",
+		Problem:    "settings.json: providers: at least one required",
+		Configured: false,
+	}
+}
+
+func configured() welcome.Status {
+	return welcome.Status{
+		Version:    "v0.1.0",
+		Model:      "openai/gpt-5",
+		Provider:   "openai",
+		Thinking:   "high",
+		Session:    "0123456789abcdef",
+		Agent:      "lead",
+		Cwd:        "",
+		ConfigPath: "/home/someone/.config/dot-agents/settings.json",
+		Configured: true,
+		Providers:  2,
+		Models:     7,
+		Mode:       "smart",
+		ModeHint:   "auto inside the workspace; asks at the boundary",
+		ModeKeys:   "alt+m",
+	}
+}
+
+func TestDefaultControlsCoverTheActionRow(t *testing.T) {
 	controls := welcome.DefaultControls()
-	require.Len(t, controls, 6)
+	require.Len(t, controls, 4)
 
 	got := make(map[string]string, len(controls))
 	for _, control := range controls {
 		got[control.Label] = control.Keys
 	}
 	require.Equal(t, "enter", got["send"])
-	require.Equal(t, "/", got["commands"])
-	require.Equal(t, "?", got["help"])
-	require.Equal(t, "ctrl+f", got["search"])
-	require.Equal(t, "ctrl+g", got["agents"])
 	require.Equal(t, "ctrl+,", got["preferences"])
+	require.Equal(t, "?", got["help"])
+	require.Equal(t, "esc", got["cancel"])
 }
 
-func TestMissingConfigExplainsWhatToFix(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "settings.json")
-	problem := "settings.json: providers: at least one required"
-	st := welcome.Status{
-		Version:    "v0.1.0",
-		Cwd:        userPath(t, "projects", "dot-agents"),
-		ConfigPath: configPath,
-		Problem:    problem,
-		Configured: false,
-		Provider:   "",
-		Model:      "",
-		Thinking:   "",
-		Session:    "",
-		Agent:      "",
-		Providers:  0,
-		Models:     0,
-		Warnings:   nil,
-	}
+func TestUnconfiguredIsThreeLines(t *testing.T) {
+	st := unconfigured()
+	st.Cwd = userPath(t, "projects", "dot-agents")
 
-	lines := view(st, 100, 30, welcome.DefaultControls())
-	require.Len(t, lines, 30)
+	lines := view(st, 80, 24, welcome.DefaultControls())
+	require.Len(t, lines, 24)
+	require.Equal(t, []string{
+		"dot-agents v0.1.0",
+		"No model configured",
+		"ctrl+, set up a model   ? help",
+	}, nonblank(lines))
+
 	text := joined(lines)
-
-	require.Contains(t, text, "dot-agents")
-	require.Contains(t, text, "v0.1.0")
-	require.Contains(t, text, "No model configured")
-	require.Contains(t, text, configPath)
-	require.Contains(t, text, problem)
-	require.Contains(t, text, "ctrl+,")
-	require.Contains(t, text, "/setup")
-	require.NotContains(t, text, "dot-agents setup", "first-run guidance must only name real controls")
-	require.Contains(t, text, `"providers"`)
-	require.Contains(t, text, "openai-completions")
-	require.Contains(t, text, "~/projects/dot-agents")
-	require.Contains(t, text, "Controls")
-	for _, control := range welcome.DefaultControls() {
-		require.Contains(t, text, control.Keys)
-		require.Contains(t, text, control.Label)
-	}
+	require.NotContains(t, text, "settings.json")
+	require.NotContains(t, text, "providers")
+	require.NotContains(t, text, "problem")
+	require.NotContains(t, text, "cwd")
+	require.NotContains(t, text, "Controls")
+	require.NotContains(t, text, "To fix")
+	require.NotContains(t, text, "dot-agents setup")
 }
 
-func TestMissingConfigWithoutAProblemStillSaysWhatIsMissing(t *testing.T) {
-	text := joined(view(welcome.Status{ConfigPath: "/tmp/settings.json"}, 100, 24, nil))
-	require.Contains(t, text, "No model configured")
-	require.Contains(t, text, "no provider or model is configured")
-}
+func TestConfiguredIsThreeLines(t *testing.T) {
+	st := configured()
+	st.Cwd = userPath(t, "projects", "dot-agents")
 
-func TestConfiguredShowsTheSessionSummary(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "settings.json")
-	st := welcome.Status{
-		Version:    "v0.1.0",
-		Model:      "openai/gpt-5",
-		Provider:   "openai",
-		Thinking:   "high",
-		Session:    "0123456789abcdef",
-		Agent:      "lead",
-		Cwd:        userPath(t, "projects", "dot-agents"),
-		ConfigPath: configPath,
-		Configured: true,
-		Providers:  2,
-		Models:     7,
-		Warnings:   []string{"model catalog is stale", "thinking level is unsupported"},
-		Problem:    "could not start a session: model unavailable",
-		Working:    true,
-	}
+	lines := view(st, 80, 24, welcome.DefaultControls())
+	require.Len(t, lines, 24)
+	require.Equal(t, []string{
+		"dot-agents v0.1.0",
+		"openai/gpt-5 high, ~/projects/dot-agents",
+		"enter send   ? help",
+	}, nonblank(lines))
+	requireAtMostThree(t, lines)
 
-	lines := view(st, 100, 30, welcome.DefaultControls())
-	require.Len(t, lines, 30)
+	// Only the current state stays on the empty screen; catalog, mode,
+	// session and config facts belong to help and settings.
 	text := joined(lines)
-
-	require.NotContains(t, text, "No model configured")
-	require.Contains(t, text, "dot-agents")
-	require.Contains(t, text, "v0.1.0")
-	require.Contains(t, text, "● working")
-	require.Contains(t, text, "openai/gpt-5")
-	require.Contains(t, text, "openai")
-	require.Contains(t, text, "high")
-	require.Contains(t, text, "01234567")
-	require.NotContains(t, text, "0123456789abcdef")
-	require.Contains(t, text, "lead")
-	require.Contains(t, text, "2 providers")
-	require.Contains(t, text, "7 models")
-	require.Contains(t, text, "~/projects/dot-agents")
-	require.Contains(t, text, configPath)
-	require.Contains(t, text, "model catalog is stale")
-	require.Contains(t, text, "thinking level is unsupported")
-	require.Contains(t, text, "could not start a session: model unavailable")
-	require.Contains(t, text, "Controls")
+	for _, gone := range []string{
+		"provider", "catalog", "session", "mode", "modes",
+		"config", "Controls", "working", "Type a message",
+	} {
+		require.NotContains(t, text, gone, "welcome must not repeat %q", gone)
+	}
 }
 
-func TestNarrowWidthsTruncateSafely(t *testing.T) {
-	st := welcome.Status{
-		Version:    "v0.1.0",
-		Model:      "openai/gpt-5",
-		Provider:   "openai",
-		Thinking:   "high",
-		Session:    "0123456789abcdef",
-		Agent:      "lead",
-		Cwd:        userPath(t, "projects", "dot-agents"),
-		ConfigPath: "/tmp/settings.json",
-		Configured: true,
-		Providers:  2,
-		Models:     7,
-	}
-	missing := welcome.Status{
-		ConfigPath: "/tmp/settings.json",
-		Problem:    "providers: at least one required",
-		Cwd:        userPath(t, "projects", "dot-agents"),
-	}
+func TestWorkingIsThreeLines(t *testing.T) {
+	st := configured()
+	st.Working = true
+	st.Cwd = userPath(t, "projects", "dot-agents")
 
-	for _, width := range []int{1, 2, 5, 8, 12, 20, 32, 48} {
-		for _, status := range []welcome.Status{st, missing} {
-			lines := view(status, width, 24, welcome.DefaultControls())
-			require.Len(t, lines, 24, "width %d", width)
-			for i, line := range lines {
-				require.LessOrEqual(t, xansi.StringWidth(line), width, "width %d line %d: %q", width, i, line)
-				require.NotContains(t, line, "\n")
+	lines := view(st, 80, 24, welcome.DefaultControls())
+	require.Len(t, lines, 24)
+	require.Equal(t, []string{
+		"dot-agents v0.1.0",
+		"opening session",
+		"esc cancel   ? help",
+	}, nonblank(lines))
+	require.NotContains(t, joined(lines), "openai/gpt-5")
+}
+
+func TestConfigErrorStaysActionable(t *testing.T) {
+	st := unconfigured()
+	st.ConfigPath = "/home/someone/.config/dot-agents/init.lua"
+	st.Problem = "init.lua:1: '}' expected"
+
+	lines := view(st, 80, 24, welcome.DefaultControls())
+	require.Equal(t, []string{
+		"dot-agents v0.1.0",
+		"No model configured",
+		"ctrl+, set up a model   ? help",
+	}, nonblank(lines))
+	require.NotContains(t, joined(lines), "'}' expected", "the error itself belongs to the issue banner")
+}
+
+func TestModelRowJoinsSparseFacts(t *testing.T) {
+	cases := []struct {
+		name string
+		st   welcome.Status
+		want string
+	}{
+		{"model only", welcome.Status{Model: "GPT", Cwd: "~/p"}, "GPT, ~/p"},
+		{"model and thinking", welcome.Status{Model: "GPT", Thinking: "high", Cwd: "~/p"}, "GPT high, ~/p"},
+		{"thinking only", welcome.Status{Thinking: "high", Cwd: "~/p"}, "high, ~/p"},
+		{"cwd only", welcome.Status{Cwd: "~/p"}, "~/p"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			st := test.st
+			st.Configured = true
+			lines := view(st, 80, 24, nil)
+			require.Contains(t, nonblank(lines), test.want)
+			requireAtMostThree(t, lines)
+		})
+	}
+}
+
+func TestActionIsVisibleAtEveryKeySize(t *testing.T) {
+	statuses := []struct {
+		name   string
+		st     welcome.Status
+		action string
+	}{
+		{"unconfigured", unconfigured(), "ctrl+,"},
+		{"configured", configured(), "enter"},
+		{"working", func() welcome.Status { st := configured(); st.Working = true; return st }(), "esc"},
+	}
+	sizes := []struct{ width, height int }{{80, 24}, {40, 12}, {24, 8}}
+
+	for _, status := range statuses {
+		for _, size := range sizes {
+			t.Run(status.name+"/"+strconv.Itoa(size.width)+"x"+strconv.Itoa(size.height), func(t *testing.T) {
+				lines := view(status.st, size.width, size.height, welcome.DefaultControls())
+				require.Len(t, lines, size.height)
+				requireAtMostThree(t, lines)
+				text := joined(lines)
+				require.Contains(t, text, status.action, "the primary action must survive a short terminal")
+				for i, line := range lines {
+					require.LessOrEqual(t, xansi.StringWidth(line), size.width, "line %d: %q", i, line)
+				}
+				if size.width >= 40 {
+					require.Contains(t, text, "? help")
+				}
+			})
+		}
+	}
+}
+
+func TestUnconfiguredNarrowActionKeepsTheKey(t *testing.T) {
+	lines := nonblank(view(unconfigured(), 20, 8, nil))
+	require.Equal(t, []string{
+		"dot-agents v0.1.0",
+		"No model configured",
+		"ctrl+, set up",
+	}, lines, "the setup key and its verb survive without an ellipsis")
+
+	lines = nonblank(view(unconfigured(), 12, 8, nil))
+	require.Equal(t, "ctrl+,", lines[len(lines)-1], "the key is the last thing to go")
+}
+
+func TestAtMostThreeLinesAtEverySize(t *testing.T) {
+	statuses := make([]welcome.Status, 0, 3)
+	statuses = append(statuses, unconfigured(), configured())
+	working := configured()
+	working.Working = true
+	statuses = append(statuses, working)
+
+	for _, width := range []int{1, 2, 5, 8, 12, 20, 24, 32, 40, 48, 80, 100, 200} {
+		for _, height := range []int{1, 2, 3, 4, 5, 6, 8, 12, 24, 30, 60} {
+			for _, st := range statuses {
+				lines := view(st, width, height, welcome.DefaultControls())
+				require.Len(t, lines, height, "%dx%d", width, height)
+				requireAtMostThree(t, lines)
+				for i, line := range lines {
+					require.LessOrEqual(t, xansi.StringWidth(line), width, "%dx%d line %d: %q", width, height, i, line)
+					require.NotContains(t, line, "\n")
+					require.NotContains(t, line, string(rune(0x00b7)), "the welcome screen does not use middle dots")
+				}
 			}
 		}
 	}
 }
 
-func TestSmallHeightsKeepTheTopSummary(t *testing.T) {
-	st := welcome.Status{
-		ConfigPath: "/home/someone/.config/dot-agents/settings.json",
-		Cwd:        "/home/someone/projects/dot-agents",
-		Problem:    "providers: at least one required",
-	}
-	for _, height := range []int{1, 2, 3, 4, 5, 6, 8} {
+func TestSmallHeightsKeepTheTopLines(t *testing.T) {
+	st := unconfigured()
+	for height := 1; height <= 5; height++ {
 		lines := view(st, 80, height, welcome.DefaultControls())
 		require.Len(t, lines, height, "height %d", height)
 		text := joined(lines)
@@ -180,17 +262,14 @@ func TestSmallHeightsKeepTheTopSummary(t *testing.T) {
 		if height >= 2 {
 			require.Contains(t, text, "No model configured", "height %d", height)
 		}
+		if height >= 3 {
+			require.Contains(t, text, "ctrl+, set up a model", "height %d", height)
+		}
 	}
 }
 
 func TestContentIsVerticallyCenteredWhenThereIsRoom(t *testing.T) {
-	st := welcome.Status{
-		Model:      "openai/gpt-5",
-		Provider:   "openai",
-		Cwd:        "/tmp/project",
-		Configured: true,
-	}
-	lines := view(st, 80, 30, welcome.DefaultControls())
+	lines := view(configured(), 80, 30, welcome.DefaultControls())
 	first, last := -1, -1
 	for i, line := range lines {
 		if xansi.StringWidth(line) > 0 {
@@ -205,57 +284,44 @@ func TestContentIsVerticallyCenteredWhenThereIsRoom(t *testing.T) {
 	require.InDelta(t, first, len(lines)-1-last, 1)
 }
 
-func TestControlsCanBeFiltered(t *testing.T) {
-	st := welcome.Status{Model: "openai/gpt-5", Provider: "openai", Configured: true}
-	text := joined(view(st, 100, 24, []welcome.Control{{Keys: "ctrl+x", Label: "only action"}}))
-	require.Contains(t, text, "Controls")
-	require.Contains(t, text, "ctrl+x")
-	require.Contains(t, text, "only action")
-	require.NotContains(t, text, "preferences")
+func TestLiveKeyHintsAreShown(t *testing.T) {
+	controls := []welcome.Control{
+		{Keys: "ctrl+enter", Label: "send"},
+		{Keys: "ctrl+p", Label: "preferences"},
+		{Keys: "f1", Label: "help"},
+		{Keys: "alt+x", Label: "cancel"},
+	}
 
-	without := joined(view(st, 100, 24, nil))
-	require.NotContains(t, without, "Controls")
-	require.NotContains(t, without, "preferences")
+	configuredLines := view(configured(), 80, 24, controls)
+	require.Contains(t, joined(configuredLines), "ctrl+enter send   f1 help")
+
+	working := configured()
+	working.Working = true
+	require.Contains(t, joined(view(working, 80, 24, controls)), "alt+x cancel   f1 help")
+
+	require.Contains(t, joined(view(unconfigured(), 80, 24, controls)), "ctrl+p set up a model   f1 help")
+
+	// Missing controls fall back to the documented defaults instead of
+	// dropping the primary action.
+	require.Contains(t, joined(view(configured(), 80, 24, nil)), "enter send   ? help")
 }
 
-func TestFirstRunGuidanceNamesRealSetupControls(t *testing.T) {
-	st := welcome.Status{
-		ConfigPath: "/tmp/settings.json",
-		Problem:    "no provider or model is configured",
-	}
-	text := joined(view(st, 100, 30, welcome.DefaultControls()))
-	require.Contains(t, text, "ctrl+,")
-	require.Contains(t, text, "/setup")
-	require.Contains(t, text, st.ConfigPath)
-	require.NotContains(t, text, "dot-agents setup")
+func TestNarrowWidthsTruncateSafely(t *testing.T) {
+	working := configured()
+	working.Working = true
+	statuses := []welcome.Status{configured(), unconfigured(), working}
 
-	for _, width := range []int{20, 32, 48, 72} {
-		text := joined(view(st, width, 24, welcome.DefaultControls()))
-		require.NotContains(t, text, "dot-agents setup", "width %d", width)
+	for _, width := range []int{1, 2, 5, 8, 12, 20, 32, 48} {
+		for _, status := range statuses {
+			lines := view(status, width, 24, welcome.DefaultControls())
+			require.Len(t, lines, 24, "width %d", width)
+			requireAtMostThree(t, lines)
+			for i, line := range lines {
+				require.LessOrEqual(t, xansi.StringWidth(line), width, "width %d line %d: %q", width, i, line)
+				require.NotContains(t, line, "\n")
+			}
+		}
 	}
-}
-
-func TestTinyHeightKeepsControlsOrHint(t *testing.T) {
-	st := welcome.Status{
-		ConfigPath: "/tmp/settings.json",
-		Problem:    "providers: at least one required",
-	}
-	lines := view(st, 40, 12, welcome.DefaultControls())
-	require.Len(t, lines, 12)
-	text := joined(lines)
-
-	require.Contains(t, text, "No model configured")
-	require.Contains(t, text, "/setup", "first-run guidance survives a short screen")
-	require.Contains(t, text, st.ConfigPath)
-	// The layout must not spend its last rows on blank centering while every
-	// control and the final hint were dropped.
-	require.Contains(t, text, "Once configured", "the final hint is kept")
-	require.Contains(t, text, "send", "at least one control row is kept")
-
-	for i, line := range lines {
-		require.LessOrEqual(t, xansi.StringWidth(line), 40, "line %d", i)
-	}
-	require.NotEqual(t, "", strings.TrimSpace(lines[0]), "the first row is used")
 }
 
 func TestRenderRejectsAnEmptyArea(t *testing.T) {

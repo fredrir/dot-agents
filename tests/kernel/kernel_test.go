@@ -28,12 +28,13 @@ const (
 )
 
 type harness struct {
-	t      *testing.T
-	dir    string
-	db     *store.Store
-	fake   *fakes.Runtime
-	kernel *kernel.Kernel
-	root   kernel.Caller
+	t          *testing.T
+	dir        string
+	db         *store.Store
+	fake       *fakes.Runtime
+	kernel     *kernel.Kernel
+	root       kernel.Caller
+	rootAttach kernel.AttachResult
 }
 
 func newHarness(t *testing.T) *harness {
@@ -64,6 +65,7 @@ func (h *harness) boot() {
 	require.NoError(h.t, err)
 	require.Empty(h.t, attached.Warnings)
 	h.root = attached.Caller
+	h.rootAttach = attached
 	h.t.Cleanup(func() { h.kernel.Shutdown(context.Background()) })
 }
 
@@ -122,26 +124,34 @@ func TestSpawnSendsIdentityPromptAndInheritsRoute(t *testing.T) {
 	require.True(t, strings.HasPrefix(process.Spec.Prompt, `You are a subagent delegated by agent "lead".`))
 	require.Contains(t, process.Spec.Prompt, "Investigate X")
 	require.Contains(t, process.Spec.Prompt, "Your final answer is delivered automatically")
-	require.Contains(t, process.Spec.Prompt, "remaining levels 0")
+	require.NotContains(t, process.Spec.Prompt, "remaining levels 0")
 	require.Equal(t, "ntnu/model", process.Spec.Model)
 	require.Equal(t, "max", process.Spec.Thinking)
 	require.Equal(t, "/bridge/index.ts", process.Spec.BridgeEntry)
 	require.True(t, process.Spec.ForwardDialogs)
-	require.Equal(t, kernel.ModeNormal, process.Spec.Mode)
+	require.Equal(t, kernel.ModeSmart, process.Spec.Mode, "smart is the team and child default")
 	require.Equal(t, process.Env(kernel.EnvAgent), process.Spec.SessionID)
 }
 
 func TestSpawnInheritsTeamMode(t *testing.T) {
 	h := newHarness(t)
+	require.Equal(t, kernel.ModeSmart, h.kernel.Mode(), "the kernel defaults to smart")
 	require.NoError(t, h.kernel.SetMode(kernel.ModeAuto))
 	process := h.spawn("scout")
 	require.Equal(t, kernel.ModeAuto, process.Spec.Mode, "a child starts in the team's current mode")
+
+	require.NoError(t, h.kernel.SetMode(kernel.ModeSmart))
+	require.Equal(t, kernel.ModeSmart, h.kernel.Mode())
+	require.Eventually(t, func() bool {
+		return len(process.Modes()) == 1 && process.Modes()[0] == kernel.ModeSmart
+	}, waitFor, tick)
+	require.Equal(t, kernel.ModeSmart, process.Mode())
 }
 
 func TestModeChangeReachesLiveChildren(t *testing.T) {
 	h := newHarness(t)
 	process := h.spawn("scout")
-	require.Equal(t, kernel.ModeNormal, process.Spec.Mode)
+	require.Equal(t, kernel.ModeSmart, process.Spec.Mode)
 
 	require.NoError(t, h.kernel.SetMode(kernel.ModePlan))
 	require.Eventually(t, func() bool {
@@ -157,7 +167,7 @@ func TestInvalidModeIsRejectedWithoutChangingTeam(t *testing.T) {
 	process := h.spawn("scout")
 
 	require.Error(t, h.kernel.SetMode("bogus"))
-	require.Equal(t, kernel.ModeNormal, h.kernel.Mode())
+	require.Equal(t, kernel.ModeSmart, h.kernel.Mode())
 	require.Empty(t, process.Modes())
 }
 

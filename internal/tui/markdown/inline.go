@@ -77,14 +77,18 @@ type inlineStyles struct {
 
 func newInlineStyles(t *theme.Theme) inlineStyles {
 	var s inlineStyles
-	p := t.Palette
+	// Inline code and links draw from the effective render palette, not the
+	// canonical one: under ANSI/ANSI256 the theme supplies indexed colors and
+	// under NO_COLOR the palette is empty and no foreground/background is set.
+	p := t.RenderPalette
+	colorEnabled := t.ColorEnabled()
 	for base := 0; base < int(baseStyleCount); base++ {
 		textStyle := t.Text
 		if baseStyle(base) == baseMuted {
 			textStyle = t.Muted
 		}
 		for flags := 0; flags < flagCombinations; flags++ {
-			s.styles[base][flags] = makeANSI(buildInlineStyle(p, textStyle, textFlags(flags)))
+			s.styles[base][flags] = makeANSI(buildInlineStyle(p, colorEnabled, textStyle, textFlags(flags)))
 		}
 	}
 	for i, headingStyle := range []lipgloss.Style{
@@ -105,9 +109,12 @@ func newInlineStyles(t *theme.Theme) inlineStyles {
 	return s
 }
 
-func buildInlineStyle(p theme.Palette, base lipgloss.Style, flags textFlags) lipgloss.Style {
+func buildInlineStyle(p theme.Palette, colorEnabled bool, base lipgloss.Style, flags textFlags) lipgloss.Style {
 	if flags&flagCode != 0 {
-		s := lipgloss.NewStyle().Foreground(lipgloss.Color(p.Inline))
+		s := lipgloss.NewStyle()
+		if colorEnabled {
+			s = s.Foreground(lipgloss.Color(p.Inline))
+		}
 		if flags&flagBold != 0 {
 			s = s.Bold(true)
 		}
@@ -127,7 +134,10 @@ func buildInlineStyle(p theme.Palette, base lipgloss.Style, flags textFlags) lip
 		s = s.Strikethrough(true)
 	}
 	if flags&flagLink != 0 {
-		s = s.Foreground(lipgloss.Color(p.Link)).Underline(true)
+		if colorEnabled {
+			s = s.Foreground(lipgloss.Color(p.Link))
+		}
+		s = s.Underline(true)
 	}
 	return s
 }

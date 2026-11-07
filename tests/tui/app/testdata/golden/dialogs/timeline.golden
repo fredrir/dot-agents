@@ -22,9 +22,9 @@
   │                                                                                              │
   │                                                                                              │
   │                                                                                              │
-  ╰─ tab filter · j/k scroll · pgup/pgdown page · home/end · esc close ──────────────────────────╯
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+  ╰─ tab filter, j/k scroll, pgup/pgdown page, home/end, esc close ──────────────────────────────╯
+
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                         # agent   notify on   # unread
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high                                                                     # agent   # unread

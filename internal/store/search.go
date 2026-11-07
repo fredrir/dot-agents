@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -31,6 +34,15 @@ const (
 	// MaxSessionSearchLimit caps SearchSessions page sizes.
 	MaxSessionSearchLimit = 200
 
+	// MaxRankedMatches bounds the ranking work for a single query. FTS5 has to
+	// score every match before it can order by bm25, so a query matching most
+	// of a large ledger would otherwise take hundreds of milliseconds. When a
+	// query matches more rows, only the newest MaxRankedMatches rows are
+	// ranked; total stays exact and SearchHit.Truncated is set. This keeps the
+	// interactive path under 50ms on a 100k-row ledger while preserving exact
+	// results for every query below the cap.
+	MaxRankedMatches = 10000
+
 	maxSearchTerms   = 32
 	maxSearchRunes   = 8192
 	snippetTokens    = 12
@@ -48,9 +60,11 @@ var (
 )
 
 // SearchHit is one matched transcript row. Rank is the 1-based position in the
-// full result set (offset included); Score is negated bm25, so larger is more
+// ranked result set (offset included); Score is negated bm25, so larger is more
 // relevant. Seq is the jump target inside SessionID. Snippet contains
-// SnippetOpen/SnippetClose around matched tokens.
+// SnippetOpen/SnippetClose around matched tokens. Truncated reports that the
+// query matched more than MaxRankedMatches rows, so only the newest
+// MaxRankedMatches were ranked.
 type SearchHit struct {
 	SessionID string
 	TeamID    string
@@ -62,10 +76,14 @@ type SearchHit struct {
 	Score     float64
 	CreatedAt int64
 	Rank      int
+	Truncated bool
 }
 
 // SearchQuery filters a transcript search. An empty Cwd, Session, Agent or Role
-// disables that filter; After is inclusive and zero means no time filter.
+// disables that filter; After is inclusive and zero means no time filter. Cwd
+// matches teams.cwd exactly. It is compiled into a cwd_key token inside the FTS
+// match, so project filtering happens before ranking instead of as a join over
+// every matched row.
 type SearchQuery struct {
 	Text    string
 	Cwd     string
@@ -79,7 +97,9 @@ type SearchQuery struct {
 
 // ConversationHit is one conversation that contains transcript matches. Hits
 // counts matching messages in the conversation, Snippet comes from the
-// best-ranked match, and BestSessionID/BestSeq are its jump target.
+// best-ranked match, and BestSessionID/BestSeq are its jump target. Truncated
+// reports that only the newest MaxRankedMatches matches were grouped, so Hits
+// is a count within that window rather than an all-time count.
 type ConversationHit struct {
 	SessionID     string // conversation (team) id
 	TeamID        string
@@ -91,6 +111,7 @@ type ConversationHit struct {
 	BestSessionID string
 	BestSeq       int64
 	Score         float64
+	Truncated     bool
 }
 
 // PlainSnippet removes highlight markers for plain-text display.
@@ -107,8 +128,10 @@ func PlainSnippet(snippet string) string {
 // the query shape or inject FTS syntax.
 //
 // Results are ordered by bm25 relevance, then newest first, then session/seq.
+// Queries that match more than MaxRankedMatches rows rank only the newest
+// MaxRankedMatches and set SearchHit.Truncated; total remains exact.
 func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]SearchHit, int, error) {
-	match, err := buildMatch(query.Text)
+	match, err := buildMatch(query.Text, query.Cwd)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -121,7 +144,7 @@ func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]Sea
 		// The builder escapes FTS metacharacters, so this is a last-resort path
 		// for an unfamiliar tokenizer or FTS build. Search the literal phrase
 		// instead of failing the caller.
-		if literal, literalErr := literalMatch(query.Text); literalErr == nil {
+		if literal, literalErr := literalMatch(query.Text, query.Cwd); literalErr == nil {
 			return s.searchTranscripts(ctx, literal, query, limit, offset)
 		}
 	}
@@ -129,58 +152,106 @@ func (s *Store) SearchTranscripts(ctx context.Context, query SearchQuery) ([]Sea
 }
 
 func (s *Store) searchTranscripts(ctx context.Context, match string, query SearchQuery, limit, offset int) ([]SearchHit, int, error) {
-	where, args := transcriptSearchWhere(match, query)
-	countSQL := `SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts
-		JOIN teams AS t ON t.id = transcript_fts.team_id
-		WHERE ` + where
-	var total int64
-	if err := s.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("search transcripts count: %w", err)
-	}
+	where, filterArgs := transcriptSearchWhere(match, query)
 
-	rowsSQL := `SELECT transcript_fts.session_id, transcript_fts.team_id,
-			transcript_fts.agent_id, transcript_fts.role, transcript_fts.origin,
-			CAST(transcript_fts.seq AS INTEGER), CAST(transcript_fts.created_at AS INTEGER),
-			snippet(transcript_fts, ` + fmt.Sprint(searchBodyColumn) + `, char(2), char(3), '` + SnippetEllipsis + `', ` + fmt.Sprint(snippetTokens) + `),
-			bm25(transcript_fts)
-		FROM transcript_fts
-		JOIN teams AS t ON t.id = transcript_fts.team_id
-		WHERE ` + where + `
-		ORDER BY bm25(transcript_fts), transcript_fts.created_at DESC,
-			transcript_fts.session_id, CAST(transcript_fts.seq AS INTEGER)
+	// The exact total and the ranked window are independent reads, so run the
+	// count concurrently. On a phrase query over a large ledger the count is
+	// several milliseconds of FTS5 position work and would otherwise add to the
+	// rank latency. A buffered channel means an early rank error cannot leak the
+	// goroutine.
+	countCh := make(chan error, 1)
+	var total int64
+	go func() {
+		countCh <- s.db.QueryRowContext(ctx,
+			`SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts WHERE `+where, filterArgs...).Scan(&total)
+	}()
+
+	// The recent CTE bounds ranking work and computes bm25 only for the newest
+	// MaxRankedMatches matches. Computing bm25 in the outer SELECT instead would
+	// score every match, because FTS5 cannot join a rowid set back into a MATCH
+	// scan cheaply. The snippet/page columns are fetched separately for the
+	// final page so snippet() does not run for the whole ranked window.
+	rankSQL := `WITH recent AS MATERIALIZED (
+			SELECT transcript_fts.rowid AS rowid,
+				bm25(transcript_fts) AS score,
+				CAST(transcript_fts.created_at AS INTEGER) AS created_at,
+				transcript_fts.session_id AS session_id,
+				CAST(transcript_fts.seq AS INTEGER) AS seq
+			FROM transcript_fts
+			WHERE ` + where + `
+			ORDER BY transcript_fts.rowid DESC
+			LIMIT ?
+		)
+		SELECT rowid, score FROM recent
+		ORDER BY score, created_at DESC, session_id, seq
 		LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
-	rows, err := s.db.QueryContext(ctx, rowsSQL, args...)
+	args := make([]any, 0, len(filterArgs)+3)
+	args = append(args, filterArgs...)
+	args = append(args, MaxRankedMatches, limit, offset)
+	rows, err := s.db.QueryContext(ctx, rankSQL, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search transcripts: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
-	hits := make([]SearchHit, 0, limit)
+	var rowids []int64
+	var scores []float64
 	for rows.Next() {
-		var hit SearchHit
+		var rowid int64
 		var score float64
-		if err := rows.Scan(&hit.SessionID, &hit.TeamID, &hit.AgentID, &hit.Role, &hit.Origin,
-			&hit.Seq, &hit.CreatedAt, &hit.Snippet, &score); err != nil {
+		if err := rows.Scan(&rowid, &score); err != nil {
 			return nil, 0, fmt.Errorf("search transcript row: %w", err)
 		}
-		hit.Score = -score
-		hit.Rank = offset + len(hits) + 1
-		hits = append(hits, hit)
+		rowids = append(rowids, rowid)
+		scores = append(scores, score)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("search transcripts rows: %w", err)
 	}
+
+	var pages map[int64]transcriptPage
+	if len(rowids) > 0 {
+		pages, err = s.transcriptPages(ctx, match, rowids)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := <-countCh; err != nil {
+		return nil, 0, fmt.Errorf("search transcripts count: %w", err)
+	}
+	truncated := total > MaxRankedMatches
+	hits := make([]SearchHit, 0, len(rowids))
+	for i, rowid := range rowids {
+		page, ok := pages[rowid]
+		if !ok {
+			// A rewind between the rank and page queries removed the row.
+			// Return the remaining hits rather than failing the search.
+			continue
+		}
+		hit := SearchHit{
+			SessionID: page.SessionID,
+			TeamID:    page.TeamID,
+			AgentID:   page.AgentID,
+			Role:      page.Role,
+			Origin:    page.Origin,
+			Seq:       page.Seq,
+			Snippet:   page.Snippet,
+			CreatedAt: page.CreatedAt,
+			Score:     -scores[i],
+			Rank:      offset + len(hits) + 1,
+			Truncated: truncated,
+		}
+		hits = append(hits, hit)
+	}
 	return hits, int(total), nil
 }
 
+// transcriptSearchWhere builds the non-text filters. Cwd is part of match: it
+// becomes an exact cwd_key token, so it narrows the FTS candidate set before
+// bm25 instead of joining teams after the match.
 func transcriptSearchWhere(match string, query SearchQuery) (string, []any) {
 	clauses := []string{"transcript_fts MATCH ?"}
 	args := []any{match}
-	if cwd := strings.TrimSpace(query.Cwd); cwd != "" {
-		clauses = append(clauses, "t.cwd = ?")
-		args = append(args, cwd)
-	}
 	if session := strings.TrimSpace(query.Session); session != "" {
 		clauses = append(clauses, "transcript_fts.session_id = ?")
 		args = append(args, session)
@@ -204,8 +275,12 @@ func transcriptSearchWhere(match string, query SearchQuery) (string, []any) {
 // limit conversations, best match first, with the number of matching messages
 // and a snippet/jump target from the best-ranked message. Text uses the same
 // syntax as SearchTranscripts.
+//
+// The same MaxRankedMatches window applies: when a query matches more rows,
+// only the newest MaxRankedMatches are grouped, so Hits is a windowed count and
+// Truncated is set on every returned conversation.
 func (s *Store) SearchSessions(ctx context.Context, text string, limit int) ([]ConversationHit, error) {
-	match, err := buildMatch(text)
+	match, err := buildMatch(text, "")
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +290,7 @@ func (s *Store) SearchSessions(ctx context.Context, text string, limit int) ([]C
 	}
 	hits, err := s.searchSessions(ctx, match, limit)
 	if err != nil && ftsSyntaxError(err) {
-		if literal, literalErr := literalMatch(text); literalErr == nil {
+		if literal, literalErr := literalMatch(text, ""); literalErr == nil {
 			return s.searchSessions(ctx, literal, limit)
 		}
 	}
@@ -223,53 +298,134 @@ func (s *Store) SearchSessions(ctx context.Context, text string, limit int) ([]C
 }
 
 func (s *Store) searchSessions(ctx context.Context, match string, limit int) ([]ConversationHit, error) {
-	const query = `WITH matches AS (
-			SELECT transcript_fts.team_id AS team_id,
+	// Count and grouping read the same match independently; overlap them like
+	// searchTranscripts so a phrase query's position count does not add to the
+	// grouped latency.
+	countCh := make(chan error, 1)
+	var total int64
+	go func() {
+		countCh <- s.db.QueryRowContext(ctx,
+			`SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts WHERE transcript_fts MATCH ?`, match).Scan(&total)
+	}()
+
+	// recent computes bm25 once for the bounded window. The grouped query then
+	// counts and picks the best row per conversation without re-running MATCH;
+	// snippets are fetched for the final page only.
+	query := `WITH recent AS MATERIALIZED (
+			SELECT transcript_fts.rowid AS rowid,
+			       transcript_fts.team_id AS team_id,
 			       transcript_fts.session_id AS session_id,
 			       CAST(transcript_fts.seq AS INTEGER) AS seq,
-			       CAST(transcript_fts.created_at AS INTEGER) AS created_at,
-			       bm25(transcript_fts) AS score,
-			       snippet(transcript_fts, 7, char(2), char(3), '…', 12) AS snippet
+			       bm25(transcript_fts) AS score
 			FROM transcript_fts
 			WHERE transcript_fts MATCH ?
-		), ranked AS (
-			SELECT m.*,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY m.team_id
-			           ORDER BY m.score, m.created_at DESC, m.session_id, m.seq
-			       ) AS position,
-			       CAST(COUNT(*) OVER (PARTITION BY m.team_id) AS INTEGER) AS hits
-			FROM matches AS m
+			ORDER BY transcript_fts.rowid DESC
+			LIMIT ?
+		), grouped AS (
+			SELECT team_id, CAST(COUNT(*) AS INTEGER) AS hits, MIN(score) AS score,
+			       rowid, session_id, seq
+			FROM recent
+			GROUP BY team_id
 		)
-		SELECT r.team_id, t.cwd, t.name, CAST(t.updated_at AS INTEGER), r.hits,
-		       r.session_id, r.seq, r.snippet, r.score
-		FROM ranked AS r
-		JOIN teams AS t ON t.id = r.team_id
-		WHERE r.position = 1
-		ORDER BY r.score, t.updated_at DESC, r.team_id
+		SELECT g.team_id, t.cwd, t.name, CAST(t.updated_at AS INTEGER), g.hits,
+		       g.session_id, g.seq, g.rowid, g.score
+		FROM grouped AS g
+		JOIN teams AS t ON t.id = g.team_id
+		ORDER BY g.score, t.updated_at DESC, g.team_id
 		LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, query, match, limit)
+	rows, err := s.db.QueryContext(ctx, query, match, MaxRankedMatches, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search sessions: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	hits := make([]ConversationHit, 0, limit)
+	rowids := make([]int64, 0, limit)
 	for rows.Next() {
 		var hit ConversationHit
+		var rowid int64
 		var score float64
 		if err := rows.Scan(&hit.TeamID, &hit.Cwd, &hit.Name, &hit.UpdatedAt, &hit.Hits,
-			&hit.BestSessionID, &hit.BestSeq, &hit.Snippet, &score); err != nil {
+			&hit.BestSessionID, &hit.BestSeq, &rowid, &score); err != nil {
 			return nil, fmt.Errorf("search session row: %w", err)
 		}
 		hit.SessionID = hit.TeamID
 		hit.Score = -score
 		hits = append(hits, hit)
+		rowids = append(rowids, rowid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("search sessions rows: %w", err)
 	}
+	var pages map[int64]transcriptPage
+	if len(hits) > 0 {
+		pages, err = s.transcriptPages(ctx, match, rowids)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := <-countCh; err != nil {
+		return nil, fmt.Errorf("search sessions count: %w", err)
+	}
+	truncated := total > MaxRankedMatches
+	for i, rowid := range rowids {
+		if page, ok := pages[rowid]; ok {
+			hits[i].Snippet = page.Snippet
+		}
+		hits[i].Truncated = truncated
+	}
 	return hits, nil
+}
+
+// transcriptPage is the display data for one ranked FTS row.
+type transcriptPage struct {
+	SessionID string
+	TeamID    string
+	AgentID   string
+	Role      string
+	Origin    string
+	Seq       int64
+	CreatedAt int64
+	Snippet   string
+}
+
+// transcriptPages fetches columns and snippets for one page of ranked rowids.
+// FTS5 only provides snippet() in a SELECT that also has MATCH, but a rowid IN
+// constraint plus MATCH still scans the match doclist. Keeping that scan to a
+// page instead of the whole ranked window is what makes the two-phase read
+// cheaper than the old single query.
+func (s *Store) transcriptPages(ctx context.Context, match string, rowids []int64) (map[int64]transcriptPage, error) {
+	raw, err := json.Marshal(rowids)
+	if err != nil {
+		return nil, fmt.Errorf("encode search rowids: %w", err)
+	}
+	query := `SELECT transcript_fts.rowid, transcript_fts.session_id, transcript_fts.team_id,
+			transcript_fts.agent_id, transcript_fts.role, transcript_fts.origin,
+			CAST(transcript_fts.seq AS INTEGER), CAST(transcript_fts.created_at AS INTEGER),
+			` + snippetSQL() + `
+		FROM transcript_fts
+		WHERE transcript_fts MATCH ?
+			AND transcript_fts.rowid IN (SELECT value FROM json_each(?))`
+	rows, err := s.db.QueryContext(ctx, query, match, string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("search transcript page: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	pages := make(map[int64]transcriptPage, len(rowids))
+	for rows.Next() {
+		var rowid int64
+		var page transcriptPage
+		if err := rows.Scan(&rowid, &page.SessionID, &page.TeamID, &page.AgentID, &page.Role,
+			&page.Origin, &page.Seq, &page.CreatedAt, &page.Snippet); err != nil {
+			return nil, fmt.Errorf("search transcript page row: %w", err)
+		}
+		pages[rowid] = page
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("search transcript page rows: %w", err)
+	}
+	return pages, nil
 }
 
 func searchPage(limit, offset, fallback, max int) (int, int, error) {
@@ -287,6 +443,11 @@ func searchPage(limit, offset, fallback, max int) (int, int, error) {
 	return limit, offset, nil
 }
 
+func snippetSQL() string {
+	return "snippet(transcript_fts, " + strconv.Itoa(searchBodyColumn) +
+		", char(2), char(3), '" + SnippetEllipsis + "', " + strconv.Itoa(snippetTokens) + ")"
+}
+
 type searchTerm struct {
 	phrase  string
 	prefix  bool
@@ -295,14 +456,20 @@ type searchTerm struct {
 
 // buildMatch converts user text into an FTS5 MATCH expression that cannot
 // contain user-controlled FTS syntax. See SearchTranscripts for the grammar.
-func buildMatch(text string) (string, error) {
+// cwd, when set, is added as an exact cwd_key token: hex is injective and a
+// single alphanumeric term, so it cannot collide with another project or be
+// interpreted as FTS syntax.
+func buildMatch(text, cwd string) (string, error) {
 	terms, err := parseSearchTerms(text)
 	if err != nil {
 		return "", err
 	}
 	var positives, exclusions []string
 	for _, term := range terms {
-		literal := quotePhrase(term.phrase)
+		// Scope every user term to the body column. Without the column filter,
+		// FTS5 would also search cwd_key, so a query like "2f*" would match
+		// every project path instead of prose.
+		literal := "body : " + quotePhrase(term.phrase)
 		if term.prefix {
 			literal += "*"
 		}
@@ -319,13 +486,16 @@ func buildMatch(text string) (string, error) {
 		return "", ErrSearchQueryEmpty
 	}
 	match := strings.Join(positives, " ")
+	if key := cwdKey(cwd); key != "" {
+		match += " cwd_key : " + key
+	}
 	for _, exclusion := range exclusions {
 		match += " NOT " + exclusion
 	}
 	return match, nil
 }
 
-func literalMatch(text string) (string, error) {
+func literalMatch(text, cwd string) (string, error) {
 	terms, err := parseSearchTerms(text)
 	if err != nil {
 		return "", err
@@ -337,7 +507,22 @@ func literalMatch(text string) (string, error) {
 	if len(words) == 0 {
 		return "", ErrSearchQueryEmpty
 	}
-	return quotePhrase(strings.Join(words, " ")), nil
+	match := "body : " + quotePhrase(strings.Join(words, " "))
+	if key := cwdKey(cwd); key != "" {
+		match += " cwd_key : " + key
+	}
+	return match, nil
+}
+
+// cwdKey is the exact FTS token for a project path. hex(cwd) is injective and
+// contains only [0-9a-f], which unicode61 keeps as one case-folded token; the
+// migration backfill and trigger use SQLite's hex() so both agree.
+func cwdKey(cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ""
+	}
+	return hex.EncodeToString([]byte(cwd))
 }
 
 // parseSearchTerms scans the user grammar. It is deliberately small: quotes
@@ -366,7 +551,7 @@ func parseSearchTerms(text string) ([]searchTerm, error) {
 			exclude = true
 			i++
 		}
-		phrase := ""
+		var phrase string
 		switch runes[i] {
 		case '"':
 			i++

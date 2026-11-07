@@ -174,7 +174,8 @@ func (k *Kernel) firstHumanText(ctx context.Context, q *storedb.Queries) (string
 	}
 	var message messageHeader
 	if err := json.Unmarshal([]byte(body), &message); err != nil {
-		return "", nil
+		// A body written by an older build is not a reason to fail naming.
+		return "", nil //nolint:nilerr // unparseable opener means no opener
 	}
 	return message.text(), nil
 }

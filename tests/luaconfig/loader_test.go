@@ -54,7 +54,8 @@ func requireLua(t *testing.T) {
 // A later duplicate field overrides the earlier one, which lets a test replace
 // model, providers or any section without rewriting the whole table.
 func validLua(extra ...string) string {
-	fields := []string{`model = "ntnu/m"`, validProvider}
+	fields := make([]string, 0, 2+len(extra))
+	fields = append(fields, `model = "ntnu/m"`, validProvider)
 	fields = append(fields, extra...)
 	return "return {\n" + strings.Join(fields, ",\n") + "\n}\n"
 }
@@ -339,8 +340,8 @@ func TestUnknownFields(t *testing.T) {
 	}{
 		{
 			"top level",
-			validLua("modle = 1"),
-			[]string{`unknown top-level field "modle"`, "valid fields:", "providers", "thinking"},
+			validLua("bogus = 1"),
+			[]string{`unknown top-level field "bogus"`, "valid fields:", "providers", "thinking"},
 		},
 		{
 			"display",

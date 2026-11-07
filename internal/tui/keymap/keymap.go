@@ -9,12 +9,17 @@
 // Defaults:
 //
 //	send              enter
-//	newline           shift+enter, alt+enter, ctrl+j
+//	newline           shift+enter, ctrl+j
+//	queue             alt+enter    (hold until the current turn settles)
+//	queue-recall      alt+up       (pull the newest held message back)
 //	cancel            esc
 //	quit              ctrl+d
 //	clear             ctrl+c
 //	help              ?
 //	commands          /            (prefix hint, handled by the app)
+//	palette           ctrl+k       (opens the command palette)
+//	dismiss-issue     alt+x        (ctrl+shift+x collapses without Kitty)
+//	thinking-level    shift+tab
 //	history           ctrl+r
 //	search            ctrl+f
 //	search-next       n
@@ -25,7 +30,7 @@
 //	output            ctrl+x
 //	agents            ctrl+g
 //	timeline          ctrl+y
-//	mode              alt+m, ctrl+m  (normal/plan/auto)
+//	mode              alt+m, ctrl+m  (smart/plan/auto/normal)
 //	plan              alt+p
 //	rewind            alt+w
 //	sessions          alt+s
@@ -85,6 +90,9 @@ const (
 	Clear          Action = "clear"
 	Help           Action = "help"
 	Commands       Action = "commands"
+	Palette        Action = "palette"
+	DismissIssue   Action = "dismiss-issue"
+	ThinkingLevel  Action = "thinking-level"
 	History        Action = "history"
 	Search         Action = "search"
 	SearchNext     Action = "search-next"
@@ -108,6 +116,8 @@ const (
 	Bottom         Action = "bottom"
 	Back           Action = "back"
 	QueueEdit      Action = "queue-edit"
+	Queue          Action = "queue"
+	QueueRecall    Action = "queue-recall"
 	Retry          Action = "retry"
 	Attach         Action = "attach"
 	Shell          Action = "shell"
@@ -119,9 +129,11 @@ const (
 
 // actionOrder is the precedence order for [Map.Action] when two actions share a key. It also
 // keeps the defaults and overrides deterministic. esc is deliberately resolved to cancel
-// before back.
+// before back. queue is resolved before newline so an old config that still lists alt+enter
+// under newline cannot hide the queue action.
 var actionOrder = []Action{
-	Send, Newline, Cancel, Quit, Clear, Help, Commands, History, Search, SearchNext,
+	Send, Queue, QueueRecall, Newline, Cancel, Quit, Clear, Help, Commands, Palette, DismissIssue, ThinkingLevel,
+	History, Search, SearchNext,
 	SearchPrev, ToggleThinking, ToggleTools, Expand, Output, Agents, Timeline, Mode, Plan,
 	Rewind, Sessions, Export, Preferences, ScrollUp, ScrollDown, PageUp, PageDown, Bottom,
 	Back, QueueEdit, Retry, Attach, Shell, Editor, Complete, Copy, Interrupt,
@@ -131,12 +143,15 @@ var actionOrder = []Action{
 // Default and From copy it.
 var defaultBindings = map[Action][]string{
 	Send:           {"enter"},
-	Newline:        {"shift+enter", "alt+enter", "ctrl+j"},
+	Newline:        {"shift+enter", "ctrl+j"},
 	Cancel:         {"esc"},
 	Quit:           {"ctrl+d"},
 	Clear:          {"ctrl+c"},
 	Help:           {"?"},
 	Commands:       {"/"},
+	Palette:        {"ctrl+k"},
+	DismissIssue:   {"alt+x"},
+	ThinkingLevel:  {"shift+tab"},
 	History:        {"ctrl+r"},
 	Search:         {"ctrl+f"},
 	SearchNext:     {"n"},
@@ -160,6 +175,8 @@ var defaultBindings = map[Action][]string{
 	Bottom:         {"ctrl+end"},
 	Back:           {"esc"},
 	QueueEdit:      {"ctrl+q"},
+	Queue:          {"alt+enter"},
+	QueueRecall:    {"alt+up"},
 	Retry:          {"alt+r"},
 	Attach:         {"alt+a"},
 	Shell:          {"!"},

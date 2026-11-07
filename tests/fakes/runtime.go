@@ -131,6 +131,15 @@ func (p *Process) Exit() {
 	})
 }
 
+// Crash exits the process with an error and stderr, the way a failed child
+// reports why it died.
+func (p *Process) Crash(err error, stderr string) {
+	p.once.Do(func() {
+		p.events <- runtime.Event{Kind: runtime.EventExited, Err: err, Stderr: stderr}
+		close(p.events)
+	})
+}
+
 func (p *Process) Emit(events ...runtime.Event) {
 	for _, event := range events {
 		p.events <- event
@@ -160,7 +169,7 @@ func (p *Process) Responder(t *testing.T) kernel.Caller {
 	require.NoError(t, err)
 	epoch, err := strconv.ParseInt(p.Env(kernel.EnvEpoch), 10, 64)
 	require.NoError(t, err)
-	return kernel.Caller{DialogID: dialog, Epoch: epoch}
+	return kernel.Caller{AgentID: p.Env(kernel.EnvAgent), DialogID: dialog, Epoch: epoch}
 }
 
 func (p *Process) Caller(t *testing.T) kernel.Caller {

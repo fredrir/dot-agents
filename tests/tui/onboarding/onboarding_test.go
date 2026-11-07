@@ -18,6 +18,12 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
+// The provider the fill helper types: a fixed completions base URL and model.
+const (
+	onboardingTestBaseURL = "https://example.test/v1"
+	onboardingTestModels  = "model-a"
+)
+
 func render(m *onboarding.Model, width int) []string {
 	return m.Render(overlay.Env{Width: width, Height: 40, Theme: theme.New(true)})
 }
@@ -86,9 +92,9 @@ func ctrlS(t *testing.T, m *onboarding.Model) []overlay.Event {
 	return send(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 }
 
-func ctrlR(t *testing.T, m *onboarding.Model) []overlay.Event {
+func ctrlR(t *testing.T, m *onboarding.Model) {
 	t.Helper()
-	return send(t, m, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	send(t, m, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 }
 
 func assertWidth(t *testing.T, m *onboarding.Model, width int) {
@@ -101,18 +107,18 @@ func assertWidth(t *testing.T, m *onboarding.Model, width int) {
 }
 
 // fill reaches the validation page, choosing the completions API and pressing enter at each step.
-func fill(t *testing.T, m *onboarding.Model, baseURL, key, models string) {
+func fill(t *testing.T, m *onboarding.Model, key string) {
 	t.Helper()
 	enter(t, m) // intro -> provider
 	typeText(t, m, "acme")
 	enter(t, m) // -> base URL
-	typeText(t, m, baseURL)
+	typeText(t, m, onboardingTestBaseURL)
 	enter(t, m) // -> API type
 	press(t, m, tea.KeyDown)
 	enter(t, m) // -> API key
 	typeText(t, m, key)
 	enter(t, m) // -> models
-	typeText(t, m, models)
+	typeText(t, m, onboardingTestModels)
 	enter(t, m) // -> validate, starts the probe
 }
 
@@ -263,7 +269,7 @@ func TestValidationFailureShowsErrorAndRetries(t *testing.T) {
 		},
 	})
 
-	fill(t, m, "https://example.test/v1", "bad-key", "model-a")
+	fill(t, m, "bad-key")
 	require.Equal(t, 1, calls)
 	failed := view(m, 80)
 	require.Contains(t, failed, "could not validate")
@@ -291,7 +297,7 @@ func TestReviewBlocksSaveUntilValidatedOrToggled(t *testing.T) {
 		},
 	})
 
-	fill(t, m, "https://example.test/v1", "sk-test", "model-a")
+	fill(t, m, "sk-test")
 	enter(t, m) // failed validation -> review
 	require.Contains(t, view(m, 80), "Validation: failed")
 	require.Contains(t, view(m, 80), "[ ] save without validating")
@@ -391,7 +397,7 @@ func TestReviewRetriesFailedValidation(t *testing.T) {
 		},
 	})
 
-	fill(t, m, "https://example.test/v1", "bad-key", "model-a")
+	fill(t, m, "bad-key")
 	enter(t, m) // failed validation -> review
 	require.Contains(t, view(m, 80), "Validation: failed")
 

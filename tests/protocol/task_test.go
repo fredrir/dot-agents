@@ -11,8 +11,7 @@ import (
 
 func TestTaskBodyRecoversTheDelegatedPrompt(t *testing.T) {
 	for name, identity := range map[string]string{
-		"with room to delegate": protocol.ChildIdentity("lead", "agent-1", 1, 2),
-		"at the depth limit":    protocol.ChildIdentity("lead", "agent-1", 1, 1),
+		"at depth one": protocol.ChildIdentity("lead", "agent-1"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := strings.Join(protocol.ChildPrompt(identity, "Count the files.\n\nThen report."), "\n\n")

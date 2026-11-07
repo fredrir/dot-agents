@@ -45,6 +45,9 @@ func GenerateRootToken() (string, error) {
 
 // Execution modes for the whole team. They match agent.Mode's wire values.
 const (
+	// ModeSmart is the default: autonomy inside the workspace, with approval
+	// at the boundary and for unknown tools.
+	ModeSmart  = "smart"
 	ModeNormal = "normal"
 	ModePlan   = "plan"
 	ModeAuto   = "auto"
@@ -52,12 +55,12 @@ const (
 
 func normalizeMode(mode string) (string, bool) {
 	switch mode {
-	case "", ModeNormal:
-		return ModeNormal, true
-	case ModePlan, ModeAuto:
+	case "", ModeSmart:
+		return ModeSmart, true
+	case ModeNormal, ModePlan, ModeAuto:
 		return mode, true
 	default:
-		return ModeNormal, false
+		return ModeSmart, false
 	}
 }
 
@@ -86,7 +89,7 @@ type Options struct {
 	NewRuntime  func(Launcher) runtime.Runtime
 	Logger      *slog.Logger
 	Now         func() time.Time
-	// Mode is the team's initial execution mode; empty means normal.
+	// Mode is the team's initial execution mode; empty means smart.
 	Mode string
 }
 
@@ -97,17 +100,21 @@ type Caller struct {
 }
 
 type Kernel struct {
-	team    string
-	cwd     string
-	socket  string
-	store   *store.Store
-	layout  paths.Layout
-	log     *slog.Logger
-	now     func() time.Time
-	bus     *bus.Bus[Event]
-	spill   *spill.Spiller
-	rootKey string
-	warn    []string
+	team   string
+	cwd    string
+	socket string
+	store  *store.Store
+	layout paths.Layout
+	log    *slog.Logger
+	now    func() time.Time
+	bus    *bus.Bus[Event]
+	spill  *spill.Spiller
+	// noticeSpill keeps the full text of an oversized settlement or crash
+	// notice while the parent receives only the capped head.
+	noticeSpill *spill.Spiller
+	status      *statusWriter
+	rootKey     string
+	warn        []string
 
 	epoch  int64
 	rootID string
@@ -143,7 +150,7 @@ func New(opts Options) *Kernel {
 	}
 	mode, valid := normalizeMode(opts.Mode)
 	if !valid {
-		logger.Warn("invalid team mode, using normal", "mode", opts.Mode)
+		logger.Warn("invalid team mode, using smart", "mode", opts.Mode)
 	}
 	settings, warnings := config.Parse(opts.SettingsJSON)
 	var rt runtime.Runtime
@@ -151,7 +158,7 @@ func New(opts Options) *Kernel {
 		rt = opts.NewRuntime(opts.Launcher)
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	return &Kernel{
+	k := &Kernel{
 		team:        opts.Team,
 		cwd:         opts.Cwd,
 		socket:      opts.Socket,
@@ -161,6 +168,7 @@ func New(opts Options) *Kernel {
 		now:         now,
 		bus:         bus.New[Event](busCapacity),
 		spill:       spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
+		noticeSpill: spill.New(opts.Layout.Spill(opts.Team), noticeCapBytes, noticeCapLines),
 		rootKey:     opts.RootToken,
 		warn:        warnings,
 		settings:    settings,
@@ -176,6 +184,8 @@ func New(opts Options) *Kernel {
 		lifetime:    lifetime,
 		cancel:      cancel,
 	}
+	k.status = newStatusWriter(k)
+	return k
 }
 
 // Start takes the team's kernel lease and marks children of any previous kernel as stopped.
@@ -217,6 +227,21 @@ func (k *Kernel) Start(ctx context.Context) error {
 		if err := q.StopLiveChildren(ctx, storedb.StopLiveChildrenParams{TeamID: k.team, Now: now}); err != nil {
 			return fmt.Errorf("stop stale children: %w", err)
 		}
+		// Marking children stopped does not invalidate a process that survived
+		// the previous kernel. Bumping every child epoch does, so a stale child
+		// can neither attach nor act with its old lease.
+		agents, err := q.ListAgents(ctx, k.team)
+		if err != nil {
+			return fmt.Errorf("list agents: %w", err)
+		}
+		for _, agent := range agents {
+			if agent.ID == k.rootID {
+				continue
+			}
+			if _, err := q.BumpAgentEpoch(ctx, storedb.BumpAgentEpochParams{ID: agent.ID, Now: now}); err != nil {
+				return fmt.Errorf("agent lease: %w", err)
+			}
+		}
 		if err := q.CancelTeamDialogs(ctx, storedb.CancelTeamDialogsParams{TeamID: k.team, Now: now}); err != nil {
 			return fmt.Errorf("cancel stale dialogs: %w", err)
 		}
@@ -255,10 +280,20 @@ func (k *Kernel) Mode() string {
 	return k.mode
 }
 
+// maxDepth is the deepest delegation level the team settings allow.
+func (k *Kernel) maxDepth() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.settings.MaxDepth
+}
+
+// canDelegate reports whether an agent at depth may start more children.
+func canDelegate(depth, maxDepth int) bool { return depth < maxDepth }
+
 // SetMode changes the team's execution mode. New children start in it and every
 // live process that implements runtime.ModeSetter is told before its next tool
 // call. An invalid mode is rejected without changing state. Mode is in-memory
-// team state: after a kernel restart it starts over as normal.
+// team state: after a kernel restart it starts over as smart.
 func (k *Kernel) SetMode(mode string) error {
 	normalized, valid := normalizeMode(mode)
 	if !valid {
@@ -308,6 +343,7 @@ func (k *Kernel) Shutdown(ctx context.Context) {
 	k.dialogTimer = map[int64]*time.Timer{}
 	k.mu.Unlock()
 	k.cancel()
+	k.status.stop()
 	for _, timer := range timers {
 		timer.Stop()
 	}
@@ -331,8 +367,11 @@ func (k *Kernel) Shutdown(ctx context.Context) {
 	}); err != nil {
 		k.log.Warn("interrupt waits", "err", err)
 	}
-	k.journal(ctx, "", "kernel_stopped", map[string]any{"epoch": k.epoch})
+	// Events from the exited processes have all been consumed by now; persist
+	// whatever coalesced status updates are still in memory before closing.
 	k.wg.Wait()
+	k.status.flush(context.WithoutCancel(ctx))
+	k.journal(ctx, "", "kernel_stopped", map[string]any{"epoch": k.epoch})
 	k.bus.Close()
 }
 
@@ -356,19 +395,23 @@ func (k *Kernel) checkLease(ctx context.Context, caller Caller) error {
 func (k *Kernel) nowMS() int64 { return k.now().UnixMilli() }
 
 func (k *Kernel) journal(ctx context.Context, agentID, kind string, data any) {
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		k.log.Warn("journal encode", "kind", kind, "err", err)
-		return
-	}
-	err = k.tx(ctx, func(q *storedb.Queries) error {
-		return q.AppendJournal(ctx, storedb.AppendJournalParams{
-			TeamID: k.team, AgentID: agentID, Now: k.nowMS(), Kind: kind, Data: string(encoded),
-		})
-	})
-	if err != nil {
+	if err := k.tx(ctx, func(q *storedb.Queries) error {
+		return appendJournal(ctx, q, k.team, agentID, kind, data, k.nowMS())
+	}); err != nil {
 		k.log.Warn("journal append", "kind", kind, "err", err)
 	}
+}
+
+// appendJournal encodes and inserts one audit row inside an existing
+// transaction, so status/settle/inbox writes do not pay for a second commit.
+func appendJournal(ctx context.Context, q *storedb.Queries, team, agentID, kind string, data any, now int64) error {
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("encode journal %s: %w", kind, err)
+	}
+	return q.AppendJournal(ctx, storedb.AppendJournalParams{
+		TeamID: team, AgentID: agentID, Now: now, Kind: kind, Data: string(encoded),
+	})
 }
 
 func (k *Kernel) agent(ctx context.Context, id string) (storedb.Agent, error) {
@@ -378,6 +421,11 @@ func (k *Kernel) agent(ctx context.Context, id string) (storedb.Agent, error) {
 	}
 	if err != nil {
 		return storedb.Agent{}, fmt.Errorf("get agent: %w", err)
+	}
+	// A kernel only serves its own team; an id from another conversation must
+	// not authenticate against this one.
+	if row.TeamID != k.team {
+		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "agent %s not found", id)
 	}
 	return row, nil
 }
@@ -394,13 +442,7 @@ func (k *Kernel) agentByAddress(ctx context.Context, address string) (storedb.Ag
 }
 
 func (k *Kernel) setStatus(ctx context.Context, id string, status domain.Status) {
-	err := k.tx(ctx, func(q *storedb.Queries) error {
-		return q.SetAgentStatus(ctx, storedb.SetAgentStatusParams{ID: id, Status: string(status), Now: k.nowMS()})
-	})
-	if err != nil {
-		k.log.Warn("set status", "agent", id, "status", status, "err", err)
-	}
-	k.publishAgent(ctx, id)
+	k.status.queue(ctx, id, statusUpdate{Status: string(status)})
 }
 
 func parentID(row storedb.Agent) string {

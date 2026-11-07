@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -67,6 +68,9 @@ func (m *Model) searchLine(t *theme.Theme, width int) string {
 	if m.searching {
 		label = m.searchDraft
 	}
+	// Query, draft and rename text are user input; a paste can carry escape
+	// sequences, so only the sanitized single-line form reaches the terminal.
+	label = textsafe.OneLine(label)
 	prefix := "Search: "
 	if label == "" {
 		return t.Faint.Render(fit(prefix+"press / to search", width))
@@ -104,9 +108,9 @@ func (m *Model) statusLine(t *theme.Theme, width int) string {
 	if total > shown {
 		plain = fmt.Sprintf("%d of %d conversations", shown, total)
 	}
-	plain += fmt.Sprintf(" · page %d/%d", m.page+1, m.pageCount())
+	plain += fmt.Sprintf(", page %d/%d", m.page+1, m.pageCount())
 	if m.loading {
-		plain += " · loading"
+		plain += ", loading"
 	}
 	return t.Faint.Render(fit(plain, width))
 }
@@ -116,7 +120,7 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 	lines := make([]string, 0, g.body)
 
 	if m.err != nil {
-		errorLines := wrap("Error: "+m.err.Error(), g.width)
+		errorLines := wrap("Error: "+textsafe.Display(m.err.Error()), g.width)
 		// Keep retry discoverable next to the failure: same line when it fits, otherwise
 		// immediately below. ctrl+r is handled whether or not a loader is configured.
 		if len(errorLines) == 0 {
@@ -125,7 +129,7 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 		retry := "ctrl+r retry"
 		last := len(errorLines) - 1
 		if lipgloss.Width(errorLines[last])+3+lipgloss.Width(retry) <= g.width {
-			errorLines[last] += " · " + retry
+			errorLines[last] += ", " + retry
 		} else {
 			errorLines = append(errorLines, retry)
 		}
@@ -207,7 +211,7 @@ func (m *Model) itemLine(t *theme.Theme, env overlay.Env, item Item, selected bo
 	if width < 6 {
 		name := displayName(item)
 		if m.renaming && item.ID == m.renameID {
-			name = string(m.renameText)
+			name = textsafe.OneLine(string(m.renameText))
 		}
 		return t.Text.Render(fit(name, width))
 	}
@@ -234,7 +238,7 @@ func (m *Model) itemLine(t *theme.Theme, env overlay.Env, item Item, selected bo
 
 	name := displayName(item)
 	if m.renaming && item.ID == m.renameID {
-		name = string(m.renameText)
+		name = textsafe.OneLine(string(m.renameText))
 	}
 	nameArea := fit(name, nameWidth)
 	if selected {
@@ -267,7 +271,7 @@ func (m *Model) preview(t *theme.Theme, env overlay.Env, item Item, width int) [
 	}
 	name := displayName(item)
 	if m.renaming && item.ID == m.renameID {
-		name = string(m.renameText)
+		name = textsafe.OneLine(string(m.renameText))
 	}
 	add(t.Accent.Bold(true), name)
 	if item.ID == m.current {
@@ -296,19 +300,19 @@ func (m *Model) Footer(env overlay.Env) string {
 	var hints string
 	switch {
 	case m.renaming:
-		hints = "type a name · enter save · esc cancel"
+		hints = "type a name, enter save, esc cancel"
 	case m.searching:
-		hints = "type to filter · enter search · esc cancel"
+		hints = "type to filter, enter search, esc cancel"
 	case env.Width >= 76:
-		hints = "enter open · r rename · / search · ←/→ project · [ ] page · esc close"
+		hints = "enter open, r rename, / search, ←/→ project, [ ] page, esc close"
 	case env.Width >= 44:
-		hints = "enter · r · / · ←/→ · [ ] · esc"
+		hints = "enter, r, /, ←/→, [ ], esc"
 	case env.Width >= 20:
-		hints = "enter · / · esc"
+		hints = "enter, /, esc"
 	default:
 		hints = "esc"
 	}
-	return t.Faint.Render(fit(page+" · "+hints, env.Width))
+	return t.Faint.Render(fit(page+", "+hints, env.Width))
 }
 
 // Cursor reports the caret while the search field or an inline rename is active.
@@ -324,7 +328,7 @@ func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 		if row < 0 || row >= height {
 			return overlay.Cursor{}, false
 		}
-		x := 2 + lipgloss.Width(string(m.renameText[:min(max(m.renameCursor, 0), len(m.renameText))]))
+		x := 2 + lipgloss.Width(textsafe.OneLine(string(m.renameText[:min(max(m.renameCursor, 0), len(m.renameText))])))
 		limit := max(g.width-1, 0)
 		if g.preview {
 			limit = max(g.listWidth-1, 0)
@@ -336,7 +340,7 @@ func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 		}, true
 	case m.searching:
 		return overlay.Cursor{
-			X:     min(len("Search: ")+lipgloss.Width(m.searchDraft), max(g.width-1, 0)),
+			X:     min(len("Search: ")+lipgloss.Width(textsafe.OneLine(m.searchDraft)), max(g.width-1, 0)),
 			Y:     0,
 			Shape: tea.CursorBar,
 		}, true

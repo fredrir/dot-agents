@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/fredrir/dot-agents/internal/client"
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -381,10 +382,10 @@ func (o *Overview) CacheStats() CacheStats {
 func (o *Overview) headerLine(t *theme.Theme, width int) string {
 	label := fmt.Sprintf("%d %s", len(o.rows), plural(len(o.rows), "agent"))
 	if o.working > 0 {
-		label += fmt.Sprintf(" · %d working", o.working)
+		label += fmt.Sprintf(", %d working", o.working)
 	}
 	if o.unreadTotal > 0 {
-		label += fmt.Sprintf(" · %d unread", o.unreadTotal)
+		label += fmt.Sprintf(", %d unread", o.unreadTotal)
 	}
 	return fit(t.Faint.Render(label), width)
 }
@@ -421,9 +422,9 @@ func (o *Overview) renderRow(t *theme.Theme, env overlay.Env, row overviewRow, s
 	if row.depth == 0 {
 		nameStyle = t.Accent.Inherit(base).Bold(true)
 	}
-	description := oneLine(view.Description)
+	description := textsafe.OneLine(view.Description)
 	if description == "" {
-		description = oneLine(view.Status)
+		description = textsafe.OneLine(view.Status)
 	}
 	activity := statusActivity(view)
 	activityStyle := t.Muted.Inherit(base)
@@ -538,7 +539,7 @@ func (o *Overview) detailLines(t *theme.Theme, view client.AgentView, width, max
 	if body <= 0 {
 		return lines
 	}
-	description := oneLine(view.Description)
+	description := textsafe.OneLine(view.Description)
 	if description == "" {
 		description = "(no task description)"
 	}
@@ -563,7 +564,7 @@ func (o *Overview) detailLines(t *theme.Theme, view client.AgentView, width, max
 	if remaining > 0 {
 		meta := make([]string, 0, 5)
 		if view.Parent != "" {
-			meta = append(meta, "parent "+view.Parent)
+			meta = append(meta, "parent "+textsafe.OneLine(view.Parent))
 		}
 		if used := contextUsed(view); used > 0 {
 			meta = append(meta, compact(used)+" ctx")
@@ -578,10 +579,10 @@ func (o *Overview) detailLines(t *theme.Theme, view client.AgentView, width, max
 			meta = append(meta, fmt.Sprintf("%d unread", unread))
 		}
 		if view.CurrentTool != "" {
-			meta = append(meta, "tool "+view.CurrentTool)
+			meta = append(meta, "tool "+textsafe.OneLine(view.CurrentTool))
 		}
 		if len(meta) > 0 {
-			lines = append(lines, fit(t.Faint.Render(strings.Join(meta, " · ")), width))
+			lines = append(lines, fit(t.Faint.Render(strings.Join(meta, ", ")), width))
 		}
 	}
 	if len(lines) > maxLines {
@@ -597,7 +598,7 @@ func labeled(t *theme.Theme, label string, style lipgloss.Style, text string, wi
 	labelText := t.Faint.Render(label)
 	labelWidth := lipgloss.Width(labelText) + 2
 	contentWidth := max(width-labelWidth, 1)
-	wrapped := wrapPlain(oneLine(text), contentWidth)
+	wrapped := wrapPlain(textsafe.OneLine(text), contentWidth)
 	if len(wrapped) == 0 {
 		wrapped = []string{""}
 	}
@@ -635,8 +636,8 @@ func nameAndTask(base lipgloss.Style, nameStyle, descStyle lipgloss.Style, name,
 	if width <= 0 {
 		return ""
 	}
-	name = oneLine(name)
-	description = oneLine(description)
+	name = textsafe.OneLine(name)
+	description = textsafe.OneLine(description)
 	nameText := truncate(name, width)
 	out := nameStyle.Render(nameText)
 	used := lipgloss.Width(out)
@@ -652,13 +653,13 @@ func nameAndTask(base lipgloss.Style, nameStyle, descStyle lipgloss.Style, name,
 
 func statusActivity(view client.AgentView) string {
 	if view.LastError != "" {
-		return "failed: " + oneLine(view.LastError)
+		return "failed: " + textsafe.OneLine(view.LastError)
 	}
 	if view.CurrentTool != "" {
-		return oneLine(view.CurrentTool)
+		return textsafe.OneLine(view.CurrentTool)
 	}
 	if view.Status != "" {
-		return oneLine(view.Status)
+		return textsafe.OneLine(view.Status)
 	}
 	return "unknown"
 }
@@ -683,7 +684,7 @@ func agentIcon(t *theme.Theme, view client.AgentView, frame int) (string, lipglo
 	case foldStatus(view.Status) == "stopped":
 		return "✔", t.Success
 	default:
-		return "·", t.Muted
+		return ",", t.Muted
 	}
 }
 
@@ -703,13 +704,13 @@ func (o *Overview) Footer(env overlay.Env) string {
 	var hints string
 	switch {
 	case env.Width >= 54:
-		hints = "j/k move · pgup/pgdown page · enter open · r return · esc close"
+		hints = "j/k move, pgup/pgdown page, enter open, r return, esc close"
 	case env.Width >= 32:
-		hints = "j/k · enter · r · esc"
+		hints = "j/k, enter, r, esc"
 	case env.Width >= 18:
-		hints = "j/k · enter · esc"
+		hints = "j/k, enter, esc"
 	case env.Width >= 8:
-		hints = "j/k · esc"
+		hints = "j/k, esc"
 	default:
 		hints = "esc"
 	}

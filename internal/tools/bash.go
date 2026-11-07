@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/fredrir/dot-agents/internal/llm"
@@ -55,12 +54,16 @@ func (t bash) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	timeout := min(args.Timeout, maxBashTimeout)
 
+	shell, err := t.ws.shell()
+	if err != nil {
+		return Failure("%v", err)
+	}
 	output := &capture{}
-	cmd := exec.Command("/bin/bash", "-c", args.Command)
+	cmd := exec.Command(shell, "-c", args.Command)
 	cmd.Dir = t.ws.Cwd
 	cmd.Env = toolEnvironment()
 	cmd.Stdout, cmd.Stderr = output, output
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureCommand(cmd)
 	cmd.WaitDelay = pipeGrace
 	if err := cmd.Start(); err != nil {
 		return Failure("start bash: %v", err)
@@ -126,27 +129,6 @@ func (t bash) result(output *capture, code int, stop interruption) Result {
 		parts = append(parts, "no output")
 	}
 	return Result{Text: strings.Join(parts, "\n\n"), Summary: summary, IsError: stop.text != "" || code != 0}
-}
-
-func terminate(pid int, done <-chan error) error {
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	grace := time.NewTimer(killGrace)
-	defer grace.Stop()
-	select {
-	case err := <-done:
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		return err
-	case <-grace.C:
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		return <-done
-	}
-}
-
-func exitCode(state *os.ProcessState) int {
-	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-		return 128 + int(status.Signal())
-	}
-	return state.ExitCode()
 }
 
 type capture struct {

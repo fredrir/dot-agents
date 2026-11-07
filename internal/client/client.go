@@ -60,6 +60,7 @@ func AttachRoot(ctx context.Context, rpc RPC, root Root) (*Member, agent.Attachm
 		return nil, agent.Attachment{}, nil, wrap(err)
 	}
 	member, attachment := attached(rpc, response.Msg)
+	member.token = root.Token
 	return member, attachment, response.Msg.GetWarnings(), nil
 }
 

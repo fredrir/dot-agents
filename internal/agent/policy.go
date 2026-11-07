@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -109,8 +110,6 @@ var bashReadOnlyCommands = map[string]bool{
 var riskyBashCommands = map[string]string{
 	"curl": "network access", "wget": "network access", "nc": "network access",
 	"ssh": "remote access", "scp": "remote access", "rsync": "remote copy",
-	"npm": "package installation", "pnpm": "package installation", "yarn": "package installation",
-	"bun": "package installation", "pip": "package installation", "uv": "package installation",
 	"docker": "container control", "kubectl": "cluster control", "helm": "cluster control",
 	"terraform": "infrastructure changes", "sudo": "privilege escalation", "su": "privilege escalation",
 	"chmod": "permission changes", "chown": "permission changes",
@@ -140,8 +139,7 @@ func (p Policy) Assess(call llm.Part) Risk {
 			return risk
 		}
 		abs := resolvePolicyPath(p.Cwd, path)
-		outside, _ := outsideWorkspace(p.Cwd, abs)
-		protected, protection := protectedPath(abs)
+		outside, protected, protection := boundaryRisk(p.Cwd, abs)
 		risk.Boundary = outside || protected
 		risk.Reversible = !risk.Boundary
 		switch {
@@ -190,6 +188,8 @@ func (p Policy) Decide(call llm.Part) PolicyDecision {
 			return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "plan mode allows read-only tools"}
 		}
 		return PolicyDecision{Verdict: VerdictDeny, Risk: risk, Reason: "plan mode"}
+	case ModeSmart, ModeNormal:
+		// Grants, smart decisions and the manual checks are handled below.
 	}
 	if grant, ok := p.matchGrant(call); ok {
 		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: grantReason(grant)}
@@ -206,7 +206,7 @@ func (p Policy) Decide(call llm.Part) PolicyDecision {
 }
 
 func (p Policy) smartDecision(call llm.Part, risk Risk) PolicyDecision {
-	reason := ""
+	var reason string
 	switch {
 	case risk.Class == ToolClassReadOnly:
 		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "read-only tool"}
@@ -322,10 +322,10 @@ func (p Policy) matchGrant(call llm.Part) (Grant, bool) {
 			}
 			abs := resolvePolicyPath(p.Cwd, path)
 			// A directory glob is not an approval of a protected or
-			// outside file that happens to share that directory.
+			// outside file that happens to share that directory; the
+			// check resolves symlinks so a link cannot launder a target.
 			if strings.HasSuffix(grant.Pattern, "/**") {
-				outside, _ := outsideWorkspace(p.Cwd, abs)
-				protected, _ := protectedPath(abs)
+				outside, protected, _ := boundaryRisk(p.Cwd, abs)
 				if outside || protected {
 					continue
 				}
@@ -385,10 +385,72 @@ type bashAnalysis struct {
 
 // analyzeBash is a conservative, side-effect-free parser for the common cases.
 // Anything with shell metacharacters, a non-allow-listed first token or a
-// mutating option is reported as unsafe and therefore asked about.
+// mutating option is reported as unsafe and therefore asked about. A pipeline
+// of allow-listed commands is analysed segment by segment, so `go test ./... |
+// tail` runs while `cat a | sh` still asks.
 func analyzeBash(cwd, command string) bashAnalysis {
 	command = strings.TrimSpace(command)
-	danger := bashAnalysis{boundary: true, pattern: strings.Join(strings.Fields(command), " ")}
+	normalized := strings.Join(strings.Fields(command), " ")
+	danger := bashAnalysis{boundary: true, pattern: normalized}
+	if normalized == "" {
+		danger.reason = "empty bash command"
+		return danger
+	}
+	// Fields would fold a newline into an ordinary separator, turning two
+	// commands into a single allow-listed one. Reject the raw form first.
+	if strings.ContainsAny(command, "\n\r") {
+		danger.reason = "bash needs review: contains shell metacharacter newline"
+		return danger
+	}
+	segments, reason := bashSegments(normalized)
+	if reason != "" {
+		danger.reason = reason
+		return danger
+	}
+	if len(segments) == 1 {
+		return analyzeBashSegment(cwd, segments[0], normalized, danger)
+	}
+	reversible := true
+	for _, segment := range segments {
+		analysis := analyzeBashSegment(cwd, segment, normalized, danger)
+		if !analysis.safe {
+			return analysis
+		}
+		reversible = reversible && analysis.reversible
+	}
+	// The grant is the whole pipeline: a prefix grant would cover a different
+	// pipeline with the same first command.
+	return bashAnalysis{
+		safe: true, reversible: reversible, reason: "a pipeline of allow-listed commands", pattern: normalized,
+	}
+}
+
+// bashSegments splits single-pipe pipelines. Concurrent (||) and malformed
+// pipelines stay unanalysable rather than being guessed at.
+func bashSegments(command string) ([]string, string) {
+	if strings.Contains(command, "||") {
+		return nil, "bash needs review: contains shell metacharacter ||"
+	}
+	if !strings.Contains(command, "|") {
+		return []string{command}, ""
+	}
+	parts := strings.Split(command, "|")
+	segments := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, "bash needs review: empty command in a pipeline"
+		}
+		segments = append(segments, part)
+	}
+	return segments, ""
+}
+
+// analyzeBashSegment classifies one simple command. pattern is the grant
+// pattern the whole command would create; a pipeline keeps its exact command.
+func analyzeBashSegment(cwd, command, pattern string, danger bashAnalysis) bashAnalysis {
+	danger.pattern = pattern
+	command = stripStderrMerge(command)
 	if command == "" {
 		danger.reason = "empty bash command"
 		return danger
@@ -397,7 +459,18 @@ func analyzeBash(cwd, command string) bashAnalysis {
 		danger.reason = "bash needs review: contains shell metacharacter " + meta
 		return danger
 	}
-	tokens := strings.Fields(command)
+	// Tokenize like a shell instead of splitting on whitespace. Quotes are
+	// removed, so `find . '-delete'` is caught by the find checks below, while
+	// expansions that would decide a word at run time are refused outright.
+	tokens, reason := lexShell(command)
+	if reason != "" {
+		danger.reason = "bash needs review: " + reason
+		return danger
+	}
+	if len(tokens) == 0 || tokens[0] == "" {
+		danger.reason = "empty bash command"
+		return danger
+	}
 	first := tokens[0]
 	if first == "rg" && hasFlagPrefix(tokens[1:], "--pre") {
 		danger.reason = "bash needs review: rg --pre runs another program"
@@ -430,15 +503,18 @@ func analyzeBash(cwd, command string) bashAnalysis {
 					return danger
 				}
 			}
-			if tokens[1] == "test" || tokens[1] == "build" || tokens[1] == "vet" || tokens[1] == "fmt" {
+			// go fmt rewrites files, so it is not a safe read-only repo command.
+			if tokens[1] == "test" || tokens[1] == "build" || tokens[1] == "vet" {
 				return bashAnalysis{
 					safe: true, reason: "go " + tokens[1] + " is allow-listed",
 					pattern: "go " + tokens[1] + " *",
 				}
 			}
 		}
-		danger.reason = "bash needs review: go subcommand is not test, build, vet or fmt"
+		danger.reason = "bash needs review: go subcommand is not test, build or vet"
 		return danger
+	case "bun":
+		return analyzeBun(tokens, danger)
 	case "command":
 		if len(tokens) >= 2 && (tokens[1] == "-v" || tokens[1] == "-V") {
 			return bashAnalysis{
@@ -491,6 +567,152 @@ func analyzeBash(cwd, command string) bashAnalysis {
 		danger.reason = "bash needs review: " + first + " is not in the safe allow-list"
 	}
 	return danger
+}
+
+// repoBunScripts are the conventional package scripts that check a repository.
+// Running them executes code the repository already declares, which is the same
+// trust level as running its tests. Everything else under bun (install, x,
+// bunx) can fetch or execute arbitrary packages and still asks.
+var repoBunScripts = map[string]bool{
+	"test": true, "check": true, "lint": true, "format": true, "build": true,
+}
+
+func analyzeBun(tokens []string, danger bashAnalysis) bashAnalysis {
+	if len(tokens) < 2 {
+		danger.reason = "bash needs review: bun needs a subcommand"
+		return danger
+	}
+	switch tokens[1] {
+	case "test", "check":
+		return bashAnalysis{
+			safe: true, reason: "bun " + tokens[1] + " is allow-listed", pattern: "bun " + tokens[1] + " *",
+		}
+	case "run":
+		if len(tokens) < 3 {
+			danger.reason = "bash needs review: bun run needs a script name"
+			return danger
+		}
+		if !repoBunScripts[tokens[2]] {
+			danger.reason = "bash needs review: bun run " + tokens[2] + " is not test, check, lint, format or build"
+			return danger
+		}
+		return bashAnalysis{
+			safe: true, reason: "bun run " + tokens[2] + " is an allow-listed repo script",
+			pattern: "bun run " + tokens[2] + " *",
+		}
+	}
+	danger.reason = "bash needs review: bun " + tokens[1] + " can install packages or run arbitrary code"
+	return danger
+}
+
+// lexShell tokenizes one simple command the way a POSIX shell would, without
+// running it. Single and double quotes are removed, backslash escapes become
+// the literal next character, and adjacent quoted/unquoted text joins into one
+// word. Anything whose value is only known at run time is refused: $ and
+// backticks (expansion), a leading ~ (home expansion), braces (brace
+// expansion), parentheses (subshells) and dangling quotes. The returned reason
+// is model-facing and empty when the command is plain words.
+func lexShell(command string) ([]string, string) {
+	var (
+		words   []string
+		current strings.Builder
+		inWord  bool
+	)
+	flush := func() {
+		if inWord {
+			words = append(words, current.String())
+			current.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(command); i++ {
+		switch char := command[i]; char {
+		case ' ', '\t':
+			flush()
+		case '\n', '\r':
+			return nil, "contains a line break"
+		case '\'':
+			end := strings.IndexByte(command[i+1:], '\'')
+			if end < 0 {
+				return nil, "unterminated single quote"
+			}
+			current.WriteString(command[i+1 : i+1+end])
+			inWord = true
+			i += end + 1
+		case '"':
+			closed := false
+			for j := i + 1; j < len(command); j++ {
+				switch command[j] {
+				case '"':
+					i, closed = j, true
+				case '$', '`':
+					return nil, "double-quoted expansion"
+				case '\\':
+					if j+1 >= len(command) {
+						return nil, "dangling backslash"
+					}
+					next := command[j+1]
+					if next == '$' || next == '`' || next == '"' || next == '\\' {
+						current.WriteByte(next)
+						j++
+						continue
+					}
+					current.WriteByte('\\')
+				default:
+					current.WriteByte(command[j])
+				}
+				if closed {
+					break
+				}
+			}
+			if !closed {
+				return nil, "unterminated double quote"
+			}
+			inWord = true
+		case '\\':
+			if i+1 >= len(command) {
+				return nil, "dangling backslash"
+			}
+			i++
+			current.WriteByte(command[i])
+			inWord = true
+		case '$', '`':
+			return nil, "contains shell expansion"
+		case '~':
+			if !inWord {
+				return nil, "contains ~ expansion"
+			}
+			current.WriteByte(char)
+			inWord = true
+		case '{', '}':
+			return nil, "contains brace expansion"
+		case '(', ')':
+			return nil, "contains a subshell"
+		default:
+			current.WriteByte(char)
+			inWord = true
+		}
+	}
+	flush()
+	return words, ""
+}
+
+// stripStderrMerge removes a standalone 2>&1 token, which merges stderr into
+// stdout without touching a file. Any other redirect keeps its metacharacter
+// and is therefore still asked about.
+func stripStderrMerge(command string) string {
+	if !strings.Contains(command, "2>&1") {
+		return command
+	}
+	fields := strings.Fields(command)
+	kept := fields[:0]
+	for _, field := range fields {
+		if field == "2>&1" {
+			continue
+		}
+		kept = append(kept, field)
+	}
+	return strings.Join(kept, " ")
 }
 
 func analyzeGit(tokens []string, danger bashAnalysis) bashAnalysis {
@@ -618,11 +840,12 @@ func pathsOutsideWorkspace(cwd string, tokens []string) (bool, string) {
 			continue
 		}
 		abs := resolvePolicyPath(cwd, token)
-		if outside, _ := outsideWorkspace(cwd, abs); outside {
+		outside, protected, protection := boundaryRisk(cwd, abs)
+		if outside {
 			return true, token + " is outside the workspace"
 		}
-		if protected, why := protectedPath(abs); protected {
-			return true, token + " is a protected path (" + why + ")"
+		if protected {
+			return true, token + " is a protected path (" + protection + ")"
 		}
 	}
 	return false, ""
@@ -686,12 +909,11 @@ func resolvePolicyPath(cwd, path string) string {
 }
 
 func outsideWorkspace(cwd, abs string) (bool, string) {
-	cwd = filepath.Clean(cwd)
-	if !filepath.IsAbs(cwd) {
-		if resolved, err := filepath.Abs(cwd); err == nil {
-			cwd = resolved
-		}
-	}
+	// Resolve symlinks on both sides: a workspace link to an outside file is
+	// still outside, and a symlinked workspace root must not look like a
+	// different directory than it really is.
+	cwd = realPolicyPath(cwd)
+	abs = realPolicyPath(abs)
 	rel, err := filepath.Rel(cwd, abs)
 	if err != nil {
 		return true, ""
@@ -701,6 +923,54 @@ func outsideWorkspace(cwd, abs string) (bool, string) {
 		return true, ""
 	}
 	return false, slash
+}
+
+// boundaryRisk decides whether a path leaves the workspace or touches a
+// protected location, following symlinks. A symlink whose file does not exist
+// yet is resolved through its nearest existing parent, which is exactly the
+// directory a write would land in.
+func boundaryRisk(cwd, abs string) (outside, protected bool, protection string) {
+	real := realPolicyPath(abs)
+	if outside, _ := outsideWorkspace(cwd, abs); outside {
+		return true, false, ""
+	}
+	if protected, why := protectedPath(abs); protected {
+		return false, true, why
+	}
+	if protected, why := protectedPath(real); protected {
+		return false, true, why
+	}
+	return false, false, ""
+}
+
+// realPolicyPath resolves symlinks in the longest existing prefix of abs and
+// re-joins the components that do not exist yet. A dangling symlink is followed
+// by hand, because EvalSymlinks only works for existing targets and a write
+// through the link creates that target.
+func realPolicyPath(abs string) string {
+	return realPolicyPathDepth(filepath.Clean(abs), 0)
+}
+
+func realPolicyPathDepth(abs string, depth int) string {
+	if depth > 32 {
+		return abs
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Readlink(abs); err == nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(abs), target)
+			}
+			return realPolicyPathDepth(target, depth+1)
+		}
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		return abs
+	}
+	return filepath.Join(realPolicyPathDepth(parent, depth+1), filepath.Base(abs))
 }
 
 var protectedComponents = map[string]string{
@@ -716,7 +986,7 @@ var protectedNames = map[string]string{
 }
 
 // protectedPath marks credentials, VCS metadata and agent state. It is
-// path-only: symlinks are not resolved, which keeps the decision deterministic.
+// path-only; callers that must follow symlinks resolve the path first.
 func protectedPath(abs string) (bool, string) {
 	slash := filepath.ToSlash(abs)
 	for _, root := range []string{".ssh", ".aws", ".config/gcloud"} {

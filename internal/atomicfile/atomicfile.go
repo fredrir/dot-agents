@@ -10,6 +10,11 @@
 // the directory containing the link. A dangling link is left in place and its
 // target is created, matching os.WriteFile. Note that replacing the target
 // breaks hard links to it, since the replacement has a new inode.
+//
+// On Windows the mode bits only control the read-only attribute: a new file
+// inherits its ACL from the destination directory, so 0600/0644 are advisory
+// there. The replacement itself is still atomic (MoveFileEx with
+// MOVEFILE_REPLACE_EXISTING).
 package atomicfile
 
 import (
@@ -21,8 +26,11 @@ import (
 	"syscall"
 )
 
-// DefaultMode is used by WriteFile for files that do not exist yet.
-const DefaultMode fs.FileMode = 0o644
+// DefaultMode is used by WriteFile for files that do not exist yet. It is 0600
+// rather than 0644: atomicfile backs agent-written files (tool write/edit), and
+// those may contain prompts or secrets. Callers that write world-readable files
+// pass an explicit mode to [Write].
+const DefaultMode fs.FileMode = 0o600
 
 // WriteFile atomically writes data to path, creating missing parent
 // directories with mode 0755. An existing file keeps its permission bits; new

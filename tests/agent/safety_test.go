@@ -215,6 +215,10 @@ func TestPlanModeBlocksMutationsDelegationAndKeepsReads(t *testing.T) {
 	require.Contains(t, results[0].Parts[0].Text, "plan mode: no changes were made")
 	require.Contains(t, results[0].Parts[0].Text, "edit a.txt")
 	require.Contains(t, results[0].Parts[0].Text, "mutating")
+	require.NotContains(t, results[0].Parts[0].Text, "arguments:", "plan mode does not repeat the call arguments")
+	for _, result := range results {
+		require.NotContains(t, result.Parts[0].Text, "arguments:", "only the short plan guidance is repeated")
+	}
 	require.Contains(t, results[1].Parts[0].Text, "plan mode: no changes were made")
 	require.Contains(t, results[2].Parts[0].Text, "hello", "read still runs")
 	require.NotContains(t, results[2].Parts[0].Text, "plan mode")

@@ -65,29 +65,43 @@ func computeLayout(width, height, preferred, inputHeight, issues int) Layout {
 	}
 	input := max(inputHeight, 1)
 	composer := 0
-	if remaining > 0 {
-		composer = min(input, remaining)
-		remaining -= composer
-	}
-	ruleBottom := 0
-	if remaining > 0 && height >= 6 {
-		ruleBottom = 1
-		remaining--
-	}
-	ruleTop := 0
-	if remaining > 0 && height >= 8 {
-		ruleTop = 1
-		remaining--
-	}
-	activity := 0
-	if remaining > 0 && height >= shortHeight {
-		activity = 1
-		remaining--
-	}
 	failures := 0
-	if issues > 0 && remaining > 1 {
-		failures = min(min(issues, maxIssueLines), max(remaining-1, 0))
-		remaining -= failures
+	ruleBottom, ruleTop, activity := 0, 0, 0
+	if issues > 0 && height == 2 && remaining == 1 {
+		// Two rows cannot hold footer, composer and a banner. A persistent
+		// failure is more important than a one-line composer; the banner row
+		// carries its retry/dismiss status and the footer keeps the model.
+		failures, remaining = 1, 0
+	} else {
+		if remaining > 0 {
+			composer = min(input, remaining)
+			remaining -= composer
+		}
+		ruleBottom = 0
+		if remaining > 0 && height >= 6 {
+			ruleBottom = 1
+			remaining--
+		}
+		ruleTop = 0
+		if remaining > 0 && height >= 8 {
+			ruleTop = 1
+			remaining--
+		}
+		activity = 0
+		if remaining > 0 && height >= shortHeight {
+			activity = 1
+			remaining--
+		}
+		if issues > 0 && remaining > 0 {
+			limit := min(issues, maxIssueLines)
+			if remaining > 1 {
+				// Keep at least one body row when the terminal can spare it.
+				failures = min(limit, remaining-1)
+			} else {
+				failures = min(limit, remaining)
+			}
+			remaining -= failures
+		}
 	}
 	body := max(remaining, 0)
 

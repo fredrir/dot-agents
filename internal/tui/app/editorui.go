@@ -10,7 +10,6 @@ package app
 import (
 	"os"
 	"os/exec"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -38,14 +37,13 @@ func (m *Model) OpenEditor() tea.Cmd { return m.openEditor() }
 func (m *Model) EditorTempPath() string { return m.input.EditorPath() }
 
 func (m *Model) openEditor() tea.Cmd {
-	editor, path, err := m.input.EditorCommand()
+	argv, path, err := m.input.EditorCommand()
 	if err != nil {
 		m.addIssue(IssueError, "external editor could not start", err.Error(), true, nil)
 		return m.notify("external editor could not start", toastError)
 	}
-	fields := editorFields(editor)
-	args := append(append([]string(nil), fields[1:]...), path)
-	command := exec.Command(fields[0], args...)
+	args := append(append([]string(nil), argv[1:]...), path)
+	command := exec.Command(argv[0], args...)
 	return tea.ExecProcess(command, func(runErr error) tea.Msg {
 		if runErr != nil {
 			return EditorFinishedMsg{Err: runErr}
@@ -56,24 +54,6 @@ func (m *Model) openEditor() tea.Cmd {
 		}
 		return EditorFinishedMsg{Text: string(data)}
 	})
-}
-
-// editorFields splits a configured editor command. Quoted arguments are not
-// interpreted: a value containing quotes is treated as one binary path, which
-// keeps odd paths from silently executing the wrong program.
-func editorFields(editor string) []string {
-	editor = strings.TrimSpace(editor)
-	if editor == "" {
-		return []string{"nano"}
-	}
-	if strings.ContainsAny(editor, `"'`) {
-		return []string{editor}
-	}
-	fields := strings.Fields(editor)
-	if len(fields) == 0 {
-		return []string{"nano"}
-	}
-	return fields
 }
 
 func (m *Model) onEditorFinished(msg EditorFinishedMsg) tea.Cmd {

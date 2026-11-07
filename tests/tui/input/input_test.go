@@ -365,6 +365,17 @@ func TestDraftPersistencePerKey(t *testing.T) {
 }
 
 func TestEditorResolutionTempFileAndApply(t *testing.T) {
+	// A temp PATH keeps the test independent of which editors the host has:
+	// missing editors are a hard error (see TestEditorMissing), so the fallback
+	// and SetEditor paths need real executables to resolve.
+	bin := t.TempDir()
+	for _, name := range []string{"hx", "nano"} {
+		script := filepath.Join(bin, name)
+		if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	m := newModel(t)
 	t.Setenv("VISUAL", "vi")
 	t.Setenv("EDITOR", "ed")
@@ -376,8 +387,8 @@ func TestEditorResolutionTempFileAndApply(t *testing.T) {
 		t.Fatalf("EDITOR fallback = %q", editor)
 	}
 	t.Setenv("EDITOR", "")
-	if editor, _ := m.Editor(); editor != "nano" {
-		t.Fatalf("nano fallback = %q", editor)
+	if editor, err := m.Editor(); err != nil || editor != "nano" {
+		t.Fatalf("nano fallback = %q, %v", editor, err)
 	}
 	m.SetEditor("hx")
 	if editor, _ := m.Editor(); editor != "hx" {
@@ -385,12 +396,12 @@ func TestEditorResolutionTempFileAndApply(t *testing.T) {
 	}
 
 	m.SetValue("original text")
-	editor, path, err := m.EditorCommand()
+	argv, path, err := m.EditorCommand()
 	if err != nil {
 		t.Fatalf("EditorCommand: %v", err)
 	}
-	if editor != "hx" {
-		t.Fatalf("editor command = %q", editor)
+	if len(argv) != 1 || argv[0] != filepath.Join(bin, "hx") {
+		t.Fatalf("editor argv = %q", argv)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -702,13 +713,18 @@ func TestCompletionPermissionDenied(t *testing.T) {
 	if got := m.Completions(); len(got) != 0 {
 		t.Fatalf("unreadable dir completions = %+v", got)
 	}
-	if !m.CompletionOpen() {
-		t.Fatal("path token should stay open without candidates")
+	// An unreadable or empty directory has no candidates, so there is no
+	// completion state to show or to consume esc.
+	if m.CompletionOpen() {
+		t.Fatal("unreadable dir should not open completion")
 	}
 	for i := 0; i < 3; i++ {
 		m.SetValue("./locked/")
 		if got := m.Completions(); len(got) != 0 {
 			t.Fatalf("cached failure completions = %+v", got)
+		}
+		if m.CompletionOpen() {
+			t.Fatal("cached failure opened completion")
 		}
 	}
 

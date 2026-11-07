@@ -5,6 +5,7 @@ package app_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,11 @@ func TestE2EGoldenWelcome(t *testing.T) {
 		status := h.Model.WelcomeStatus()
 		require.False(t, status.Configured)
 		require.Contains(t, status.Problem, "no provider or model")
+
+		body := e2eWelcomeLines(h)
+		require.LessOrEqual(t, len(body), 3, "the welcome body is at most three lines: %q", body)
+		require.Contains(t, strings.Join(body, "\n"), "No model configured")
+		require.Contains(t, strings.Join(body, "\n"), "ctrl+, set up a model   ? help")
 		require.NotContains(t, h.View(), "starting")
 		h.Golden("welcome-unconfigured")
 	})
@@ -46,8 +52,29 @@ func TestE2EGoldenWelcome(t *testing.T) {
 		// A configured shell without a session is honestly "opening"; the
 		// golden pins that composition rather than pretending a session exists.
 		require.True(t, status.Working)
+
+		body := e2eWelcomeLines(h)
+		require.LessOrEqual(t, len(body), 3, "the welcome body is at most three lines: %q", body)
+		require.Contains(t, strings.Join(body, "\n"), "opening session")
+		require.Contains(t, strings.Join(body, "\n"), "esc cancel   ? help")
+		require.NotContains(t, h.View(), "Controls")
 		h.Golden("welcome-configured")
 	})
+}
+
+// e2eWelcomeLines returns the non-blank rows inside the body region, which is
+// where the welcome screen draws on an empty root feed.
+func e2eWelcomeLines(h *e2eHarness) []string {
+	h.t.Helper()
+	area := h.Model.Layout().Body
+	lines := h.Lines()
+	out := make([]string, 0, area.Dy())
+	for y := area.Min.Y; y < area.Max.Y && y < len(lines); y++ {
+		if strings.TrimSpace(lines[y]) != "" {
+			out = append(out, lines[y])
+		}
+	}
+	return out
 }
 
 func e2eTranscriptOptions(dark bool) e2eOptions {
@@ -159,7 +186,7 @@ func e2eDialogScenarios(t *testing.T) []e2eDialogScenario {
 			},
 		},
 		{
-			name: "dialogs/permissions", title: "Permission needed", opts: configured,
+			name: "dialogs/permissions", title: "Permission needed", opts: configured, needsEmpty: true,
 			open: func(h *e2eHarness) {
 				// Without a live session the approval queue only runs when a
 				// decider is installed; this is the same seam a session uses.

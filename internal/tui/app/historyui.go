@@ -26,6 +26,28 @@ const (
 	b1HistoryFilter      = "filter  "
 )
 
+// historyStash is the draft a prompt-history insertion replaced. It keeps the
+// old draft recoverable after the picker closes, not just while esc can undo
+// the insertion.
+type historyStash struct {
+	key   string
+	text  string // the inserted prompt, unchanged since insertion
+	saved string // the draft it replaced
+}
+
+// historyInserted puts a prompt from the picker in the composer while keeping
+// the draft it replaces. The old draft is persisted right away (and the pending
+// debounced write cancelled) so quitting with the inserted prompt unsent still
+// leaves the previous draft recoverable on the next start.
+func (m *Model) historyInserted(text string) {
+	if current := m.input.Value(); current != text {
+		m.historyDraft = &historyStash{key: m.Recipient(), text: text, saved: current}
+	}
+	m.invalidateDraftTick()
+	m.input.SetValue(text)
+	m.saveDraft()
+}
+
 // b1OpenHistory opens the prompt history picker above the composer.
 func (m *Model) b1OpenHistory() tea.Cmd {
 	if m.modal() != nil {
@@ -96,7 +118,7 @@ func (h *b1HistoryModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		case "left", "right", "tab", "shift+tab", "delete":
 			return overlay.Event{}, nil, true
 		default:
-			if msg.Text != "" && msg.Mod&^(tea.ModShift) == 0 {
+			if msg.Text != "" && msg.Mod&^tea.ModShift == 0 {
 				h.query += msg.Text
 				h.b1Filter()
 				return overlay.Event{}, nil, true
@@ -178,7 +200,7 @@ func (h *b1HistoryModal) Render(env overlay.Env) []string {
 	width, height := max(env.Width, 1), max(env.Height, 1)
 	t := b1Theme(env)
 	caret := t.Accent.Render("▏")
-	lines := []string{t.Accent.Render(b1HistoryFilter) + t.Text.Render(h.query) + caret}
+	lines := []string{t.Accent.Render(b1HistoryFilter) + t.Text.Render(b3OneLine(h.query)) + caret}
 	rows := min(max(height-1, 0), b1HistoryRows)
 	switch {
 	case len(h.items) == 0:
@@ -188,7 +210,7 @@ func (h *b1HistoryModal) Render(env overlay.Env) []string {
 	default:
 		h.b1Window(rows)
 		for i := h.offset; i < len(h.matches) && i < h.offset+rows; i++ {
-			text := oneLine(h.items[h.matches[i]])
+			text := b3OneLine(h.items[h.matches[i]])
 			text = xansi.Truncate(text, max(width-2, 1), "…")
 			if i == h.selected {
 				lines = append(lines, t.Selected.Render("▸ "+fitWidth(text, max(width-2, 1))))
@@ -212,11 +234,11 @@ func (h *b1HistoryModal) Footer(env overlay.Env) string {
 	if len(h.matches) > 0 {
 		current = h.selected + 1
 	}
-	return fmt.Sprintf("%d/%d · enter insert · esc restore draft", current, total)
+	return fmt.Sprintf("%d/%d, enter insert, esc restore draft", current, total)
 }
 
 func (h *b1HistoryModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {
-	x := xansi.StringWidth(b1HistoryFilter + h.query)
+	x := xansi.StringWidth(b1HistoryFilter + b3OneLine(h.query))
 	x = min(max(x, 0), max(env.Width-1, 0))
 	return overlay.Cursor{X: x, Y: 0, Shape: tea.CursorBar}, true
 }
@@ -228,7 +250,7 @@ func init() {
 	})
 
 	registerOverlay(b1HistoryInsertEvent, func(m *Model, event overlay.Event) tea.Cmd {
-		m.input.SetValue(event.Value)
+		m.historyInserted(event.Value)
 		return m.popModal()
 	})
 	registerOverlay(b1HistoryCancelEvent, func(m *Model, event overlay.Event) tea.Cmd {

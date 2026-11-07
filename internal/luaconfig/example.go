@@ -88,7 +88,9 @@ return {
   -- disables the action. These keys override display.keybindings.
   keys = {
     send = { "enter" },
-    newline = { "shift+enter", "alt+enter", "ctrl+j" },
+    -- alt+enter queues the message for the running turn instead of inserting a
+    -- newline; alt+up recalls the newest queued message.
+    newline = { "shift+enter", "ctrl+j" },
     help = { "?", "h" },
   },
 }`

@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  BUN_VERSION: 1.4.4
+  LUA_VERSION: 5.5.1
+  LUA_SHA256: 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+  GOVULNCHECK_VERSION: v1.9.0
+
+jobs:
+  test:
+    name: Build, test, lint, generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: true
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify Go module checksums
+        run: go mod verify
+
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Install Lua 5.5
+        run: |
+          curl -fsSLO "https://www.lua.org/ftp/lua-${LUA_VERSION}.tar.gz"
+          echo "${LUA_SHA256}  lua-${LUA_VERSION}.tar.gz" | sha256sum -c -
+          tar -xzf "lua-${LUA_VERSION}.tar.gz"
+          make -C "lua-${LUA_VERSION}" posix
+          sudo make -C "lua-${LUA_VERSION}" install INSTALL_TOP=/usr/local
+          lua -v
+
+      - name: Test
+        run: go test -count=1 ./tests/...
+
+      - name: Test with race detector
+        env:
+          CGO_ENABLED: "1"
+        run: go test -count=1 -race ./tests/...
+
+      - name: Banned characters
+        run: go test -count=1 ./tests/repolint
+
+      - name: Typecheck bridge
+        run: bun check
+
+      - name: Lint bridge
+        run: bunx oxlint --type-aware index.ts bridge/*.ts
+
+      - name: Lint Go
+        run: go tool -modfile=tools.mod golangci-lint run ./...
+
+      - name: Vulnerability scan
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+      - name: Check generated code is current
+        run: |
+          bun run gen
+          dirty="$(git status --porcelain -- internal/gen bridge/gen internal/store/storedb)"
+          if [ -n "$dirty" ]; then
+            echo "Generated code is stale; run 'bun run gen' and commit the result." >&2
+            echo "$dirty" >&2
+            git diff --stat -- internal/gen bridge/gen internal/store/storedb >&2
+            exit 1
+          fi
+
+      - name: Reproducible static build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/dot-agents-a ./cmd/dot-agents
+          go build -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/dot-agents-b ./cmd/dot-agents
+          cmp /tmp/dot-agents-a /tmp/dot-agents-b
+          sha256sum /tmp/dot-agents-a
+
+  cross:
+    name: Cross-compile ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: true
+
+      - name: Compile all packages
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go build ./...
+          go build -trimpath -buildvcs=false -ldflags="-s -w" \
+            -o "/tmp/dot-agents-${GOOS}-${GOARCH}" ./cmd/dot-agents

@@ -26,9 +26,17 @@ type Tool interface {
 type Workspace struct {
 	Cwd   string
 	Spill string
+
+	// shellCache is the resolved POSIX shell shared by every tool built from
+	// this Workspace. It is a pointer so copying Workspace by value (Core hands
+	// one to each tool) keeps a single resolution.
+	shellCache *shellCache
 }
 
 func Core(ws Workspace) []Tool {
+	if ws.shellCache == nil {
+		ws.shellCache = &shellCache{}
+	}
 	return []Tool{
 		read{ws}, write{ws}, edit{ws}, bash{ws}, grep{ws}, glob{ws}, list{ws},
 	}

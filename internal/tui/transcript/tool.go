@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/diff"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -132,6 +133,15 @@ type Tool struct {
 	cachedSet bool
 	hits      int
 	misses    int
+
+	// cleanOutput caches the sanitized output for the current version and
+	// output length. The body cache already avoids rebuilding a preview, but
+	// the header and a resize miss still need the clean text; this keeps one
+	// sanitize pass per output version.
+	cleanOutput  string
+	cleanVersion uint64
+	cleanLen     int
+	cleanSet     bool
 }
 
 // toolRenderKey identifies one cached body render. Every context value that
@@ -231,10 +241,25 @@ func interruptedSummary(summary string) bool {
 func (b *Tool) category() Category { return ToolCategory(b.Name) }
 
 func (b *Tool) name() string {
-	if strings.TrimSpace(b.Name) == "" {
+	name := textsafe.OneLine(b.Name)
+	if name == "" {
 		return "tool"
 	}
-	return b.Name
+	return name
+}
+
+// sanitizedOutput returns the tool output without terminal escape sequences.
+// It is the only text the body renderer, the diff scanner and the header
+// summary are allowed to read. The cache is invalidated by the block version
+// (Finish/Toggle) or a length change from a direct field write.
+func (b *Tool) sanitizedOutput() string {
+	version := b.Version()
+	if b.cleanSet && b.cleanVersion == version && b.cleanLen == len(b.Output) {
+		return b.cleanOutput
+	}
+	b.cleanOutput = sanitizeText(b.Output)
+	b.cleanVersion, b.cleanLen, b.cleanSet = version, len(b.Output), true
+	return b.cleanOutput
 }
 
 func (b *Tool) icon() string {
@@ -364,8 +389,9 @@ func (b *Tool) buildBody(c Context, width int, open bool) ([]string, int, toolIn
 		preview = toolPreviewCompactLines
 	}
 	preview = max(preview, 1)
-	if b.category() == CategoryEdit && strings.TrimSpace(b.Output) != "" {
-		if info, body, hidden, ok := b.diffBody(c, width, preview, open); ok {
+	output := b.sanitizedOutput()
+	if b.category() == CategoryEdit && strings.TrimSpace(output) != "" {
+		if info, body, hidden, ok := b.diffBody(c, width, preview, open, output); ok {
 			return body, hidden, info
 		}
 	}
@@ -373,7 +399,7 @@ func (b *Tool) buildBody(c Context, width int, open bool) ([]string, int, toolIn
 	if !open {
 		limit = preview
 	}
-	body, total := plainBodyLines(c, b.Output, max(width-2, 1), limit)
+	body, total := plainBodyLines(c, output, max(width-2, 1), limit)
 	hidden := 0
 	if !open && total > len(body) {
 		hidden = total - len(body)
@@ -390,7 +416,7 @@ func bodyBytes(lines []string) int {
 }
 
 func (b *Tool) hint(c Context, hidden, width int) string {
-	text := fmt.Sprintf("… %d more lines · %s · click to expand", hidden, hintOpen)
+	text := fmt.Sprintf("… %d more lines, %s, click to expand", hidden, hintOpen)
 	return "  " + c.Theme.Faint.Render(xansi.Truncate(text, max(width-2, 1), "…"))
 }
 
@@ -423,6 +449,25 @@ func (b *Tool) header(c Context, width int, info toolInfo) string {
 
 func (b *Tool) leftHeader(c Context, room int, info toolInfo) string {
 	t := c.Theme
+	label := singleLine(b.Label)
+	if label == "" && info.diff {
+		label = singleLine(info.path)
+	}
+	if c.Accessible {
+		// Linear mode names the role and the tool instead of relying on a
+		// glyph or color. Running state is a static ellipsis, never a spinner.
+		left := t.Muted.Render("Tool ") + b.nameStyle(t).Render(b.name()) + t.Muted.Render(":")
+		if label != "" {
+			left += " " + t.Faint.Render(label)
+		}
+		if b.state() == toolRunning {
+			left += t.Accent.Render(" …")
+		}
+		if lipgloss.Width(left) > room {
+			left = xansi.Truncate(left, max(room, 1), "…")
+		}
+		return left
+	}
 	icon := b.icon()
 	iconStyle := b.nameStyle(t)
 	switch b.state() {
@@ -445,10 +490,6 @@ func (b *Tool) leftHeader(c Context, room int, info toolInfo) string {
 	gutter := iconStyle.Render(icon)
 	if pad := 2 - lipgloss.Width(icon); pad > 0 {
 		gutter += strings.Repeat(" ", pad)
-	}
-	label := singleLine(b.Label)
-	if label == "" && info.diff {
-		label = singleLine(info.path)
 	}
 	left := gutter + b.nameStyle(t).Render(b.name())
 	if label != "" {
@@ -499,7 +540,7 @@ func (b *Tool) completedSummary(info toolInfo) string {
 	}
 	switch b.category() {
 	case CategoryRead, CategorySearch:
-		if n := lineCount(b.Output); n > 0 {
+		if n := lineCount(b.sanitizedOutput()); n > 0 {
 			return fmt.Sprintf("%d lines", n)
 		}
 	case CategoryShell:
@@ -515,15 +556,15 @@ func (b *Tool) completedSummary(info toolInfo) string {
 // diffs only parse the preview prefix; the hidden count and the header stats
 // come from a raw line scan that mirrors the diff parser without allocating a
 // Line per line.
-func (b *Tool) diffBody(c Context, width, preview int, open bool) (toolInfo, []string, int, bool) {
-	scan := scanDiff(b.Output, preview+toolDiffPrefixSlack)
+func (b *Tool) diffBody(c Context, width, preview int, open bool, output string) (toolInfo, []string, int, bool) {
+	scan := scanDiff(output, preview+toolDiffPrefixSlack)
 	diffOutput := scan.hunks > 0 || scan.added > 0 || scan.removed > 0 ||
 		(scan.lines == 0 && scan.edited != "")
 	if !diffOutput {
 		return toolInfo{}, nil, 0, false
 	}
 	if open {
-		file := diff.ParseWithPath(b.Output, b.Label)
+		file := diff.ParseWithPath(output, b.Label)
 		if len(file.Lines) == 0 && file.Path == "" {
 			return toolInfo{}, nil, 0, false
 		}
@@ -670,8 +711,11 @@ func firstLine(text string) string {
 	return ""
 }
 
+// singleLine sanitizes and flattens text for a one-line header field. It is
+// the gate for tool names, labels, summaries and first output lines: none of
+// them may carry terminal escapes or Unicode bidi controls.
 func singleLine(text string) string {
-	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r", ""), "\n", " "))
+	return textsafe.OneLine(text)
 }
 
 // expandTabs expands tabs on fixed-width tab stops, skipping ANSI escape

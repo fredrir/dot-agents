@@ -33,6 +33,9 @@ type Env struct {
 	Frame         int
 	Now           time.Time
 	Compact       bool
+	// Accessible requests the linear screen-reader presentation (static
+	// status, numbered choices, no animated glyphs).
+	Accessible bool
 }
 
 // Cursor is a caret position relative to the first line and column of rendered content.

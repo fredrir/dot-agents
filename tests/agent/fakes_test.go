@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"iter"
 	"sync"
 	"testing"
@@ -57,8 +58,15 @@ func (h *host) WaitInbox(ctx context.Context) error {
 }
 
 func (h *host) deliver(message agent.InboxMessage) {
+	h.deliverAll(message)
+}
+
+// deliverAll queues a whole batch under one lock, so the next pull sees every
+// message in it. deliver alone races the deliver goroutine and cannot test
+// grouping deterministically.
+func (h *host) deliverAll(messages ...agent.InboxMessage) {
 	h.mu.Lock()
-	h.inbox = append(h.inbox, message)
+	h.inbox = append(h.inbox, messages...)
 	h.mu.Unlock()
 	h.wake <- struct{}{}
 }
@@ -119,12 +127,14 @@ type step struct {
 	thinking string
 	calls    []llm.Part
 	block    chan struct{}
+	err      string
 }
 
 type provider struct {
 	mu       sync.Mutex
 	steps    []step
 	requests []llm.Request
+	window   int64
 }
 
 func (p *provider) Stream(ctx context.Context, req llm.Request) iter.Seq[llm.Event] {
@@ -152,6 +162,10 @@ func (p *provider) Stream(ctx context.Context, req llm.Request) iter.Seq[llm.Eve
 				return
 			}
 		}
+		if next.err != "" {
+			b.Finish(llm.StopError, nil, errors.New(next.err))
+			return
+		}
 		b.Finish(llm.StopEnd, &llm.Usage{Input: 10, Output: 5}, nil)
 	}
 }
@@ -171,7 +185,10 @@ func (p *provider) count() int {
 type catalog struct{ provider *provider }
 
 func (c catalog) Resolve(string) (llm.Model, error) {
-	return llm.Model{Ref: ref, ID: "model", Name: "Model", Provider: c.provider, Thinking: []string{"high"}}, nil
+	return llm.Model{
+		Ref: ref, ID: "model", Name: "Model", Provider: c.provider, Thinking: []string{"high"},
+		ContextWindow: c.provider.window,
+	}, nil
 }
 
 type echo struct{}

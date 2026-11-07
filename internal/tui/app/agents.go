@@ -88,6 +88,10 @@ func (m *Model) onTeam(updates []client.TeamUpdate) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	}
+	// A child that just stopped working can receive the prompts held for it.
+	if cmd := m.flushIdleChildQueues(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	if m.child == nil {
 		return tea.Batch(cmds...)
 	}

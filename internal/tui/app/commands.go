@@ -37,14 +37,14 @@ var builtInCommands = []palette.Item{
 	{Title: "/agents", Value: "agents"},
 	{Title: "/resume", Value: "resume"},
 	{Title: "/new", Value: "new"},
-	{Title: "/mode", Value: "mode"},
+	{Title: "/mode", Hint: "alt+m", Value: "mode"},
 	{Title: "/plan", Value: "plan"},
 	{Title: "/theme", Value: "theme"},
 	{Title: "/width", Value: "width"},
 	{Title: "/compact", Value: "compact"},
 	{Title: "/queue", Value: "queue"},
 	{Title: "/retry", Value: "retry"},
-	{Title: "/dismiss", Hint: "ctrl+shift+x", Value: "dismiss"},
+	{Title: "/dismiss", Value: "dismiss"},
 	{Title: "/toggle-thinking", Value: "toggle-thinking"},
 	{Title: "/toggle-tools", Value: "toggle-tools"},
 	{Title: "/quit", Value: "quit"},
@@ -77,6 +77,8 @@ var commandBindings = map[string]keymap.Action{
 	"plan":            keymap.Plan,
 	"queue":           keymap.QueueEdit,
 	"retry":           keymap.Retry,
+	"dismiss":         keymap.DismissIssue,
+	"thinking":        keymap.ThinkingLevel,
 	"toggle-thinking": keymap.ToggleThinking,
 	"toggle-tools":    keymap.ToggleTools,
 	"quit":            keymap.Quit,
@@ -188,16 +190,20 @@ func (m *Model) stub(feature string) tea.Cmd {
 	return m.notify(feature+" is coming in this build", toastInfo)
 }
 
+// toggleThinking flips thinking blocks through setDisplay, so the choice is
+// applied, persisted and restored on the next start instead of only living in
+// this run's model.
 func (m *Model) toggleThinking() tea.Cmd {
-	m.showThinking = !m.showThinking
-	m.display.Thinking = m.showThinking
-	return m.notify("thinking blocks "+onOff(m.showThinking), toastInfo)
+	display := m.display
+	display.Thinking = !display.Thinking
+	return tea.Batch(m.setDisplay(display), m.notify("thinking blocks "+onOff(display.Thinking), toastInfo))
 }
 
+// toggleTools flips tool output the same way thinking blocks are toggled.
 func (m *Model) toggleTools() tea.Cmd {
-	m.showTools = !m.showTools
-	m.display.Tools = m.showTools
-	return m.notify("tool output "+onOff(m.showTools), toastInfo)
+	display := m.display
+	display.Tools = !display.Tools
+	return tea.Batch(m.setDisplay(display), m.notify("tool output "+onOff(display.Tools), toastInfo))
 }
 
 func onOff(value bool) string {
@@ -325,19 +331,20 @@ func (m *Model) pickThinking() tea.Cmd {
 	return m.openPicker(pickThinking, "thinking", items, status.Thinking)
 }
 
-func (m *Model) cycleThinking() tea.Cmd {
+func (m *Model) cycleThinking() {
 	if m.session == nil {
-		return nil
+		return
 	}
 	status := m.session.Agent.Status()
 	if levels := thinkingLevels(status.Model); len(levels) > 0 {
 		_ = m.session.Agent.SetThinking(levels[(slices.Index(levels, status.Thinking)+1)%len(levels)])
 	}
-	return nil
 }
 
-// expandAllTools opens every tool block, then lifts the global override.
-func (m *Model) expandAllTools() {
+// expandAllTools opens every tool block, then lifts the global override. The
+// override goes through setDisplay so expanding tools stays expanded after a
+// restart; the return value carries that asynchronous preference write.
+func (m *Model) expandAllTools() tea.Cmd {
 	for _, block := range m.blocks() {
 		tool, ok := block.(*transcript.Tool)
 		if !ok || tool.Open == nil || *tool.Open {
@@ -345,8 +352,12 @@ func (m *Model) expandAllTools() {
 		}
 		tool.Toggle(transcript.Context{Tools: true})
 	}
-	m.showTools = true
-	m.display.Tools = true
+	if m.display.Tools && m.showTools {
+		return nil
+	}
+	display := m.display
+	display.Tools = true
+	return m.setDisplay(display)
 }
 
 func (m *Model) pickAgent() tea.Cmd {

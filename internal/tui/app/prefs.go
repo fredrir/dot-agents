@@ -1,6 +1,9 @@
 package app
 
 import (
+	"os"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/fredrir/dot-agents/internal/configsource"
@@ -43,13 +46,32 @@ func (m *Model) loadDisplay() {
 		display = prefs.Defaults()
 		m.addIssue(IssueWarn, "display preferences could not be loaded", err.Error(), true, nil)
 	}
+	// The environment wins over the persisted value so a screen reader can be
+	// turned on without editing display.json. It is intentionally not saved.
+	if screenReaderEnv() {
+		display.ScreenReader = true
+	}
 	m.display = display
 	m.applyDisplay()
+}
+
+// screenReaderEnv reports whether DOT_AGENTS_SCREEN_READER enables the linear
+// presentation for this process.
+func screenReaderEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("DOT_AGENTS_SCREEN_READER"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // setDisplay applies d at runtime and persists it. Invalid values become a
 // persistent issue and leave the current preferences untouched.
 func (m *Model) setDisplay(d prefs.Display) tea.Cmd {
+	if screenReaderEnv() {
+		d.ScreenReader = true
+	}
 	display, err := prefs.Validate(d)
 	if err != nil {
 		m.addIssue(IssueWarn, "display preferences were not changed", err.Error(), true, nil)

@@ -104,7 +104,7 @@ func TestBenchSmoke(t *testing.T) {
 	})
 
 	t.Run("find", func(t *testing.T) {
-		lines := benchFindLines(10_000)
+		lines := benchFindLines()
 		state := find.State{Query: find.Query{Text: "needle"}}
 		state.Search(lines)
 		if len(state.Matches) == 0 {
@@ -189,5 +189,4 @@ func TestBenchSmoke(t *testing.T) {
 			}
 		}
 	})
-
 }

@@ -117,9 +117,7 @@ func decodeDocument(name string, raw []byte) (Document, error) {
 	if _, err := keymap.From(keys); err != nil {
 		d.add("keys", "%v", err)
 	}
-	for _, problem := range flatten(file.Validate()) {
-		d.problems = append(d.problems, problem)
-	}
+	d.problems = append(d.problems, flatten(file.Validate())...)
 
 	document := Document{File: file, Display: display, Keys: keys, Warnings: d.warnings}
 	if len(d.problems) == 0 {

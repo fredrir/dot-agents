@@ -29,6 +29,9 @@ func TestMissingFileReturnsDefaults(t *testing.T) {
 	require.False(t, got.Thinking)
 	require.False(t, got.Tools)
 	require.True(t, got.Notifications)
+	require.True(t, got.Mouse)
+	require.True(t, got.AltScreen)
+	require.False(t, got.ScreenReader)
 	require.Nil(t, got.Keybindings)
 	require.NoFileExists(t, path)
 }
@@ -43,6 +46,9 @@ func TestRoundTrip(t *testing.T) {
 		Thinking:      true,
 		Tools:         true,
 		Notifications: false,
+		Mouse:         true,
+		AltScreen:     false,
+		ScreenReader:  true,
 		Keybindings: map[string][]string{
 			"send":   {"ctrl+enter"},
 			"search": {},
@@ -173,7 +179,7 @@ func TestLoadMergesDefaultsForAbsentFields(t *testing.T) {
 	writeFile(t, path, `{"theme":"dark"}`)
 	got, err := prefs.Load(path)
 	require.NoError(t, err)
-	require.Equal(t, prefs.Display{Theme: prefs.ThemeDark, Notifications: true}, got)
+	require.Equal(t, prefs.Display{Theme: prefs.ThemeDark, Notifications: true, Mouse: true, AltScreen: true}, got)
 
 	writeFile(t, path, `{}`)
 	got, err = prefs.Load(path)
@@ -297,5 +303,8 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "\"theme\": \"auto\"")
 	require.Contains(t, string(raw), "\"notifications\": true")
+	require.Contains(t, string(raw), "\"mouse\": true")
+	require.Contains(t, string(raw), "\"altScreen\": true")
+	require.Contains(t, string(raw), "\"screenReader\": false")
 	require.True(t, strings.HasSuffix(string(raw), "\n"), "file ends with a newline")
 }

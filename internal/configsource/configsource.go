@@ -8,6 +8,10 @@
 //  3. $XDG_CONFIG_HOME/dot-agents/init.lua when it exists
 //  4. $XDG_CONFIG_HOME/dot-agents/settings.json
 //
+// A leading ~/ in an explicit path or DOT_AGENTS_CONFIG is expanded to the
+// user's home directory, because those values can reach the process unexpanded
+// (shell assignments, unit files, scripts).
+//
 // Without XDG_CONFIG_HOME the directory is ~/.config/dot-agents. A missing
 // explicit file is an error. A missing default settings.json is not: [Load]
 // returns a [Source] with Missing set and an empty [config.File], so first-run
@@ -65,7 +69,8 @@ type Source struct {
 }
 
 // Load resolves the configuration and loads it. explicit is the --config
-// value; empty means use DOT_AGENTS_CONFIG or the default location.
+// value; empty means use DOT_AGENTS_CONFIG or the default location. A leading
+// ~/ is expanded in both.
 //
 // On a load error the returned Source still carries Path and Format, so the
 // caller can show and edit the file that failed.
@@ -166,9 +171,14 @@ func DefaultInitPath() (string, error) {
 	return filepath.Join(dir, "init.lua"), nil
 }
 
-// InitPath is the file "config init" writes: the resolved Lua path, or
+// InitPath is the file "config init" writes. An explicit path is returned as
+// given (with ~/ expanded), so "config init --config custom/init.lua" creates
+// exactly that file. Without one it is the resolved Lua path, or
 // DefaultInitPath when the current resolution is JSON.
-func InitPath() (string, error) {
+func InitPath(explicit string) (string, error) {
+	if path := strings.TrimSpace(explicit); path != "" {
+		return Expand(path), nil
+	}
 	path, format, err := Resolve("")
 	if err != nil {
 		return "", err
@@ -177,6 +187,23 @@ func InitPath() (string, error) {
 		return path, nil
 	}
 	return DefaultInitPath()
+}
+
+// Expand expands a leading ~/ (or a lone ~) to the user's home directory. Other
+// paths, including ~user/..., are returned unchanged. Use it for every path a
+// user typed or exported; the XDG default locations need no expansion.
+func Expand(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, path[2:])
 }
 
 // DisplayPath is where the TUI persists runtime display preferences. It lives
@@ -273,10 +300,14 @@ func MergeDisplayChecked(base prefs.Display, lua *prefs.Display, saved *prefs.Di
 }
 
 func explicitPath(explicit string) string {
-	if path := strings.TrimSpace(explicit); path != "" {
-		return path
+	var path string
+	if path = strings.TrimSpace(explicit); path == "" {
+		path = strings.TrimSpace(os.Getenv(config.EnvConfig))
 	}
-	return strings.TrimSpace(os.Getenv(config.EnvConfig))
+	if path == "" {
+		return ""
+	}
+	return Expand(path)
 }
 
 func cloneKeys(source map[string][]string) map[string][]string {

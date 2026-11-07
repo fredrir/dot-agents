@@ -68,6 +68,11 @@ func (m *Model) inputUpdate(msg tea.Msg) tea.Cmd {
 	if m.input.Value() == before || m.input.Editing() {
 		return cmd
 	}
+	// Clearing the draft is one of the moments a deferred approval may take
+	// focus (submitting and closing a dialog are the others).
+	if m.input.Value() == "" {
+		m.syncPermissionModal()
+	}
 	tick := m.scheduleDraftSave()
 	if cmd == nil {
 		return tick

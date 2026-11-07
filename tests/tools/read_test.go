@@ -43,7 +43,9 @@ func TestReadDefaultLimit(t *testing.T) {
 	files(t, dir, map[string]string{"a.txt": numberedLines(2500)})
 	result := run(t, tools.Workspace{Cwd: dir}, "read", map[string]any{"path": "a.txt"})
 	require.Equal(t, "2000 lines", result.Summary)
-	require.Contains(t, result.Text, "  2000\tline 2000\n\n[lines 1-2000 of 2500]")
+	require.Contains(t, result.Text, "[lines 1-2000 of 2500]")
+	require.Contains(t, result.Text, "[truncated:", "the default model-facing byte cap applies")
+	require.Less(t, len(result.Text), 40<<10)
 	require.NotContains(t, result.Text, "line 2001")
 }
 

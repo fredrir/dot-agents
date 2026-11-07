@@ -28,14 +28,20 @@ func benchJSONBody(role, text string) string {
 	return fmt.Sprintf(`{"role":%q,"parts":[{"kind":"text","text":%q}]}`, role, text)
 }
 
-// benchSeedConversations creates teams conversations, each with an opener,
+// Seeded row counts shared by the store benchmarks and their smoke test.
+const (
+	benchSeedTeams                = 1000
+	benchSeedSearchRowsPerSession = 500
+)
+
+// benchSeedConversations creates benchSeedTeams conversations, each with an opener,
 // assistant reply, follow-up user message and tool row. Every third team also
 // gets a summary containing "needle"; every fifth opener does too.
-func benchSeedConversations(tb testing.TB, db *store.Store, teams int) {
+func benchSeedConversations(tb testing.TB, db *store.Store) {
 	tb.Helper()
 	ctx := context.Background()
 	err := db.Tx(ctx, func(q *storedb.Queries) error {
-		for i := 0; i < teams; i++ {
+		for i := 0; i < benchSeedTeams; i++ {
 			id := fmt.Sprintf("team-%04d", i)
 			now := int64(i + 1)
 			if err := q.UpsertTeam(ctx, storedb.UpsertTeamParams{
@@ -124,7 +130,7 @@ func benchSeedTranscript(tb testing.TB, db *store.Store, session string, rows in
 // conversations with four transcript rows each.
 func BenchmarkStoreListConversationsPage(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedConversations(b, db, 1000)
+	benchSeedConversations(b, db)
 	ctx := context.Background()
 	params := storedb.ListConversationsPageParams{Limit: 50, Offset: 0}
 	b.ReportAllocs()
@@ -142,7 +148,7 @@ func BenchmarkStoreListConversationsPage(b *testing.B) {
 // search over names, summaries and every user opener.
 func BenchmarkStoreListConversationsPageSearch(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedConversations(b, db, 1000)
+	benchSeedConversations(b, db)
 	ctx := context.Background()
 	params := storedb.ListConversationsPageParams{Search: "needle", Limit: 50, Offset: 0}
 	b.ReportAllocs()
@@ -159,7 +165,7 @@ func BenchmarkStoreListConversationsPageSearch(b *testing.B) {
 // BenchmarkStoreCountConversations measures the count that backs picker paging.
 func BenchmarkStoreCountConversations(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedConversations(b, db, 1000)
+	benchSeedConversations(b, db)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -239,7 +245,7 @@ func BenchmarkStoreLastTranscriptSeq(b *testing.B) {
 // `go test` runs catch schema or query regressions.
 func TestBenchStoreSmoke(t *testing.T) {
 	db := benchOpenStore(t)
-	benchSeedConversations(t, db, 1000)
+	benchSeedConversations(t, db)
 	ctx := context.Background()
 	rows, err := db.Q().ListConversationsPage(ctx, storedb.ListConversationsPageParams{Limit: 50})
 	if err != nil || len(rows) != 50 {
@@ -271,7 +277,7 @@ func TestBenchStoreSmoke(t *testing.T) {
 // benchSeedSearchRows creates sessions*rowsPerSession transcript rows with a
 // shared term ("streamed") in every row, a rare term ("needlemarker") in every
 // hundredth row, and tool-result diffs in every tenth row.
-func benchSeedSearchRows(tb testing.TB, db *store.Store, sessions, rowsPerSession int) {
+func benchSeedSearchRows(tb testing.TB, db *store.Store, sessions int) {
 	tb.Helper()
 	ctx := context.Background()
 	err := db.Tx(ctx, func(q *storedb.Queries) error {
@@ -288,9 +294,10 @@ func benchSeedSearchRows(tb testing.TB, db *store.Store, sessions, rowsPerSessio
 			}); err != nil {
 				return err
 			}
-			for r := 1; r <= rowsPerSession; r++ {
+			for r := 1; r <= benchSeedSearchRowsPerSession; r++ {
 				seq := int64(r)
-				role, body := "user", ""
+				role := "user"
+				var body string
 				text := fmt.Sprintf("streamed row %d in session %s with build output and code", r, session)
 				if r%100 == 0 {
 					text += " needlemarker"
@@ -324,7 +331,7 @@ func benchSeedSearchRows(tb testing.TB, db *store.Store, sessions, rowsPerSessio
 // that matches every row and returns the first page plus the total count.
 func BenchmarkStoreSearchTranscripts100k(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedSearchRows(b, db, 200, 500)
+	benchSeedSearchRows(b, db, 200)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -341,7 +348,7 @@ func BenchmarkStoreSearchTranscripts100k(b *testing.B) {
 // in every hundredth row, the common interactive case.
 func BenchmarkStoreSearchTranscripts100kRare(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedSearchRows(b, db, 200, 500)
+	benchSeedSearchRows(b, db, 200)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -358,7 +365,7 @@ func BenchmarkStoreSearchTranscripts100kRare(b *testing.B) {
 // conversations.
 func BenchmarkStoreSearchSessions100k(b *testing.B) {
 	db := benchOpenStore(b)
-	benchSeedSearchRows(b, db, 200, 500)
+	benchSeedSearchRows(b, db, 200)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -375,7 +382,7 @@ func BenchmarkStoreSearchSessions100k(b *testing.B) {
 // points on a smaller 10k-row ledger so normal test runs exercise them.
 func TestBenchStoreSearchSmoke(t *testing.T) {
 	db := benchOpenStore(t)
-	benchSeedSearchRows(t, db, 20, 500)
+	benchSeedSearchRows(t, db, 20)
 	ctx := context.Background()
 
 	hits, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "needlemarker", Limit: 10})

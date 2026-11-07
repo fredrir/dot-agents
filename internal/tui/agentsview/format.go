@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/textsafe"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
@@ -44,13 +45,14 @@ func Elapsed(now, started time.Time) string {
 	}
 }
 
-// Preview collapses all whitespace and truncates text to width cells. It is
-// ANSI aware: escape sequences are preserved and never counted as width.
+// Preview sanitizes text, collapses all whitespace and truncates it to width
+// cells. Escape sequences and dangerous Unicode format controls are removed
+// before the width is measured.
 func Preview(text string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	text = oneLine(text)
+	text = textsafe.OneLine(text)
 	if text == "" {
 		return ""
 	}
@@ -67,40 +69,6 @@ func envTheme(env overlay.Env) *theme.Theme {
 		return env.Theme
 	}
 	return fallbackTheme
-}
-
-func oneLine(text string) string {
-	if normalizedOneLine(text) {
-		return text
-	}
-	return strings.Join(strings.Fields(text), " ")
-}
-
-// normalizedOneLine reports whether oneLine would return text unchanged: no
-// leading/trailing whitespace, no repeated spaces and no other ASCII space
-// bytes. Non-ASCII input falls back to strings.Fields so Unicode spaces keep
-// their existing behavior.
-func normalizedOneLine(text string) bool {
-	if text == "" {
-		return true
-	}
-	previousSpace := false
-	for i := 0; i < len(text); i++ {
-		switch c := text[i]; {
-		case c == ' ':
-			if i == 0 || i == len(text)-1 || previousSpace {
-				return false
-			}
-			previousSpace = true
-		case c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r':
-			return false
-		case c >= 0x80:
-			return false
-		default:
-			previousSpace = false
-		}
-	}
-	return true
 }
 
 func compact(n int64) string {

@@ -137,9 +137,15 @@ func (k *Kernel) publishAgent(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
+	k.publishRow(row)
+}
+
+// publishRow broadcasts one already-read row, so callers that need the row for
+// another purpose do not fetch it twice.
+func (k *Kernel) publishRow(row storedb.Agent) {
 	view := viewOf(row, parentAddressOf(row))
 	if row.ID == k.rootID {
 		view.Status = k.rootStatus()
 	}
-	k.bus.Publish(Event{Kind: EventAgent, AgentID: id, Agent: &view})
+	k.bus.Publish(Event{Kind: EventAgent, AgentID: row.ID, Agent: &view})
 }

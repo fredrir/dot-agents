@@ -50,7 +50,7 @@ func TestFixModalOverflowDrawsCueAndForwardsScroll(t *testing.T) {
 
 	view := strings.Split(plainView(model), "\n")
 	last := view[snapshot.ModalContent.Min.Y+snapshot.ModalContent.Dy()-1]
-	require.Contains(t, last, "more · pgup/pgdn")
+	require.Contains(t, last, "more, pgup/pgdn")
 	require.Contains(t, plainView(model), "line 00")
 
 	content := snapshot.ModalContent
@@ -72,8 +72,8 @@ func TestFixModalWithoutScrollAdvertisesResize(t *testing.T) {
 	model.PushModal(&recordModal{lines: fixOverflowLines(100)})
 	model.View()
 	view := plainView(model)
-	require.Contains(t, view, "more · resize")
-	require.NotContains(t, view, "more · pgup/pgdn")
+	require.Contains(t, view, "more, resize")
+	require.NotContains(t, view, "more, pgup/pgdn")
 }
 
 func TestFixModalWithoutOverflowHasNoCue(t *testing.T) {
@@ -81,5 +81,5 @@ func TestFixModalWithoutOverflowHasNoCue(t *testing.T) {
 	b1Size(t, model, 100, 24)
 	model.PushModal(&fixScrollModal{lines: []string{"one", "two"}})
 	model.View()
-	require.NotContains(t, plainView(model), "more ·")
+	require.NotContains(t, plainView(model), "more,")
 }

@@ -55,13 +55,46 @@ func TestSystemPromptNamesBothDelegationTools(t *testing.T) {
 	require.Contains(t, prompt, "A shared task board is available in this session.")
 }
 
-func TestChildIdentityAddsDepthLimitOnlyAtTheLimit(t *testing.T) {
-	below := protocol.ChildIdentity("lead", "agent-1", 1, 2)
-	require.True(t, strings.HasPrefix(below, "You are a subagent delegated by agent \"lead\".\nYour name is \"agent-1\"."))
-	require.NotContains(t, below, "remaining levels 0")
-	at := protocol.ChildIdentity("lead", "agent-1", 1, 1)
-	require.Contains(t, at, "Delegation depth for `subagent`: current 1, maximum 1, remaining levels 0.")
-	require.Contains(t, at, "Delegation depth for `subagent_fork`: current 1, maximum 1, remaining levels 0.")
+func TestLeafSystemPromptKeepsTeamPolicyWithoutDelegationGuidance(t *testing.T) {
+	leaf := protocol.SystemPromptFor(false)
+	require.Equal(t, protocol.SystemPromptFor(true), protocol.SystemPrompt(), "the default prompt allows delegation")
+	require.NotContains(t, leaf, "Start independent delegations")
+	require.Contains(t, leaf, "A shared task board is available in this session.")
+}
+
+func TestToolsForRemovesDelegationAtTheDepthLimit(t *testing.T) {
+	root := toolNames(protocol.ToolsFor(0, 1))
+	require.Contains(t, root, protocol.ToolSubagent)
+	require.Contains(t, root, protocol.ToolSubagentFork)
+	require.Contains(t, root, protocol.ToolSendMessage)
+
+	leaf := toolNames(protocol.ToolsFor(1, 1))
+	require.NotContains(t, leaf, protocol.ToolSubagent)
+	require.NotContains(t, leaf, protocol.ToolSubagentFork)
+	require.Contains(t, leaf, protocol.ToolSendMessage, "a leaf can still report to its parent")
+	require.Contains(t, leaf, protocol.ToolTaskList)
+
+	rootAtZero := toolNames(protocol.ToolsFor(0, 0))
+	require.NotContains(t, rootAtZero, protocol.ToolSubagent, "maxDepth 0 makes even the root a leaf")
+
+	resp := toolNames(protocol.ResponderTools())
+	require.Equal(t, []string{protocol.ToolAnswerDialog}, resp)
+}
+
+func toolNames(tools []protocol.Tool) []string {
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func TestChildIdentityDoesNotRepeatTheDepthLimit(t *testing.T) {
+	identity := protocol.ChildIdentity("lead", "agent-1")
+	require.True(t, strings.HasPrefix(identity, "You are a subagent delegated by agent \"lead\".\nYour name is \"agent-1\"."))
+	require.NotContains(t, identity, "remaining levels 0")
+	require.NotContains(t, identity, "Delegation depth for")
+	require.Contains(t, identity, "send_message")
 }
 
 func TestSettlementWording(t *testing.T) {

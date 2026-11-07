@@ -35,8 +35,10 @@ func TestTextToolOutputAppearsExactlyOnce(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("unique-output-line-%02d", i))
 	}
 	blocks := []transcript.Block{
-		&transcript.Tool{Name: "bash", Label: "make", Summary: "exit 2", Failed: true,
-			Output: strings.Join(lines, "\n")},
+		&transcript.Tool{
+			Name: "bash", Label: "make", Summary: "exit 2", Failed: true,
+			Output: strings.Join(lines, "\n"),
+		},
 	}
 	out, err := export.String(blocks, testContext(), testOptions(export.Text))
 	require.NoError(t, err)

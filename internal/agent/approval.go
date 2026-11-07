@@ -385,8 +385,10 @@ func (a *Agent) gate(ctx context.Context, call llm.Part) (tools.Result, bool) {
 
 	// A child has no dialog of its own. Rather than hanging until the approval
 	// timeout, tell it to choose a safer path or report back to its parent.
+	// This is a policy boundary, not the user declining: it must not count
+	// toward the denial brake, which exists to stop a model retrying decisions
+	// the user already refused.
 	if !root && approvals == nil {
-		a.recordDenial()
 		return childApprovalBlocked(call, a.toolbox.label(call)), true
 	}
 	answer, outcome := a.ask(ctx, call, policy, decision)
@@ -539,9 +541,6 @@ func planBlocked(call llm.Part, class ToolClass, label string) tools.Result {
 	}
 	text := "plan mode: no changes were made; present a plan and ask the user to switch modes (alt+m).\n\n" +
 		"attempted: " + action + " (" + class.String() + ")"
-	if args := strings.TrimSpace(call.Arguments); args != "" && args != "{}" {
-		text += "\narguments: " + clip(args, 600)
-	}
 	return tools.Result{Text: text, Summary: "plan mode"}
 }
 

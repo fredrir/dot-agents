@@ -317,14 +317,53 @@ func TestDisplayPath(t *testing.T) {
 
 func TestInitPath(t *testing.T) {
 	dir := isolate(t)
-	path, err := configsource.InitPath()
+	path, err := configsource.InitPath("")
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(dir, "init.lua"), path)
 
 	lua := write(t, path, validLua)
-	path, err = configsource.InitPath()
+	path, err = configsource.InitPath("")
 	require.NoError(t, err)
 	require.Equal(t, lua, path)
+
+	explicit := filepath.Join(t.TempDir(), "custom", "init.lua")
+	path, err = configsource.InitPath(explicit)
+	require.NoError(t, err)
+	require.Equal(t, explicit, path)
+	require.NoFileExists(t, path, "InitPath must not create the file")
+}
+
+func TestExplicitPathsExpandTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(config.EnvConfig, "")
+
+	require.Equal(t, filepath.Join(home, "cfg", "init.lua"), configsource.Expand("~/cfg/init.lua"))
+	require.Equal(t, home, configsource.Expand("~"))
+	require.Equal(t, "~someone/init.lua", configsource.Expand("~someone/init.lua"), "only ~/ is ours")
+	require.Equal(t, "/abs/init.lua", configsource.Expand("/abs/init.lua"))
+
+	envPath := write(t, filepath.Join(home, "env", "settings.json"), validJSON)
+	t.Setenv(config.EnvConfig, "~/env/settings.json")
+	path, format, err := configsource.Resolve("")
+	require.NoError(t, err)
+	require.Equal(t, envPath, path)
+	require.Equal(t, configsource.FormatJSON, format)
+
+	source, err := configsource.Load("")
+	require.NoError(t, err)
+	require.Equal(t, envPath, source.Path)
+
+	explicitPath := write(t, filepath.Join(home, "arg", "init.lua"), validLua)
+	path, format, err = configsource.Resolve("~/arg/init.lua")
+	require.NoError(t, err)
+	require.Equal(t, explicitPath, path)
+	require.Equal(t, configsource.FormatLua, format, "the explicit argument wins over DOT_AGENTS_CONFIG")
+
+	path, err = configsource.InitPath("~/new/custom.lua")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(home, "new", "custom.lua"), path)
 }
 
 func TestConfigDirFallsBackToHome(t *testing.T) {

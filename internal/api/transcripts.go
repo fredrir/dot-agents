@@ -14,7 +14,11 @@ func (h *Handler) AppendTranscript(ctx context.Context, req *connect.Request[v1.
 	for _, message := range req.Msg.GetMessagesJson() {
 		messages = append(messages, json.RawMessage(message))
 	}
-	last, err := h.kernel.AppendTranscript(ctx, caller(req.Msg.GetCaller()), req.Msg.GetSession(), messages)
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	last, err := h.kernel.AppendTranscript(ctx, who, req.Msg.GetSession(), messages)
 	if err != nil {
 		return nil, toConnect(err)
 	}
@@ -22,7 +26,11 @@ func (h *Handler) AppendTranscript(ctx context.Context, req *connect.Request[v1.
 }
 
 func (h *Handler) ReadTranscript(ctx context.Context, req *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error) {
-	entries, err := h.kernel.ReadTranscript(ctx, caller(req.Msg.GetCaller()), req.Msg.GetSession(), req.Msg.GetAfterSeq())
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	entries, err := h.kernel.ReadTranscript(ctx, who, req.Msg.GetSession(), req.Msg.GetAfterSeq())
 	if err != nil {
 		return nil, toConnect(err)
 	}

@@ -144,6 +144,7 @@ func (h *cHost) ReadTranscript(_ context.Context, session string) ([]llm.Message
 	defer h.mu.Unlock()
 	return append([]llm.Message(nil), h.transcripts[session]...), nil
 }
+
 func (h *cHost) AppendTranscript(_ context.Context, session string, messages ...llm.Message) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

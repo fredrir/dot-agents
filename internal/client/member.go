@@ -9,6 +9,7 @@ import (
 
 	"github.com/fredrir/dot-agents/internal/agent"
 	v1 "github.com/fredrir/dot-agents/internal/gen/dotagents/v1"
+	"github.com/fredrir/dot-agents/internal/kernel"
 	"github.com/fredrir/dot-agents/internal/llm"
 	"github.com/fredrir/dot-agents/internal/tools"
 )
@@ -18,6 +19,15 @@ type Member struct {
 	rpc    RPC
 	caller *v1.Caller
 	inbox  *watch
+	token  string
+}
+
+func withToken[T any](m *Member, msg *T) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	if m.token != "" {
+		req.Header().Set(kernel.RootTokenHeader, m.token)
+	}
+	return req
 }
 
 var _ agent.Host = (*Member)(nil)
@@ -25,7 +35,7 @@ var _ agent.Host = (*Member)(nil)
 func (m *Member) AgentID() string { return m.caller.GetAgentId() }
 
 func (m *Member) CallTool(ctx context.Context, call agent.ToolCall) (tools.Result, error) {
-	response, err := m.rpc.CallTool(ctx, connect.NewRequest(&v1.CallToolRequest{
+	response, err := m.rpc.CallTool(ctx, withToken(m, &v1.CallToolRequest{
 		Caller: m.caller, ToolCallId: call.ID, Name: call.Name, ArgumentsJson: string(call.Arguments),
 		ForkSessionFile: call.ForkSession, Model: call.Model, Thinking: call.Thinking,
 	}))
@@ -37,12 +47,12 @@ func (m *Member) CallTool(ctx context.Context, call agent.ToolCall) (tools.Resul
 
 func (m *Member) WaitInbox(ctx context.Context) error {
 	return m.inbox.wait(ctx, func(ctx context.Context) (*connect.ServerStreamForClient[v1.SubscribeResponse], error) {
-		return m.rpc.Subscribe(ctx, connect.NewRequest(&v1.SubscribeRequest{Caller: m.caller}))
+		return m.rpc.Subscribe(ctx, withToken(m, &v1.SubscribeRequest{Caller: m.caller}))
 	})
 }
 
 func (m *Member) PullInbox(ctx context.Context) ([]agent.InboxMessage, error) {
-	response, err := m.rpc.PullInbox(ctx, connect.NewRequest(&v1.PullInboxRequest{Caller: m.caller}))
+	response, err := m.rpc.PullInbox(ctx, withToken(m, &v1.PullInboxRequest{Caller: m.caller}))
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -56,7 +66,7 @@ func (m *Member) PullInbox(ctx context.Context) ([]agent.InboxMessage, error) {
 }
 
 func (m *Member) AckInbox(ctx context.Context, seqs []int64) error {
-	_, err := m.rpc.AckInbox(ctx, connect.NewRequest(&v1.AckInboxRequest{Caller: m.caller, Seqs: seqs}))
+	_, err := m.rpc.AckInbox(ctx, withToken(m, &v1.AckInboxRequest{Caller: m.caller, Seqs: seqs}))
 	return wrap(err)
 }
 
@@ -82,7 +92,7 @@ func (m *Member) Transcript(ctx context.Context, session string, after int64) ([
 	if session == "" {
 		return nil, nil
 	}
-	response, err := m.rpc.ReadTranscript(ctx, connect.NewRequest(&v1.ReadTranscriptRequest{
+	response, err := m.rpc.ReadTranscript(ctx, withToken(m, &v1.ReadTranscriptRequest{
 		Caller: m.caller, Session: session, AfterSeq: after,
 	}))
 	if err != nil {
@@ -111,7 +121,7 @@ func (m *Member) AppendTranscript(ctx context.Context, session string, messages 
 		}
 		encoded = append(encoded, string(raw))
 	}
-	_, err := m.rpc.AppendTranscript(ctx, connect.NewRequest(&v1.AppendTranscriptRequest{
+	_, err := m.rpc.AppendTranscript(ctx, withToken(m, &v1.AppendTranscriptRequest{
 		Caller: m.caller, Session: session, MessagesJson: encoded,
 	}))
 	return wrap(err)
@@ -122,14 +132,14 @@ func (m *Member) RecordRequest(ctx context.Context, payload []byte, files []agen
 	for _, file := range files {
 		contextFiles = append(contextFiles, &v1.ContextFile{Path: file.Path, Chars: file.Chars})
 	}
-	_, err := m.rpc.RecordRequest(ctx, connect.NewRequest(&v1.RecordRequestRequest{
+	_, err := m.rpc.RecordRequest(ctx, withToken(m, &v1.RecordRequestRequest{
 		Caller: m.caller, PayloadJson: string(payload), ContextFiles: contextFiles,
 	}))
 	return wrap(err)
 }
 
 func (m *Member) RecordUsage(ctx context.Context, usage llm.Usage, contextTokens int64) error {
-	_, err := m.rpc.RecordUsage(ctx, connect.NewRequest(&v1.RecordUsageRequest{
+	_, err := m.rpc.RecordUsage(ctx, withToken(m, &v1.RecordUsageRequest{
 		Caller: m.caller,
 		Usage: &v1.Usage{
 			Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite,
@@ -140,19 +150,31 @@ func (m *Member) RecordUsage(ctx context.Context, usage llm.Usage, contextTokens
 	return wrap(err)
 }
 
+// RecordCompaction journals a native compaction and returns the identity/pin
+// marker the agent prepends to its summary, matching the bridge's behavior.
+func (m *Member) RecordCompaction(ctx context.Context, tokensBefore int64, summary, firstKeptEntryID string) (string, error) {
+	response, err := m.rpc.RecordCompaction(ctx, withToken(m, &v1.RecordCompactionRequest{
+		Caller: m.caller, TokensBefore: tokensBefore, Summary: summary, FirstKeptEntryId: firstKeptEntryID,
+	}))
+	if err != nil {
+		return "", wrap(err)
+	}
+	return response.Msg.GetMarker(), nil
+}
+
 func (m *Member) ReportActivity(ctx context.Context, running bool) error {
-	_, err := m.rpc.ReportActivity(ctx, connect.NewRequest(&v1.ReportActivityRequest{Caller: m.caller, Running: running}))
+	_, err := m.rpc.ReportActivity(ctx, withToken(m, &v1.ReportActivityRequest{Caller: m.caller, Running: running}))
 	return wrap(err)
 }
 
 func (m *Member) SendUserMessage(ctx context.Context, agentName, text string) error {
-	_, err := m.rpc.SendUserMessage(ctx, connect.NewRequest(&v1.SendUserMessageRequest{
+	_, err := m.rpc.SendUserMessage(ctx, withToken(m, &v1.SendUserMessageRequest{
 		Caller: m.caller, Agent: agentName, Text: text,
 	}))
 	return wrap(err)
 }
 
 func (m *Member) Interrupt(ctx context.Context, agentName string) error {
-	_, err := m.rpc.Interrupt(ctx, connect.NewRequest(&v1.InterruptRequest{Caller: m.caller, Agent: agentName}))
+	_, err := m.rpc.Interrupt(ctx, withToken(m, &v1.InterruptRequest{Caller: m.caller, Agent: agentName}))
 	return wrap(err)
 }

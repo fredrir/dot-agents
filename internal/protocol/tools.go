@@ -239,7 +239,35 @@ func delegationToolNames() []string {
 	return names
 }
 
-func SystemPrompt() string {
+// ToolsFor returns the kernel tools an agent at depth may use. An agent that
+// has reached maxDepth is a leaf: offering it subagent or subagent_fork would
+// only invite a call the kernel rejects with a depth-limit error, so those two
+// tools are omitted there.
+func ToolsFor(depth, maxDepth int) []Tool {
+	all := Tools()
+	if depth < maxDepth {
+		return all
+	}
+	return slices.DeleteFunc(all, func(tool Tool) bool {
+		return tool.Name == ToolSubagent || tool.Name == ToolSubagentFork
+	})
+}
+
+// ResponderTools returns the only tool a dialog responder may call. The kernel
+// rejects every other tool for a responder, so its toolset is just this one.
+func ResponderTools() []Tool {
+	return slices.DeleteFunc(Tools(), func(tool Tool) bool { return tool.Name != ToolAnswerDialog })
+}
+
+func SystemPrompt() string { return SystemPromptFor(true) }
+
+// SystemPromptFor returns the kernel guidance for an agent that may or may not
+// delegate. The delegation guidance is omitted for a leaf agent because it has
+// no delegation tools; the shared team policy still applies.
+func SystemPromptFor(canDelegate bool) string {
+	if !canDelegate {
+		return teamPolicy
+	}
 	quoted := make([]string, 0, 2)
 	for _, name := range delegationToolNames() {
 		quoted = append(quoted, "`"+name+"`")

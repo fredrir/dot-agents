@@ -19,6 +19,15 @@
 // Desktop defaults to false; the app turns it on from preferences so a fresh
 // install never touches the user's desktop.
 //
+// # Platforms
+//
+// Bell and OSC work in Windows Terminal and Windows console hosts; OSC 9 is the
+// Windows Terminal notification path. Desktop does not work out of the box on
+// Windows: [DefaultCommand] is "notify-send", which only exists on Linux. The
+// app leaves Desktop off, so Windows relies on the terminal channels; a user
+// who enables it must set [Config.Command] to an installed notifier with a
+// notify-send compatible command line (for example a PowerShell toast script).
+//
 // # Rate limiting
 //
 // Notices of the same [Kind] are rate limited: a second one within [Config.MinInterval]

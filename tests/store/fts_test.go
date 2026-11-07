@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -132,6 +133,13 @@ func TestSearchMigrationBackfillAndDown(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, total)
 	require.Contains(t, hits[0].Snippet, store.SnippetOpen+"prose"+store.SnippetClose)
+	byCwd, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "prose", Cwd: "/work/alpha"})
+	require.NoError(t, err)
+	require.Equal(t, 1, total, "cwd_key backfill")
+	require.Len(t, byCwd, 1)
+	_, total, err = db.SearchTranscripts(ctx, store.SearchQuery{Text: "prose", Cwd: "/work/beta"})
+	require.NoError(t, err)
+	require.Zero(t, total, "cwd filter must stay exact")
 	require.NoError(t, db.Close())
 
 	// Down with existing rows must remove only the index, then Up must
@@ -141,7 +149,7 @@ func TestSearchMigrationBackfillAndDown(t *testing.T) {
 	require.NoError(t, err)
 	var objects int
 	require.NoError(t, raw.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('transcript_fts', 'transcript_fts_insert', 'transcript_fts_delete')`).Scan(&objects))
+		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('transcript_fts', 'transcript_fts_insert', 'transcript_fts_delete', 'teams_fts_cwd', 'transcript_fts_new', 'transcript_fts_old')`).Scan(&objects))
 	require.Zero(t, objects)
 	var transcripts int
 	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM transcripts`).Scan(&transcripts))
@@ -157,6 +165,179 @@ func TestSearchMigrationBackfillAndDown(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, total)
 	require.Len(t, hits, 1)
+	_, total, err = db.SearchTranscripts(ctx, store.SearchQuery{Text: "diff-needle", Cwd: "/work/alpha"})
+	require.NoError(t, err)
+	require.Equal(t, 1, total, "rebuilt cwd_key")
+}
+
+func TestSearchCwdFilterIsExact(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	// These paths tokenize to overlapping words in FTS5 but must not overlap
+	// as filters: cwd_key hashes the whole path into one exact token.
+	cwds := []string{"/work/a-b", "/work/a/b", "/work/a b", "/work/ab", "/work/a"}
+	for i, cwd := range cwds {
+		team := fmt.Sprintf("team-%d", i)
+		searchTeam(t, db, team, cwd, int64(i+1))
+		appendSearchMessage(t, db, team, team, team+"-agent", 1, int64(i+1), "user", "",
+			textPart("shared needle in "+cwd))
+	}
+	for i, cwd := range cwds {
+		hits, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "needle", Cwd: cwd})
+		require.NoError(t, err, cwd)
+		require.Equal(t, 1, total, cwd)
+		require.Len(t, hits, 1, cwd)
+		require.Equal(t, fmt.Sprintf("team-%d", i), hits[0].TeamID, cwd)
+	}
+	_, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "needle", Cwd: "/work/absent"})
+	require.NoError(t, err)
+	require.Zero(t, total)
+}
+
+func TestSearchDoesNotSearchCwdKey(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	searchTeam(t, db, "team-a", "/work/alpha", 1)
+	appendSearchMessage(t, db, "team-a", "team-a", "team-a-agent", 1, 1, "user", "", textPart("ordinary prose"))
+
+	// cwd_key is an indexed column for filtering, but user terms stay scoped to
+	// body. Otherwise a hex prefix would match every project with that path.
+	hexKey := cwdKeyForTest("/work/alpha")
+	for _, text := range []string{"2f*", hexKey, hexKey + "*"} {
+		_, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: text})
+		require.NoError(t, err, text)
+		require.Zero(t, total, "cwd_key leaked into text search: %s", text)
+	}
+	_, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "ordinary", Cwd: "/work/alpha"})
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+}
+
+func TestSearchCwdFollowsTeamMove(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	searchTeam(t, db, "team-a", "/work/alpha", 1)
+	appendSearchMessage(t, db, "team-a", "team-a", "team-a-agent", 1, 1, "user", "", textPart("movable needle"))
+
+	require.Equal(t, 1, mustSearchTotal(t, db, store.SearchQuery{Text: "needle", Cwd: "/work/alpha"}))
+	require.NoError(t, db.Q().SetTeamCwd(ctx, storedb.SetTeamCwdParams{ID: "team-a", Cwd: "/work/beta", Now: 2}))
+	require.Zero(t, mustSearchTotal(t, db, store.SearchQuery{Text: "needle", Cwd: "/work/alpha"}), "old cwd after move")
+	require.Equal(t, 1, mustSearchTotal(t, db, store.SearchQuery{Text: "needle", Cwd: "/work/beta"}), "new cwd after move")
+	require.Equal(t, 1, mustSearchTotal(t, db, store.SearchQuery{Text: "needle"}), "unfiltered search after move")
+
+	// UpsertTeam only refreshes activity; it must not move the conversation or
+	// fire the cwd rewrite.
+	require.NoError(t, db.Q().UpsertTeam(ctx, storedb.UpsertTeamParams{ID: "team-a", Cwd: "/work/gamma", Now: 3}))
+	require.Equal(t, 1, mustSearchTotal(t, db, store.SearchQuery{Text: "needle", Cwd: "/work/beta"}), "UpsertTeam must not move cwd")
+}
+
+func mustSearchTotal(t *testing.T, db *store.Store, query store.SearchQuery) int {
+	t.Helper()
+	_, total, err := db.SearchTranscripts(context.Background(), query)
+	require.NoError(t, err)
+	return total
+}
+
+// TestSearchQueryPlans pins the two-phase search shape: one MATCH scan for
+// the count and one for ranking/grouping, no post-match join back into FTS for
+// the page, and no second match scan in the grouped sessions query.
+func TestSearchQueryPlans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := store.Open(context.Background(), path)
+	require.NoError(t, err)
+	searchTeam(t, db, "team-a", "/work/alpha", 1)
+	appendSearchMessage(t, db, "team-a", "team-a", "team-a-agent", 1, 1, "user", "", textPart("plan needle"))
+	require.NoError(t, db.Close())
+
+	raw, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	require.NoError(t, err)
+	defer func() { _ = raw.Close() }()
+
+	match := `"needle" cwd_key : ` + cwdKeyForTest("/work/alpha")
+	cases := []struct {
+		name      string
+		query     string
+		args      []any
+		want      []string
+		avoid     []string
+		wantScans int
+	}{
+		{
+			name:      "count",
+			query:     `SELECT CAST(COUNT(*) AS INTEGER) FROM transcript_fts WHERE transcript_fts MATCH ?`,
+			args:      []any{match},
+			want:      []string{"SCAN transcript_fts VIRTUAL TABLE"},
+			avoid:     []string{"teams"},
+			wantScans: 1,
+		},
+		{
+			name: "rank",
+			query: `WITH recent AS MATERIALIZED (
+				SELECT transcript_fts.rowid AS rowid, bm25(transcript_fts) AS score,
+					CAST(transcript_fts.created_at AS INTEGER) AS created_at,
+					transcript_fts.session_id AS session_id,
+					CAST(transcript_fts.seq AS INTEGER) AS seq
+				FROM transcript_fts WHERE transcript_fts MATCH ?
+				ORDER BY transcript_fts.rowid DESC LIMIT ?
+			) SELECT rowid, score FROM recent
+			ORDER BY score, created_at DESC, session_id, seq LIMIT ? OFFSET ?`,
+			args:      []any{match, store.MaxRankedMatches, 50, 0},
+			want:      []string{"MATERIALIZE recent", "SCAN recent", "TEMP B-TREE FOR ORDER BY"},
+			avoid:     []string{"teams"},
+			wantScans: 1,
+		},
+		{
+			name: "page",
+			query: `SELECT transcript_fts.rowid, ` + snippetSQLForTest() + ` FROM transcript_fts
+				WHERE transcript_fts MATCH ?
+					AND transcript_fts.rowid IN (SELECT value FROM json_each(?))`,
+			args:      []any{match, `[1]`},
+			want:      []string{"json_each"},
+			wantScans: 1,
+		},
+		{
+			name: "sessions",
+			query: `WITH recent AS MATERIALIZED (
+				SELECT transcript_fts.rowid AS rowid, transcript_fts.team_id AS team_id,
+					transcript_fts.session_id AS session_id,
+					CAST(transcript_fts.seq AS INTEGER) AS seq, bm25(transcript_fts) AS score
+				FROM transcript_fts WHERE transcript_fts MATCH ?
+				ORDER BY transcript_fts.rowid DESC LIMIT ?
+			), grouped AS (
+				SELECT team_id, CAST(COUNT(*) AS INTEGER) AS hits, MIN(score) AS score, rowid, session_id, seq
+				FROM recent GROUP BY team_id
+			) SELECT g.team_id, t.cwd, t.name, CAST(t.updated_at AS INTEGER), g.hits,
+				g.session_id, g.seq, g.rowid, g.score
+			FROM grouped AS g JOIN teams AS t ON t.id = g.team_id
+			ORDER BY g.score, t.updated_at DESC, g.team_id LIMIT ?`,
+			args:      []any{match, store.MaxRankedMatches, 20},
+			want:      []string{"MATERIALIZE recent", "USE TEMP B-TREE FOR GROUP BY"},
+			wantScans: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := perfQueryPlan(t, raw, tc.query, tc.args...)
+			t.Log(plan)
+			for _, want := range tc.want {
+				require.Contains(t, plan, want)
+			}
+			for _, avoid := range tc.avoid {
+				require.NotContains(t, plan, avoid)
+			}
+			if scans := strings.Count(plan, "SCAN transcript_fts VIRTUAL TABLE"); scans != tc.wantScans {
+				t.Fatalf("fts scans = %d, want %d:\n%s", scans, tc.wantScans, plan)
+			}
+		})
+	}
+}
+
+func cwdKeyForTest(cwd string) string {
+	return hex.EncodeToString([]byte(cwd))
+}
+
+func snippetSQLForTest() string {
+	return "snippet(transcript_fts, 7, char(2), char(3), '…', 12)"
 }
 
 func openMigrationDB(t *testing.T, path string) (*sql.DB, *goose.Provider) {
@@ -252,6 +433,8 @@ func TestSearchQuerySyntax(t *testing.T) {
 	}
 	_, _, err := db.SearchTranscripts(context.Background(), store.SearchQuery{Text: "-alpha"})
 	require.ErrorIs(t, err, store.ErrSearchQueryEmpty)
+	_, _, err = db.SearchTranscripts(context.Background(), store.SearchQuery{Text: "-alpha", Cwd: "/work/alpha"})
+	require.ErrorIs(t, err, store.ErrSearchQueryEmpty, "cwd is a filter, not a search term")
 	many := strings.TrimSpace(strings.Repeat("word ", 40))
 	_, _, err = db.SearchTranscripts(context.Background(), store.SearchQuery{Text: many})
 	require.ErrorIs(t, err, store.ErrSearchQueryTooComplex)
@@ -405,4 +588,46 @@ func TestSearchSessionsEmptyWhenNoMatches(t *testing.T) {
 	hits, err := db.SearchSessions(context.Background(), "absent", 10)
 	require.NoError(t, err)
 	require.Empty(t, hits)
+}
+
+func TestSearchTruncatedWindow(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	searchTeam(t, db, "team-a", "/work/alpha", 1)
+	body := searchBody("user", textPart("streamed row"))
+	require.NoError(t, db.Tx(ctx, func(q *storedb.Queries) error {
+		for seq := int64(1); seq <= store.MaxRankedMatches+1; seq++ {
+			if err := q.AppendTranscript(ctx, storedb.AppendTranscriptParams{
+				SessionID: "team-a", Seq: seq, TeamID: "team-a", AgentID: "team-a-agent",
+				Role: "user", Body: body, Now: seq,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	hits, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "streamed", Limit: 50})
+	require.NoError(t, err)
+	require.Equal(t, store.MaxRankedMatches+1, total)
+	require.Len(t, hits, 50)
+	require.True(t, hits[0].Truncated)
+
+	last, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "streamed", Limit: 1, Offset: store.MaxRankedMatches - 1})
+	require.NoError(t, err)
+	require.Equal(t, store.MaxRankedMatches+1, total)
+	require.Len(t, last, 1)
+	require.Equal(t, store.MaxRankedMatches, last[0].Rank)
+	require.True(t, last[0].Truncated)
+
+	beyond, total, err := db.SearchTranscripts(ctx, store.SearchQuery{Text: "streamed", Limit: 1, Offset: store.MaxRankedMatches})
+	require.NoError(t, err)
+	require.Equal(t, store.MaxRankedMatches+1, total)
+	require.Empty(t, beyond)
+
+	sessions, err := db.SearchSessions(ctx, "streamed", 10)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	require.Equal(t, store.MaxRankedMatches, sessions[0].Hits)
+	require.True(t, sessions[0].Truncated)
 }

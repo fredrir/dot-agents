@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"connectrpc.com/connect"
 
@@ -43,6 +44,18 @@ func caller(c *v1.Caller) kernel.Caller {
 	return kernel.Caller{AgentID: c.GetAgentId(), Epoch: c.GetLeaseEpoch(), DialogID: c.GetDialogId()}
 }
 
+// authenticatedCaller resolves the claimed lease. A caller that claims the root
+// agent must also present the root token: the id and epoch are observable and
+// guessable, the token is not. Every RPC that takes a Caller goes through this
+// check, so a member cannot act as root even with a forged caller.
+func (h *Handler) authenticatedCaller(header http.Header, c *v1.Caller) (kernel.Caller, error) {
+	who := caller(c)
+	if h.kernel.IsRootAgent(who.AgentID) && h.rootAuthenticated(header) != nil {
+		return kernel.Caller{}, domain.Errorf(domain.CodeUnauthorized, "root calls require the root token")
+	}
+	return who, nil
+}
+
 func toConnect(err error) error {
 	if err == nil {
 		return nil
@@ -71,8 +84,12 @@ func toConnect(err error) error {
 
 func (h *Handler) Attach(ctx context.Context, req *connect.Request[v1.AttachRequest]) (*connect.Response[v1.AttachResponse], error) {
 	msg := req.Msg
+	who, err := h.authenticatedCaller(req.Header(), msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
 	request := kernel.AttachRequest{
-		Caller: caller(msg.GetCaller()), SessionFile: msg.GetSessionFile(), SessionID: msg.GetSessionId(),
+		Caller: who, SessionFile: msg.GetSessionFile(), SessionID: msg.GetSessionId(),
 		Cwd: msg.GetCwd(), Model: msg.GetModel(), Thinking: msg.GetThinking(),
 		Root:      msg.GetRoot() != nil,
 		RootToken: req.Header().Get(kernel.RootTokenHeader),
@@ -102,8 +119,16 @@ func (h *Handler) Attach(ctx context.Context, req *connect.Request[v1.AttachRequ
 }
 
 func (h *Handler) Subscribe(ctx context.Context, req *connect.Request[v1.SubscribeRequest], stream *connect.ServerStream[v1.SubscribeResponse]) error {
-	who := caller(req.Msg.GetCaller())
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return toConnect(err)
+	}
+	// Team-wide events expose every agent id. Only the token-authenticated
+	// root may see them, so a member cannot learn an id to impersonate.
 	team := req.Msg.GetTeam()
+	if team && h.rootAuthenticated(req.Header()) != nil {
+		return toConnect(domain.Errorf(domain.CodeUnauthorized, "team events require the root token"))
+	}
 	sub := h.subs.Subscribe(func(event kernel.Event) bool {
 		return event.AgentID == who.AgentID || (team && event.Kind == kernel.EventAgent)
 	})
@@ -173,7 +198,11 @@ func agentView(view kernel.AgentView) *v1.AgentView {
 }
 
 func (h *Handler) PullInbox(ctx context.Context, req *connect.Request[v1.PullInboxRequest]) (*connect.Response[v1.PullInboxResponse], error) {
-	messages, err := h.kernel.PullInbox(ctx, caller(req.Msg.GetCaller()))
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	messages, err := h.kernel.PullInbox(ctx, who)
 	if err != nil {
 		return nil, toConnect(err)
 	}
@@ -185,7 +214,11 @@ func (h *Handler) PullInbox(ctx context.Context, req *connect.Request[v1.PullInb
 }
 
 func (h *Handler) AckInbox(ctx context.Context, req *connect.Request[v1.AckInboxRequest]) (*connect.Response[v1.AckInboxResponse], error) {
-	if err := h.kernel.AckInbox(ctx, caller(req.Msg.GetCaller()), req.Msg.GetSeqs()); err != nil {
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	if err := h.kernel.AckInbox(ctx, who, req.Msg.GetSeqs()); err != nil {
 		return nil, toConnect(err)
 	}
 	return connect.NewResponse(&v1.AckInboxResponse{}), nil
@@ -193,8 +226,12 @@ func (h *Handler) AckInbox(ctx context.Context, req *connect.Request[v1.AckInbox
 
 func (h *Handler) CallTool(ctx context.Context, req *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error) {
 	msg := req.Msg
+	who, err := h.authenticatedCaller(req.Header(), msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
 	result, err := h.kernel.CallTool(ctx, kernel.ToolCall{
-		Caller: caller(msg.GetCaller()), CallID: msg.GetToolCallId(), Name: msg.GetName(),
+		Caller: who, CallID: msg.GetToolCallId(), Name: msg.GetName(),
 		Arguments: []byte(msg.GetArgumentsJson()), ForkSessionFile: msg.GetForkSessionFile(),
 		Model: msg.GetModel(), Thinking: msg.GetThinking(),
 	})
@@ -217,8 +254,12 @@ func (h *Handler) RecordRequest(ctx context.Context, req *connect.Request[v1.Rec
 	for _, file := range req.Msg.GetContextFiles() {
 		files = append(files, receipt.ContextFile{Path: file.GetPath(), Chars: file.GetChars()})
 	}
-	err := h.kernel.RecordRequest(ctx, kernel.RequestRecord{
-		Caller: caller(req.Msg.GetCaller()), Payload: []byte(req.Msg.GetPayloadJson()),
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	err = h.kernel.RecordRequest(ctx, kernel.RequestRecord{
+		Caller: who, Payload: []byte(req.Msg.GetPayloadJson()),
 		ContextFiles: files, Skills: req.Msg.GetSkills(),
 	})
 	if err != nil {
@@ -229,8 +270,12 @@ func (h *Handler) RecordRequest(ctx context.Context, req *connect.Request[v1.Rec
 
 func (h *Handler) RecordUsage(ctx context.Context, req *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error) {
 	usage := req.Msg.GetUsage()
-	err := h.kernel.RecordUsage(ctx, kernel.UsageRecord{
-		Caller: caller(req.Msg.GetCaller()),
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	err = h.kernel.RecordUsage(ctx, kernel.UsageRecord{
+		Caller: who,
 		Usage: kernel.Usage{
 			Input: usage.GetInput(), Output: usage.GetOutput(), CacheRead: usage.GetCacheRead(), CacheWrite: usage.GetCacheWrite(),
 		},
@@ -243,8 +288,12 @@ func (h *Handler) RecordUsage(ctx context.Context, req *connect.Request[v1.Recor
 }
 
 func (h *Handler) RecordCompaction(ctx context.Context, req *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error) {
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
 	marker, err := h.kernel.RecordCompaction(ctx, kernel.CompactionRecord{
-		Caller: caller(req.Msg.GetCaller()), TokensBefore: req.Msg.GetTokensBefore(),
+		Caller: who, TokensBefore: req.Msg.GetTokensBefore(),
 		Summary: req.Msg.GetSummary(), FirstKeptEntryID: req.Msg.GetFirstKeptEntryId(),
 	})
 	if err != nil {
@@ -254,36 +303,62 @@ func (h *Handler) RecordCompaction(ctx context.Context, req *connect.Request[v1.
 }
 
 func (h *Handler) ReportActivity(ctx context.Context, req *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error) {
-	if err := h.kernel.ReportActivity(ctx, caller(req.Msg.GetCaller()), req.Msg.GetRunning()); err != nil {
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	if err := h.kernel.ReportActivity(ctx, who, req.Msg.GetRunning()); err != nil {
 		return nil, toConnect(err)
 	}
 	return connect.NewResponse(&v1.ReportActivityResponse{}), nil
 }
 
-func (h *Handler) Snapshot(ctx context.Context, _ *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
+func (h *Handler) Snapshot(ctx context.Context, req *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
 	views, err := h.kernel.Snapshot(ctx)
 	if err != nil {
 		return nil, toConnect(err)
 	}
+	// Agent ids are lease identifiers. Only the root may learn them; members
+	// address each other by name, so a redacted view is still useful.
+	if h.rootAuthenticated(req.Header()) != nil {
+		for i := range views {
+			views[i].ID = ""
+		}
+	}
 	return connect.NewResponse(&v1.SnapshotResponse{Agents: agentViews(views)}), nil
 }
 
+// rootAuthenticated reports whether the request carries the kernel's root
+// token. The token is the only proof of root that does not depend on state a
+// member could observe.
+func (h *Handler) rootAuthenticated(header http.Header) error {
+	return h.kernel.AuthorizeRootToken(header.Get(kernel.RootTokenHeader))
+}
+
 func (h *Handler) SendUserMessage(ctx context.Context, req *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error) {
-	if err := h.kernel.SendUserMessage(ctx, caller(req.Msg.GetCaller()), req.Msg.GetAgent(), req.Msg.GetText()); err != nil {
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	if err := h.kernel.SendUserMessage(ctx, who, req.Msg.GetAgent(), req.Msg.GetText()); err != nil {
 		return nil, toConnect(err)
 	}
 	return connect.NewResponse(&v1.SendUserMessageResponse{}), nil
 }
 
 func (h *Handler) Interrupt(ctx context.Context, req *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error) {
-	if err := h.kernel.Interrupt(ctx, caller(req.Msg.GetCaller()), req.Msg.GetAgent()); err != nil {
+	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
+	if err != nil {
+		return nil, toConnect(err)
+	}
+	if err := h.kernel.Interrupt(ctx, who, req.Msg.GetAgent()); err != nil {
 		return nil, toConnect(err)
 	}
 	return connect.NewResponse(&v1.InterruptResponse{}), nil
 }
 
 func (h *Handler) Shutdown(ctx context.Context, req *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error) {
-	if err := h.kernel.AuthorizeRoot(ctx, caller(req.Msg.GetCaller())); err != nil {
+	if err := h.kernel.AuthorizeRoot(ctx, caller(req.Msg.GetCaller()), req.Header().Get(kernel.RootTokenHeader)); err != nil {
 		return nil, toConnect(err)
 	}
 	go h.shutdown()

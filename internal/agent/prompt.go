@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,6 +25,16 @@ Reply briefly and concretely in Markdown. Reference code as path:line. Do not na
 
 var contextFileNames = []string{"AGENTS.md", "CLAUDE.md"}
 
+const (
+	// contextFileMaxBytes bounds one instructions file and contextTotalMaxBytes
+	// the whole Instructions section. These files are advisory context, so a
+	// giant one must not crowd out the task or the conversation.
+	contextFileMaxBytes  = 32 << 10
+	contextTotalMaxBytes = 96 << 10
+	// contextMarkerReserve keeps the truncation marker inside the same budget.
+	contextMarkerReserve = 160
+)
+
 type Prompt struct {
 	System string
 	Files  []ContextFile
@@ -38,16 +50,30 @@ func BuildPrompt(cwd, configDir, kernelPrompt string) Prompt {
 	if kernelPrompt = strings.TrimSpace(kernelPrompt); kernelPrompt != "" {
 		sections = append(sections, "# Subagents\n"+kernelPrompt)
 	}
-	var files []ContextFile
-	var instructions []string
 	dirs := contextDirs(cwd, configDir)
-	for _, dir := range dirs {
-		path, body, ok := readContextFile(dir, dirs)
+	// Spend the byte budget on the most specific files first (cwd, then its
+	// ancestors, then the config dir) so a huge repository AGENTS.md cannot
+	// crowd out the instructions that apply closest to the work. The selected
+	// files still enter the prompt in discovery order, broad to specific.
+	type contextBody struct{ path, body string }
+	selected := make([]contextBody, len(dirs))
+	budget := contextTotalMaxBytes
+	for i := len(dirs) - 1; i >= 0; i-- {
+		path, body, ok := readContextFile(dirs[i], dirs, budget)
 		if !ok {
 			continue
 		}
-		files = append(files, ContextFile{Path: path, Chars: int64(len(body))})
-		instructions = append(instructions, fmt.Sprintf("## %s\n%s", path, body))
+		selected[i] = contextBody{path: path, body: body}
+		budget -= len(body)
+	}
+	var files []ContextFile
+	var instructions []string
+	for _, entry := range selected {
+		if entry.path == "" {
+			continue
+		}
+		files = append(files, ContextFile{Path: entry.path, Chars: int64(len(entry.body))})
+		instructions = append(instructions, fmt.Sprintf("## %s\n%s", entry.path, entry.body))
 	}
 	if len(instructions) > 0 {
 		sections = append(sections, "# Instructions\n"+strings.Join(instructions, "\n\n"))
@@ -153,7 +179,14 @@ func worldWritable(dir string) bool {
 	return err == nil && info.Mode().Perm()&0o002 != 0
 }
 
-func readContextFile(dir string, allowed []string) (string, string, bool) {
+// readContextFile returns the first context file in dir that fits budget. A
+// truncated file is cut on a newline and ends with a marker saying so, so the
+// recorded Chars value describes what really entered the prompt.
+func readContextFile(dir string, allowed []string, budget int) (string, string, bool) {
+	limit := min(contextFileMaxBytes, budget-contextMarkerReserve)
+	if limit <= 0 {
+		return "", "", false
+	}
 	for _, name := range contextFileNames {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
@@ -177,12 +210,49 @@ func readContextFile(dir string, allowed []string) (string, string, bool) {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		body, err := os.ReadFile(target)
-		if err == nil && strings.TrimSpace(string(body)) != "" {
-			return path, strings.TrimSpace(string(body)), true
+		body, truncated, err := readContextBody(target, limit)
+		if err != nil {
+			continue
 		}
+		body = strings.TrimSpace(body)
+		if body == "" {
+			continue
+		}
+		if truncated {
+			body += "\n\n" + contextTruncationMarker(limit)
+		}
+		return path, body, true
 	}
 	return "", "", false
+}
+
+// readContextBody reads at most limit+1 bytes, which is enough to tell a file
+// that fits from one that does not without reading a huge file into memory.
+func readContextBody(path string, limit int) (string, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil {
+		return "", false, err
+	}
+	if len(raw) <= limit {
+		return string(raw), false, nil
+	}
+	head := raw[:limit]
+	if end := bytes.LastIndexByte(head, '\n'); end > 0 {
+		head = head[:end]
+	}
+	return string(head), true, nil
+}
+
+func contextTruncationMarker(limit int) string {
+	if limit < contextFileMaxBytes {
+		return fmt.Sprintf("[truncated: the %d KiB context file budget is used up; the rest of this file is not included]", contextTotalMaxBytes>>10)
+	}
+	return fmt.Sprintf("[truncated: file is larger than %d KiB; the rest is not included]", contextFileMaxBytes>>10)
 }
 
 // withinAny reports whether path is inside one of dirs, following the usual

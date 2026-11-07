@@ -22,6 +22,9 @@ import (
 
 const b1HelpKeyColumn = 14
 
+// b1ModeCycle documents the order used by cycleMode.
+const b1ModeCycle = "smart → plan → auto → normal"
+
 // b1Theme falls back to the dark theme when a modal is rendered without one
 // (embedders and a few tests call Render directly).
 func b1Theme(env overlay.Env) *theme.Theme {
@@ -64,6 +67,8 @@ var b1HelpGroups = []b1HelpGroup{
 		{keymap.Attach, "attach file"},
 		{keymap.Editor, "external editor"},
 		{keymap.QueueEdit, "edit queued message"},
+		{keymap.Queue, "queue message"},
+		{keymap.QueueRecall, "recall queued message"},
 		{keymap.Retry, "retry failure"},
 	}},
 	{title: "Navigation", actions: []b1HelpAction{
@@ -94,6 +99,9 @@ var b1HelpGroups = []b1HelpGroup{
 	}},
 	{title: "Display", actions: []b1HelpAction{
 		{keymap.Preferences, "preferences"},
+		{keymap.Palette, "command palette"},
+		{keymap.ThinkingLevel, "cycle thinking level"},
+		{keymap.DismissIssue, "dismiss failure banner"},
 		{keymap.Help, "help"},
 		{keymap.Quit, "quit"},
 	}},
@@ -181,7 +189,7 @@ func (h *b1HelpModal) Render(env overlay.Env) []string {
 
 func (h *b1HelpModal) Footer(env overlay.Env) string {
 	_ = env
-	return "↑↓ scroll · pgup/pgdn · esc close"
+	return "↑↓ scroll, pgup/pgdn, esc close"
 }
 
 func (h *b1HelpModal) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
@@ -192,7 +200,7 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 	overrides := m.keys.Overrides()
 	var out []string
 	out = append(out, line(t.Text.Bold(true).Render("dot-agents help")))
-	out = append(out, line(t.Faint.Render("keys, commands and modes · esc closes")))
+	out = append(out, line(t.Faint.Render("keys, commands and modes, esc closes")))
 	out = append(out, "")
 
 	out = append(out, line(t.Accent.Bold(true).Render("Keybindings")))
@@ -206,7 +214,7 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 
 	out = append(out, line(t.Accent.Bold(true).Render("Slash commands")))
 	for _, item := range m.commandItems() {
-		text := fmt.Sprintf("  %-18s %s", item.Title, item.Hint)
+		text := fmt.Sprintf("  %-18s %s", b3OneLine(item.Title), b3OneLine(item.Hint))
 		out = append(out, line(t.Text.Render(strings.TrimRight(text, " "))))
 	}
 	out = append(out, "")
@@ -217,9 +225,10 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 		mode Mode
 		text string
 	}{
-		{ModeNormal, "asks before mutating tools"},
-		{ModePlan, "denies mutations and asks for a plan"},
-		{ModeAuto, "allows mutating tools without approval"},
+		{ModeSmart, "auto inside workspace; asks at boundary or unknown"},
+		{ModePlan, "blocks mutations and delegation; read-only tools run"},
+		{ModeAuto, "trusts every tool; no prompts"},
+		{ModeNormal, "manual; asks before mutations and delegation"},
 	} {
 		style := t.Text
 		marker := "  "
@@ -229,7 +238,9 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 		}
 		out = append(out, line(style.Render(marker)+style.Render(fmt.Sprintf("%-7s %s", entry.mode, entry.text))))
 	}
-	out = append(out, line(t.Faint.Render(fmt.Sprintf("  current: %s  (%s cycles)", mode, hintOr(m, keymap.Mode, "ctrl+m")))))
+	out = append(out, line(t.Faint.Render(fmt.Sprintf(
+		"  current: %s  (%s cycles %s)", mode, hintOr(m, keymap.Mode, "alt+m"), b1ModeCycle,
+	))))
 	out = append(out, "")
 
 	out = append(out, line(t.Accent.Bold(true).Render("Tips")))
@@ -239,6 +250,7 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 		hintOr(m, keymap.Output, "ctrl+x") + " opens the selected or newest tool output, with its own search and copy.",
 		hintOr(m, keymap.Rewind, "alt+w") + " reopens a checkpoint; " + hintOr(m, keymap.Sessions, "alt+s") + " browses past sessions.",
 		hintOr(m, keymap.Export, "alt+e") + " exports the current transcript; " + hintOr(m, keymap.Preferences, "ctrl+,") + " edits display settings and keybindings.",
+		"/screen-reader switches to linear output with role labels, ASCII dialogs and static status; /mouse and /alt-screen toggle the terminal modes.",
 		"shift+drag selects text in most terminals.",
 	}
 	for _, tip := range tips {
@@ -248,7 +260,7 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 }
 
 func b1HelpActionLine(m *Model, t *theme.Theme, width int, entry b1HelpAction, overrides map[string][]string) string {
-	hint := m.KeyHint(entry.action)
+	hint := b3OneLine(m.KeyHint(entry.action))
 	key := hint
 	if key == "" {
 		key = "—"
@@ -269,7 +281,7 @@ func b1HelpActionLine(m *Model, t *theme.Theme, width int, entry b1HelpAction, o
 }
 
 func hintOr(m *Model, action keymap.Action, fallback string) string {
-	if hint := m.KeyHint(action); hint != "" {
+	if hint := b3OneLine(m.KeyHint(action)); hint != "" {
 		return hint
 	}
 	return fallback

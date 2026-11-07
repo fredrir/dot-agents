@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pressly/goose/v3"
@@ -43,7 +44,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		query.Add("_pragma", pragma)
 	}
 	query.Set("_txlock", "immediate")
-	db, err := sql.Open("sqlite", "file:"+path+"?"+query.Encode())
+	db, err := sql.Open("sqlite", sqliteDSN(path, query))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -103,6 +104,34 @@ func secureDatabase(path string, created bool) error {
 // create or chmod.
 func virtualPath(path string) bool {
 	return path == "" || strings.HasPrefix(path, ":") || strings.HasPrefix(path, "file:")
+}
+
+// sqliteDSN builds the modernc.org/sqlite connection string for path.
+//
+// A plain "file:"+path concatenation breaks as soon as the path contains a
+// '?' (the driver splits the DSN there), a '#' or a '%' (SQLite's URI parser
+// treats them specially). The path is therefore percent-escaped, and the
+// query is appended separately. SQLite decodes the escapes when it opens the
+// file, and the driver enables SQLITE_OPEN_URI.
+func sqliteDSN(path string, query url.Values) string {
+	switch {
+	case strings.HasPrefix(path, "file:"):
+		// The caller supplied a URI. Extend its query instead of restarting it.
+		separator := "?"
+		if strings.ContainsRune(path, '?') {
+			separator = "&"
+		}
+		return path + separator + query.Encode()
+	case path == "" || strings.HasPrefix(path, ":"):
+		// SQLite's special names (":memory:", "") are not filesystem paths.
+		return "file:" + path + "?" + query.Encode()
+	}
+	slashes := filepath.ToSlash(path)
+	if filepath.IsAbs(path) && !strings.HasPrefix(slashes, "/") {
+		// Windows: SQLite's documented absolute URI form is file:///C:/...
+		slashes = "/" + slashes
+	}
+	return "file:" + (&url.URL{Path: slashes}).EscapedPath() + "?" + query.Encode()
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

@@ -44,23 +44,24 @@ var light = Palette{
 	Code: "#F6F7F9", Inline: "#A94A27", Link: "#2D58BF",
 }
 
-// 16-color render palettes. ANSI basics cannot express subtle grays, so these
-// pick deliberate roles instead of letting truecolor quantization decide:
-// dark surfaces are black with a blue selection, while light surfaces are
-// white with a black selection. Muted and Faint use bright black so secondary
-// text never disappears into either background.
+// 16-color render palettes. ANSI basics cannot express subtle grays or keep
+// every semantic hue legible on both a light surface and a dark selection, so
+// these palettes sacrifice hue before contrast: every text role clears 4.5:1
+// against the terminal background, Surface and Selected. Dark keeps bright
+// roles and a blue selection; light uses near-black roles on a gray selection.
+// The canonical truecolor palettes above keep the intended colors.
 var ansiDark = Palette{
-	Text: "15", Muted: "7", Faint: "8", Rule: "8",
+	Text: "15", Muted: "7", Faint: "7", Rule: "8",
 	Surface: "0", Selected: "4",
-	Accent: "14", Agent: "13", Success: "10", Warning: "11", Error: "9",
+	Accent: "14", Agent: "13", Success: "10", Warning: "11", Error: "13",
 	Code: "0", Inline: "13", Link: "14",
 }
 
 var ansiLight = Palette{
-	Text: "0", Muted: "8", Faint: "8", Rule: "7",
-	Surface: "15", Selected: "0",
-	Accent: "4", Agent: "5", Success: "2", Warning: "3", Error: "1",
-	Code: "15", Inline: "1", Link: "4",
+	Text: "0", Muted: "0", Faint: "0", Rule: "7",
+	Surface: "15", Selected: "7",
+	Accent: "0", Agent: "0", Success: "0", Warning: "0", Error: "0",
+	Code: "15", Inline: "0", Link: "0",
 }
 
 // 256-color render palettes. These indexes were chosen against the actual
@@ -83,7 +84,19 @@ type Theme struct {
 	Dark    bool
 	Profile colorprofile.Profile
 	NoColor bool
+
+	// Palette is the canonical truecolor palette. It is the source of truth for
+	// consumers that want the brand colors rather than terminal output (HTML
+	// export, documentation), and it never depends on the color profile.
 	Palette Palette
+
+	// RenderPalette holds the palette values that terminal renderers may emit
+	// for the active Profile: truecolor hex for TrueColor, ANSI indexes for
+	// ANSI, ANSI256 indexes for ANSI256, and the zero Palette when colors are
+	// disabled. Renderers that turn palette values into SGR output (markdown,
+	// inline styles, syntax highlighting) must read this field and never
+	// Palette, or a degraded terminal receives colors it cannot display.
+	RenderPalette Palette
 
 	Text     lipgloss.Style
 	Muted    lipgloss.Style
@@ -136,20 +149,28 @@ func profileFromEnv() colorprofile.Profile {
 // does not inspect the environment, which keeps profile tests independent of
 // the test runner's TERM/NO_COLOR settings; New applies those overrides. The
 // Palette field stays canonical truecolor (for HTML export and other consumers)
-// while the lipgloss styles use the profile-specific values.
+// while the lipgloss styles and RenderPalette use the profile-specific values.
 func NewForProfile(isDark bool, profile colorprofile.Profile) *Theme {
-	base, render := light, light
+	base := light
 	if isDark {
-		base, render = dark, dark
+		base = dark
 	}
-	switch profile {
-	case colorprofile.ANSI:
+
+	// RenderPalette always mirrors what the lipgloss styles below are allowed
+	// to emit, so every terminal renderer degrades together instead of only
+	// the widgets that happen to go through the Theme style fields.
+	render := base
+	colorEnabled := profile > colorprofile.ASCII
+	switch {
+	case !colorEnabled:
+		render = Palette{}
+	case profile == colorprofile.ANSI:
 		if isDark {
 			render = ansiDark
 		} else {
 			render = ansiLight
 		}
-	case colorprofile.ANSI256:
+	case profile == colorprofile.ANSI256:
 		if isDark {
 			render = ansi256Dark
 		} else {
@@ -157,7 +178,6 @@ func NewForProfile(isDark bool, profile colorprofile.Profile) *Theme {
 		}
 	}
 
-	colorEnabled := profile > colorprofile.ASCII
 	fg := func(value string) lipgloss.Style {
 		if !colorEnabled {
 			return lipgloss.NewStyle()
@@ -166,9 +186,9 @@ func NewForProfile(isDark bool, profile colorprofile.Profile) *Theme {
 	}
 	selectedText, selectedAccent := render.Text, render.Accent
 	if colorEnabled && profile == colorprofile.ANSI && !isDark {
-		// The ANSI light selection uses a black background; invert the text
-		// and use bright cyan for the selected title.
-		selectedText, selectedAccent = "15", "14"
+		// The ANSI light selection uses a gray background; black foreground
+		// keeps every role at 4.5:1 on it.
+		selectedText, selectedAccent = "0", "0"
 	}
 	surface := fg(render.Text)
 	selected := fg(selectedText)
@@ -178,7 +198,8 @@ func NewForProfile(isDark bool, profile colorprofile.Profile) *Theme {
 	}
 
 	return &Theme{
-		Dark: isDark, Profile: profile, NoColor: !colorEnabled, Palette: base,
+		Dark: isDark, Profile: profile, NoColor: !colorEnabled,
+		Palette: base, RenderPalette: render,
 		Text: fg(render.Text), Muted: fg(render.Muted), Faint: fg(render.Faint), Rule: fg(render.Rule),
 		Accent: fg(render.Accent), Agent: fg(render.Agent), Success: fg(render.Success), Warning: fg(render.Warning), Error: fg(render.Error),
 		Thinking: fg(render.Muted).Italic(true),

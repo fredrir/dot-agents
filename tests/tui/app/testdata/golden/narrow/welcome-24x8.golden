@@ -1,8 +1,8 @@
-  dot-agents  test
+  dot-agents test
   No model configured
+  ctrl+, set up
 
-     enter  send
-  ─ → lead ── normal ─
+  ─ → lead ─── smart ─
   ›
-  ─ / com… ── normal ─
-  no model   notify on
+  ────────────────────
+  no model

@@ -1,7 +1,7 @@
 package app
 
-// Phase B3: propagate normal/plan/auto to the running agent and explain plan
-// restrictions when a tool is refused.
+// Phase B3: propagate smart/plan/auto/normal to the running agent and explain
+// plan restrictions when a tool is refused.
 //
 // The shell owns the visible Mode and already prints it in the composer rule.
 // Once the agent-safety enforcement landed, featureModeHook became the bridge
@@ -17,16 +17,23 @@ import (
 
 	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/llm"
+	"github.com/fredrir/dot-agents/internal/session"
 )
 
+// b3AgentMode maps the visible mode onto the agent's wire mode. The empty and
+// unknown values fall back to smart, matching the agent and kernel defaults.
 func b3AgentMode(mode Mode) agent.Mode {
 	switch mode {
 	case ModePlan:
 		return agent.ModePlan
 	case ModeAuto:
 		return agent.ModeAuto
-	default:
+	case ModeNormal:
 		return agent.ModeNormal
+	case ModeSmart:
+		return agent.ModeSmart
+	default:
+		return agent.ModeSmart
 	}
 }
 
@@ -58,34 +65,47 @@ func (m *Model) applySessionMode(mode Mode) {
 	}
 	agentMode := b3AgentMode(mode)
 	if m.session.Member != nil {
-		if err := m.session.SetMode(string(agentMode)); err == nil {
-			m.reconcilePermissions()
+		// Session.SetMode updates the kernel and the root agent together, so
+		// live children and future children see the same mode. Never bypass it
+		// with Agent.SetMode when a kernel-backed session is attached.
+		if err := m.session.SetMode(string(agentMode)); err != nil {
+			m.addIssue(IssueWarn, "execution mode was not applied", err.Error(), true, nil)
 			return
 		}
+		m.reconcilePermissions()
+		return
 	}
+	// Borrowed test sessions have no kernel; the root agent is all there is.
 	m.session.Agent.SetMode(agentMode)
 	m.reconcilePermissions()
 }
 
 // sessionMode reports the session's mode, preferring the kernel so a
 // reconnected or resumed team starts in the mode its children already have.
-func (m *Model) sessionMode() (Mode, bool) {
-	if m.session == nil || m.session.Agent == nil {
-		return ModeNormal, false
+func (m *Model) sessionMode() (Mode, bool) { return ModeFromSession(m.session) }
+
+// ModeFromSession reports the visible mode for a session. A kernel-backed
+// session reports the team mode so attach picks up the mode its children
+// already have; a borrowed agent-only session reports the root agent's mode.
+func ModeFromSession(s *session.Session) (Mode, bool) {
+	if s == nil || s.Agent == nil {
+		return ModeSmart, false
 	}
-	value := string(m.session.Agent.Mode())
-	if m.session.Member != nil {
-		value = m.session.Mode()
+	value := string(s.Agent.Mode())
+	if s.Member != nil {
+		value = s.Mode()
 	}
 	switch Mode(value) {
-	case ModeNormal:
-		return ModeNormal, true
+	case ModeSmart:
+		return ModeSmart, true
 	case ModePlan:
 		return ModePlan, true
 	case ModeAuto:
 		return ModeAuto, true
+	case ModeNormal:
+		return ModeNormal, true
 	default:
-		return ModeNormal, false
+		return ModeSmart, false
 	}
 }
 
@@ -99,7 +119,7 @@ func b3EventHook(m *Model, event agent.Event) tea.Cmd {
 	case agent.EventApprovalRequested:
 		cmds = append(cmds, b3PermissionRequested(m, event.Approval))
 	case agent.EventApprovalResolved:
-		cmds = append(cmds, b3PermissionResolved(m, event.Approval, event.Decision, event.Cancelled))
+		cmds = append(cmds, b3PermissionResolved(m, event.Approval, event.Decision, event.Cancelled, event.TimedOut))
 	default:
 		// Only approval events need shell-side work; the rest are recorded by
 		// the event observer or rendered by the feed.
@@ -149,4 +169,19 @@ func b3PlanBlocked(m *Model, event agent.Event) tea.Cmd {
 		return m.notify("plan mode blocked "+part.Name+"; read-only tools still run", toastInfo)
 	}
 	return nil
+}
+
+// modeWelcomeHint is the one-line explanation shown on the welcome screen for
+// the current execution mode.
+func modeWelcomeHint(mode Mode) string {
+	switch mode {
+	case ModePlan:
+		return "mutations and delegation are hard-blocked; read-only tools still run"
+	case ModeAuto:
+		return "trusts every tool; no approval prompts"
+	case ModeNormal:
+		return "manual; asks before edits, writes, bash and delegation"
+	default:
+		return "auto inside the workspace; asks at the boundary or for unknown tools"
+	}
 }

@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -86,6 +87,50 @@ func TestGrepCapsMatches(t *testing.T) {
 			require.Len(t, lines, 202)
 			require.Equal(t, "big.txt:200:match 199", lines[199])
 			require.Equal(t, "[truncated at 200 matches]", lines[201])
+		})
+	}
+}
+
+// TestGrepTruncatesLongMatchLines keeps a hit a pointer: one absurd line must
+// not spend hundreds of tokens on its tail.
+func TestGrepTruncatesLongMatchLines(t *testing.T) {
+	for name, setup := range grepModes(t) {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			dir := t.TempDir()
+			files(t, dir, map[string]string{"long.txt": "needle " + strings.Repeat("x", 1000) + "\n"})
+			result := run(t, tools.Workspace{Cwd: dir}, "grep", map[string]any{"pattern": "needle"})
+			require.False(t, result.IsError, result.Text)
+			require.True(t, strings.HasPrefix(result.Text, "long.txt:1:needle "))
+			require.True(t, strings.HasSuffix(result.Text, "..."), result.Text[max(0, len(result.Text)-20):])
+			require.LessOrEqual(t, len([]rune(result.Text)), 403, "400 runes plus the ellipsis")
+			require.NotContains(t, result.Text, strings.Repeat("x", 500))
+		})
+	}
+}
+
+// TestGrepSpillsLargeResult routes grep through the workspace output cap, so a
+// broad match writes the full result to the spill file.
+func TestGrepSpillsLargeResult(t *testing.T) {
+	for name, setup := range grepModes(t) {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			dir := t.TempDir()
+			spillDir := t.TempDir()
+			var content strings.Builder
+			for i := range 200 {
+				fmt.Fprintf(&content, "needle %03d %s\n", i, strings.Repeat("y", 250))
+			}
+			files(t, dir, map[string]string{"many.txt": content.String()})
+
+			result := run(t, tools.Workspace{Cwd: dir, Spill: spillDir}, "grep", map[string]any{"pattern": "needle"})
+			require.False(t, result.IsError, result.Text)
+			require.Equal(t, "200 matches", result.Summary)
+			require.Contains(t, result.Text, "[truncated:")
+			require.Contains(t, result.Text, "full output:")
+			entries, err := os.ReadDir(spillDir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
 		})
 	}
 }

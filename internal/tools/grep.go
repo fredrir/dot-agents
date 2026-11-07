@@ -21,8 +21,11 @@ import (
 )
 
 const (
-	maxGrepMatches  = 200
-	maxScanLineSize = 16 << 20
+	maxGrepMatches = 200
+	// maxGrepLineRunes bounds one matching line. A grep hit is a pointer, not
+	// the line itself; the model can read the file when it needs more.
+	maxGrepLineRunes = 400
+	maxScanLineSize  = 16 << 20
 )
 
 type grep struct{ ws Workspace }
@@ -73,21 +76,26 @@ func (t grep) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Failure("%v", err)
 	}
-	return grepResult(matches)
+	return t.result(matches)
 }
 
-func grepResult(matches []string) Result {
+// result joins matches under the workspace model-facing cap, so a broad grep
+// spills instead of sending thousands of lines to the model.
+func (t grep) result(matches []string) Result {
 	if len(matches) == 0 {
 		return Result{Text: "no matches", Summary: plural(0, "match", "matches")}
 	}
-	if len(matches) > maxGrepMatches {
-		text := strings.Join(matches[:maxGrepMatches], "\n")
-		return Result{
-			Text:    fmt.Sprintf("%s\n\n[truncated at %d matches]", text, maxGrepMatches),
-			Summary: fmt.Sprintf("%d+ matches", maxGrepMatches),
-		}
+	lines := make([]string, 0, min(len(matches), maxGrepMatches))
+	for _, match := range matches[:min(len(matches), maxGrepMatches)] {
+		lines = append(lines, truncateLineAt(match, maxGrepLineRunes))
 	}
-	return Result{Text: strings.Join(matches, "\n"), Summary: plural(len(matches), "match", "matches")}
+	text := strings.Join(lines, "\n")
+	summary := plural(len(matches), "match", "matches")
+	if len(matches) > maxGrepMatches {
+		text += fmt.Sprintf("\n\n[truncated at %d matches]", maxGrepMatches)
+		summary = fmt.Sprintf("%d+ matches", maxGrepMatches)
+	}
+	return Result{Text: t.ws.capOutput("grep", text), Summary: summary}
 }
 
 func ripgrep(ctx context.Context, rg, dir, target string, args grepArgs) ([]string, error) {
@@ -96,7 +104,7 @@ func ripgrep(ctx context.Context, rg, dir, target string, args grepArgs) ([]stri
 	flags := []string{
 		"--line-number", "--no-heading", "--with-filename", "--color", "never",
 		"--hidden", "--no-require-git", "--glob", "!.git", "--sort", "path",
-		"--max-columns", strconv.Itoa(maxLineRunes), "--max-columns-preview",
+		"--max-columns", strconv.Itoa(maxGrepLineRunes), "--max-columns-preview",
 	}
 	if args.IgnoreCase {
 		flags = append(flags, "-i")
@@ -194,7 +202,7 @@ func scanFile(file, rel string, re *regexp.Regexp, matches []string) []string {
 	lines.Buffer(nil, maxScanLineSize)
 	for number := 1; lines.Scan() && len(matches) <= maxGrepMatches; number++ {
 		if line := lines.Text(); re.MatchString(line) {
-			matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, number, truncateLine(line)))
+			matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, number, truncateLineAt(line, maxGrepLineRunes)))
 		}
 	}
 	return matches

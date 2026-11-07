@@ -33,10 +33,10 @@ func discover(ctx context.Context) (string, error) {
 	if override := strings.TrimSpace(os.Getenv(envInterpreter)); override != "" {
 		path, err := exec.LookPath(override)
 		if err != nil {
-			return "", fmt.Errorf("%w: %s=%q: %v", ErrNoInterpreter, envInterpreter, override, err)
+			return "", fmt.Errorf("%w: %s=%q: %w", ErrNoInterpreter, envInterpreter, override, err)
 		}
-		if _, err := interpreterVersion(ctx, path); err != nil {
-			return "", fmt.Errorf("%w: %s: %v", ErrInterpreterVersion, path, err)
+		if err := interpreterVersion(ctx, path); err != nil {
+			return "", fmt.Errorf("%w: %s: %w", ErrInterpreterVersion, path, err)
 		}
 		return path, nil
 	}
@@ -49,7 +49,7 @@ func discover(ctx context.Context) (string, error) {
 			continue
 		}
 		found = true
-		if _, err := interpreterVersion(ctx, path); err != nil {
+		if err := interpreterVersion(ctx, path); err != nil {
 			tried = append(tried, fmt.Sprintf("%s (%v)", name, err))
 			continue
 		}
@@ -63,9 +63,9 @@ func discover(ctx context.Context) (string, error) {
 		target, envInterpreter, strings.Join(tried, ", "))
 }
 
-// interpreterVersion runs path -v and returns the matching "Lua 5.5[.patch]"
-// banner. An error means the executable is unusable or is not Lua 5.5.
-func interpreterVersion(ctx context.Context, path string) (string, error) {
+// interpreterVersion runs path -v and checks the banner reports Lua 5.5. An
+// error means the executable is unusable or is not Lua 5.5.
+func interpreterVersion(ctx context.Context, path string) error {
 	cmd := exec.CommandContext(ctx, path, "-E", "-v")
 	cmd.WaitDelay = 250 * time.Millisecond
 	stdout := &cappedBuffer{limit: maxStderrBytes}
@@ -74,7 +74,7 @@ func interpreterVersion(ctx context.Context, path string) (string, error) {
 	cmd.Stderr = stderr
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "", fmt.Errorf("version check timed out")
+		return fmt.Errorf("version check timed out")
 	}
 	// Lua prints -v on stderr, but some builds or wrappers use stdout.
 	out := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
@@ -82,14 +82,14 @@ func interpreterVersion(ctx context.Context, path string) (string, error) {
 		if out == "" {
 			out = err.Error()
 		}
-		return "", fmt.Errorf("run -v: %s", out)
+		return fmt.Errorf("run -v: %s", out)
 	}
 	match := lua55Pattern.FindString(out)
 	if match == "" {
 		if out == "" {
 			out = "no version output"
 		}
-		return "", fmt.Errorf("reports %q, want Lua 5.5", out)
+		return fmt.Errorf("reports %q, want Lua 5.5", out)
 	}
-	return match, nil
+	return nil
 }

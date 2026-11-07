@@ -1,182 +1,312 @@
 # Benchmarks
 
-Baselines only; there are no thresholds. Each benchmark is a normal `go test`
-benchmark with `-benchmem`, so `ns/op`, `B/op` and `allocs/op` are the metrics.
+Baselines only; there are no CI thresholds. Every benchmark is a normal
+`go test` benchmark with `-benchmem`, so `ns/op`, `B/op` and `allocs/op` are the
+metrics. The app-shell, dialog, policy, Lua, persistence, FTS and compaction
+sections below were added for the post-overhaul TUI/agent features.
 
 ## Commands
 
-| Task | Command |
-| --- | --- |
-| All new benchmarks | `go test -bench . -benchmem ./tests/bench ./tests/store` |
-| Full test tree (when the tree builds) | `go test -bench . -benchmem ./tests/...` |
-| UI smoke | `go test -run TestBenchSmoke ./tests/bench` |
-| Store smoke | `go test -run TestBenchStoreSmoke ./tests/store` |
-| App composition (build tag) | `go test -tags appbench -bench BenchmarkApp -benchmem ./tests/bench` |
-| One benchmark | `go test -bench BenchmarkMarkdownRender10KB -benchmem -run '^$' ./tests/bench` |
+| Task                                    | Command                                                                                        |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| All benchmarks                          | `go test -bench . -benchmem ./tests/bench/...`                                                 |
+| All smoke tests                         | `go test ./tests/bench/...`                                                                    |
+| App prompt-history internals            | `go test -bench BenchmarkAppPromptHistory -benchmem ./internal/tui/app`                        |
+| Legacy app/search benches (build tag)   | `go test -tags appbench -bench 'BenchmarkApp' -benchmem ./tests/bench`                         |
+| Legacy modal-layout benches (build tag) | `go test -tags appbench -bench 'BenchmarkModalLayout' -benchmem ./tests/bench`                 |
+| One benchmark                           | `go test -run '^$' -bench 'BenchmarkAppShellRender$' -benchmem ./tests/bench`                  |
+| One dialog                              | `go test -run '^$' -bench 'BenchmarkAppShellDialogs/agents' -benchmem ./tests/bench`           |
+| One FTS size/query                      | `go test -run '^$' -bench 'BenchmarkStoreFTSSearch/100k/filtered-cwd' -benchmem ./tests/bench` |
 
-`TestBenchSmoke` runs one pass of every expensive render/search/export path
-(≈1.1 s) and `TestBenchStoreSmoke` seeds 1,000 conversations (≈0.04 s).
+`TestBenchAppShellSmoke`, `TestBenchAppDialogsSmoke`,
+`TestBenchAppSearchSmoke`, `TestBenchPolicySmoke`, `TestBenchLuaSmoke`,
+`TestBenchPersistenceSmoke`, `TestBenchFTSSmoke`,
+`TestBenchCompactionSmoke`, `TestBenchAppPromptHistorySmoke` and the existing
+`TestBenchSmoke`/`TestBenchStoreSmoke` exercise one pass of every expensive
+path. They start no kernel, network request, desktop service or session.
 
 ## Profiles
 
-| Profile | Command |
-| --- | --- |
-| CPU | `go test -bench BenchmarkMarkdownRender100KB -benchmem -run '^$' -cpuprofile /tmp/cpu.out ./tests/bench` |
-| Memory | `go test -bench BenchmarkTimeline10kRender -benchmem -run '^$' -memprofile /tmp/mem.out ./tests/bench` |
-| CPU top | `go tool pprof -top -nodecount=20 /tmp/cpu.out` |
-| Alloc top | `go tool pprof -sample_index=alloc_space -top -nodecount=20 /tmp/mem.out` |
-| Browser UI | `go tool pprof -http=:0 /tmp/cpu.out` |
-| Store CPU | `go test -bench BenchmarkStoreListConversationsPageSearch -benchmem -run '^$' -cpuprofile /tmp/store.out ./tests/store` |
+| Profile          | Command                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| App shell CPU    | `go test -run '^$' -bench 'BenchmarkAppShellRender$' -cpuprofile /tmp/app.out ./tests/bench`                  |
+| App shell allocs | `go test -run '^$' -bench 'BenchmarkAppShellRender$' -memprofile /tmp/appmem.out ./tests/bench`               |
+| Dialog open CPU  | `go test -run '^$' -bench 'BenchmarkAppShellDialogs/agents/open' -cpuprofile /tmp/dialog.out ./tests/bench`   |
+| Search CPU       | `go test -run '^$' -bench 'BenchmarkAppShellSearchTyped2000' -cpuprofile /tmp/search.out ./tests/bench`       |
+| Draft load CPU   | `go test -run '^$' -bench 'BenchmarkPersistDraftLoad/100KB' -cpuprofile /tmp/draft.out ./tests/bench`         |
+| FTS 100k CPU     | `go test -run '^$' -bench 'BenchmarkStoreFTSSearch/100k/filtered-cwd' -cpuprofile /tmp/fts.out ./tests/bench` |
+| CPU top          | `go tool pprof -top -nodecount=20 /tmp/app.out`                                                               |
+| Alloc top        | `go tool pprof -sample_index=alloc_space -top -nodecount=20 /tmp/appmem.out`                                  |
+| Browser UI       | `go tool pprof -http=:0 /tmp/app.out`                                                                         |
+| Store CPU        | `go test -run '^$' -bench BenchmarkStoreSearchTranscripts100k -cpuprofile /tmp/store.out ./tests/store`       |
 
 ## Environment
 
-| Key | Value |
-| --- | --- |
-| Date | 2026-11-07 |
-| CPU | AMD Ryzen 7 9800X3D 8-Core (16 logical CPUs) |
-| OS | linux/amd64 |
-| Go | go1.27.3 |
-| `GOMAXPROCS` | 16 (benchmark suffix `-16`) |
-| Benchtime | default 1 s |
+| Key          | Value                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Date         | 2026-11-07                                                                                                         |
+| CPU          | AMD Ryzen 7 9800X3D 8-Core (16 logical CPUs)                                                                       |
+| OS           | linux/amd64                                                                                                        |
+| Go           | go1.27.3                                                                                                           |
+| `GOMAXPROCS` | 16 (benchmark suffix `-16`)                                                                                        |
+| Benchtime    | default 1 s (full run 171.8 s)                                                                                     |
+| Note         | Shared working tree; other agents' optimizations landed during the run. Numbers are a snapshot, not a CI baseline. |
 
-## Baseline
+## App shell (new)
 
-### Transcript viewport
+Real `app.Model` at the review sizes, seeded with 2,000 mixed blocks, one
+expanded 10k-line tool, 3 queued messages, 2 persistent issues, a 20-agent
+roster with unread results, and a kept transcript search.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `ViewportUser2000` | 76,404 | 35,312 | 120 |
-| `ViewportUser2000Cold` | 127,513 | 55,004 | 627 |
-| `ViewportMixed500` | 230,463 | 23,436 | 1,398 |
-| `ViewportTool10kCold` | 24,478,687 | 5,442,555 | 120,132 |
-| `ViewportTool10kCached` | 88,113 | 9,495 | 82 |
-| `ViewportAnchored` | 67,462 | 7,167 | 81 |
-| `ViewportResize` | 960,887 | 474,790 | 43,621 |
-| `ViewportSelectionReveal` | 69,766 | 7,143 | 81 |
-| `ViewportHighlightActive` | 100,805 | 55,430 | 288 |
-| `StreamingTool` | 123,410 | 35,339 | 688 |
-| `AppendBlock` | 397,434 | 126,534 | 9,933 |
+| Benchmark                                      |   ns/op |    B/op | allocs/op |
+| ---------------------------------------------- | ------: | ------: | --------: |
+| `BenchmarkAppShellRender/100x30`               | 264,205 |  90,392 |     1,210 |
+| `BenchmarkAppShellRender/200x60`               | 497,792 | 163,777 |     1,607 |
+| `BenchmarkAppShellRenderVariants/light`        | 251,564 |  88,659 |     1,084 |
+| `BenchmarkAppShellRenderVariants/compact`      | 224,273 |  90,246 |     1,231 |
+| `BenchmarkAppShellRenderVariants/lua-display`  | 211,250 |  90,372 |     1,210 |
+| `BenchmarkAppShellUpdateKey`                   |   144.4 |      80 |         4 |
+| `BenchmarkAppShellTypingLatency` (key + frame) | 236,101 | 106,563 |     1,364 |
+| `BenchmarkAppShellTool10kVisible` (warm)       | 207,999 |  90,376 |     1,210 |
+| `BenchmarkAppShellModalRendersPerFrame`        | 267,219 | 100,432 |     1,468 |
 
-### Markdown
+`BenchmarkAppShellModalRendersPerFrame` reports `1.000 renders/frame`: the
+one-pass modal layout landed. Before perf-modal it was 2 renders/frame; the
+tagged `BenchmarkModalLayout*` set (perf-modal) measured Center
+982,652 → 880,094 ns/frame and 904,043 → 591,635 allocs/frame, overflow
+1,552,053 → 1,150,497 ns/frame and 2,788,589 → 1,534,826 allocs/frame.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `Render1KB` | 2,498,493 | 1,516,115 | 123,811 |
-| `Render10KB` | 22,180,788 | 12,908,246 | 1,119,754 |
-| `Render100KB` | 200,363,070 | 129,464,312 | 10,828,331 |
-| `Streaming/Append32B` | 17,578,947 | 11,237,148 | 918,804 |
-| `Streaming/Append512B` | 17,782,696 | 11,264,172 | 923,930 |
-| `Streaming/Append4096B` | 18,096,136 | 11,408,478 | 943,387 |
+### Dialogs
 
-### Find
+Each case opens through the real key binding or feature event and renders a
+warm frame (`render`) and a close+reopen+frame cycle (`open`).
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `Search10k` | 7,151,073 | 1,611,559 | 30,635 |
-| `Search10kLongQuery` | 7,134,539 | 1,680,429 | 22,457 |
-| `Search10kNoMatch` | 6,558,562 | 812,192 | 16,993 |
-| `SearchAndHighlight10k` | 11,030,966 | 7,588,264 | 71,878 |
-| `Next` | 5.838 | 0 | 0 |
-| `Spans` | 23.34 | 3 | 0 |
+| Dialog              | render ns/op | render B/op | open ns/op | open B/op |
+| ------------------- | -----------: | ----------: | ---------: | --------: |
+| help                |    1,387,235 |     172,845 |  1,174,170 |   173,228 |
+| search              |      482,611 |     103,841 |    324,591 |   136,908 |
+| settings            |      313,752 |     106,657 |    337,949 |   114,217 |
+| onboarding          |      354,736 |     111,494 |    361,467 |   112,023 |
+| sessions (40 rows)  |      487,059 |     151,273 |    709,610 |   199,834 |
+| agents (20 rows)    |      427,091 |     152,545 |    738,920 |   247,753 |
+| timeline (30 rows)  |      414,218 |     137,795 |    683,901 |   221,581 |
+| permissions         |      623,503 |     133,317 |    567,766 |   275,446 |
+| rewind (50 targets) |      451,306 |     135,367 |    445,297 |   145,176 |
+| output (10k lines)  |      457,774 |     137,331 |    789,514 |   568,154 |
 
-### Output viewer
+Help is the most expensive warm frame because it builds every help section each
+render. Output open allocates ~540 KB because `output.New` copies and sanitizes the 10k
+source lines; wrapping remains lazy and the warm frame reuses it.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `New10k` | 15,992,962 | 20,844,895 | 163,204 |
-| `New100k` | 158,834,377 | 215,499,424 | 1,631,646 |
-| `Open10k` | 28,141,541 | 30,629,210 | 296,318 |
-| `Render10k` | 161,880 | 30,954 | 1,000 |
-| `Render100k` | 163,089 | 30,961 | 1,000 |
-| `Page10k` | 162,183 | 30,938 | 999 |
-| `SearchTyped10k` | 57,798,138 | 20,553,373 | 220,716 |
+### Search
 
-### Agents view
+2,000-block fixture, query `needle`, 100x30. `Typed` alternates backspace and a
+replacement rune; `Step` alternates `n`/`N` after enter and includes the frame.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `Overview50SetRender` | 1,145,508 | 267,883 | 7,620 |
-| `Overview50Render` | 1,120,255 | 224,759 | 7,433 |
-| `Timeline10kSetEntries` | 1,722,615 | 966,840 | 4 |
-| `Timeline10kRender` | 117,557,588 | 25,367,078 | 698,029 |
+| Benchmark                                       |        after (current) | before (HEAD searchui) |
+| ----------------------------------------------- | ---------------------: | ---------------------: |
+| `BenchmarkAppShellSearchTyped2000`              | 3,545,249 ns (3.55 ms) |               64.86 ms |
+| `BenchmarkAppShellSearchStep2000`               |             388,752 ns |               65.91 ms |
+| search-only `n` (perf-search fixture)           |                  28 µs |               49.61 ms |
+| first search + first char (perf-search fixture) |                78.5 ms |                 514 ms |
 
-### Diff
+The cache makes a repeated keystroke a single find pass over the cached plain
+lines; it no longer re-renders 2,000 blocks. The first search still pays one
+cold parallel glamour render (about 264 MB allocated in the perf-search
+fixture), and a single-letter query still scans every plain line.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `Parse5k` | 166,815 | 1,065,946 | 121 |
-| `Render5k` | 19,780,636 | 3,984,133 | 167,643 |
-| `Preview5k` | 183,070 | 370,384 | 7,935 |
+## Policy (new)
 
-### Export
+1,000 realistic bash/edit/read/coordination calls per operation. The custom
+metric is per decision; the target is <10 µs.
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `Write1000Blocks/markdown` | 2,151,142 | 4,162,236 | 10,838 |
-| `Write1000Blocks/html` | 2,220,160 | 4,858,222 | 12,945 |
-| `Write1000Blocks/text` | 178,802,760 | 110,712,889 | 10,436,538 |
+| Benchmark                                     | ns/op (1000 calls) |    ns/decision |      B/op | allocs/op |
+| --------------------------------------------- | -----------------: | -------------: | --------: | --------: |
+| `BenchmarkPolicyAssess1000`                   |            453,937 |          453.9 |   177,212 |     5,002 |
+| `BenchmarkPolicyDecide1000/smart`             |            504,074 |          504.1 |   177,216 |     5,002 |
+| `BenchmarkPolicyDecide1000/smart-grants` (50) |          7,530,009 |          7,530 | 2,488,453 |    63,099 |
+| `BenchmarkPolicyDecide1000/manual`            |            473,965 |          474.0 |   177,207 |     5,002 |
+| `BenchmarkPolicyDecide1000/auto`              |            467,343 |          467.3 |   177,200 |     5,002 |
+| `BenchmarkPolicyDecide1000/plan`              |            637,727 |          637.7 |   177,207 |     5,002 |
+| `BenchmarkPolicyGrantMatch1000` (50 grants)   |         13,373,451 |         13,373 | 2,488,425 |    63,099 |
+| `BenchmarkPolicyGrantFor1000`                 |            173,443 | 1,734 ns/grant |    32,196 |       940 |
 
-### App composition
+Smart decisions are ~0.5 µs and pass. A 50-grant list raises the decision to
+~7.5 µs; the isolated grant-match path is ~13.4 µs, over the target. Grants are
+scanned linearly. Approval-preview generation itself is unexported and only runs
+inside a live turn; the dialog render above and `GrantFor` cover the visible
+parts of that path.
 
-Measured from a clean `git archive HEAD` copy because the working tree's
-`internal/tui/app` was mid-refactor. Re-measure with the tagged command when the
-tree builds.
+## Lua configuration (new)
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `AppCompositionRender` | 583,155 | 149,840 | 3,104 |
-| `AppCompositionRender100` | 57,707,836 (577,078 ns/frame) | 14,900,413 | 311,351 |
+`luaconfig.Load` spawns the reference Lua 5.5 interpreter for every call, so
+these numbers include process startup, evaluation, JSON decoding and validation.
 
-### Store / session queries
+| Benchmark                               |                    ns/op |    B/op | allocs/op |
+| --------------------------------------- | -----------------------: | ------: | --------: |
+| `BenchmarkLuaConfigLoad/minimal`        |                  799,116 | 217,072 |       399 |
+| `BenchmarkLuaConfigLoad/example`        |                  905,923 | 227,097 |       544 |
+| `BenchmarkLuaConfigLoadBytes`           |                  872,232 | 222,949 |       536 |
+| `BenchmarkConfigsourceMergeDisplay1000` | 280,521 (280.5 ns/merge) | 528,000 |     9,000 |
 
-| Benchmark | ns/op | B/op | allocs/op |
-| --- | ---: | ---: | ---: |
-| `ListConversationsPage` | 245,822 | 40,176 | 674 |
-| `ListConversationsPageSearch` | 363,910 | 41,584 | 713 |
-| `CountConversations` | 237,015 | 656 | 21 |
-| `TranscriptAppend` | 10,195 | 879 | 24 |
-| `TranscriptRead` (1,000 rows) | 397,738 | 170,098 | 3,780 |
-| `LastTranscriptSeq` | 4,754 | 592 | 20 |
+The 5–30 ms target is met with a wide margin (~0.8–0.9 ms) on this machine.
+There is no cache: every Load pays interpreter discovery (`lua -v`) and startup.
+The example comes from `luaconfig.Example`; the `examples/` directory is validated
+separately by `tests/examples`, so this benchmark touches no repo or user config.
 
-## Hotspots
+## Draft and prompt history (new)
 
-| # | Observation | Evidence |
-| ---: | --- | --- |
-| 1 | `Timeline.Render` builds every entry line before slicing the window. | 10k entries: 117.6 ms, 25.4 MB, 698k allocs/frame |
-| 2 | Glamour markdown cost scales linearly and allocates heavily. | 1 KB: 2.5 ms; 10 KB: 22 ms; 100 KB: 200 ms, 129 MB |
-| 3 | Streaming prose re-renders the whole document per append; delta size barely matters. | 8 KB base + 32 B: 17.6 ms, 11.2 MB |
-| 4 | Text export renders every block through the viewport path and keeps ANSI temporarily. | 1,000 blocks: 178.8 ms, 110.7 MB, 10.4M allocs |
-| 5 | Output viewer lays out all lines eagerly, then lays out again for the real width. | 100k lines: 158.8 ms, 215.5 MB; open adds 28 ms at 10k |
-| 6 | Output search reindexes the whole buffer on every keystroke. | six characters over 10k lines: 57.8 ms, 20.6 MB |
-| 7 | Expanded tool rendering styles all 10k body lines although ~40 are visible. | cold 24.5 ms, 120k allocs; cached frame 88 µs |
-| 8 | Diff rendering styles and truncates every line on every call; preview still copies the body slice. | 5k lines: 19.8 ms, 167k allocs; preview: 183 µs, 370 KB |
-| 9 | Transcript cache pruning allocates/sorts stale entries once the cache is over its limit. | `AppendBlock`: 397 µs, 9.9k allocs/frame in a long session |
-| 10 | Overview renders all 50 rows each frame, not just the visible window. | 1.12 ms, 7.4k allocs/frame |
-| 11 | Warm output frames allocate ~25 objects per visible row (styles/gutter/truncate). | 40 rows: 1,000 allocs, 31 KB |
-| 12 | SQLite page query is ~0.25 ms; LIKE search adds ~0.12 ms at 4k transcript rows. | 245.8 µs page, 363.9 µs search |
+| Benchmark                                  |                      ns/op |          B/op |  allocs/op |
+| ------------------------------------------ | -------------------------: | ------------: | ---------: |
+| `BenchmarkPersistDraftSave/1KB`            |                      6,183 |         2,617 |         21 |
+| `BenchmarkPersistDraftSave/100KB`          |                     55,098 |       108,067 |         21 |
+| `BenchmarkPersistDraftSave1000/1KB`        |  6,172,059 (6.17 µs/write) |     2,663,930 |     21,000 |
+| `BenchmarkPersistDraftSave1000/100KB`      | 58,331,056 (58.3 µs/write) |   108,051,737 |     21,003 |
+| `BenchmarkPersistDraftLoad/1KB`            |                    138,087 |       595,124 |      1,664 |
+| `BenchmarkPersistDraftLoad/100KB`          |     2,151,318,864 (2.15 s) | 1,480,647,736 | 35,911,679 |
+| `BenchmarkPersistPromptHistoryLoad1000`    |                    220,067 |     1,091,132 |      2,218 |
+| `BenchmarkAppPromptHistoryWrite1000`       |                     57,104 |        97,090 |         18 |
+| `BenchmarkAppPromptHistorySaveCommand1000` |                     69,442 |       135,366 |         23 |
+| `BenchmarkAppPromptHistoryLoad1000`        |                    105,053 |       222,459 |      1,019 |
+
+Save and prompt history meet the <5 ms target. **100 KB draft load fails
+badly**: `textarea.cursorLineNumber` is rebuilt repeatedly while restoring the
+saved cursor, so 3,200 lines cost 2.15 s and 35.9 M allocs. 1 KB is 138 µs.
+Saving is unaffected (55 µs per 100 KB).
+
+## FTS transcript search (new)
+
+10k/100k rows via `store.SearchTranscripts` (exact count + bounded ranking +
+page snippets). Target is <50 ms per query.
+
+| Rows | Query                     |      ns/op |   B/op | allocs/op |
+| ---: | ------------------------- | ---------: | -----: | --------: |
+|  10k | common (`streamed`)       | 18,949,930 | 41,387 |       976 |
+|  10k | rare (`needlemarker`)     |  1,280,538 | 40,459 |       972 |
+|  10k | phrase (`"streamed row"`) | 22,341,688 | 40,672 |       995 |
+|  10k | filtered cwd              |  6,233,621 | 41,046 |       973 |
+|  10k | phrase + filtered cwd     |  8,630,846 | 40,733 |       997 |
+|  10k | no match                  |     85,150 |  2,226 |        44 |
+|  10k | sessions grouped          | 18,557,462 | 24,238 |       650 |
+| 100k | common                    | 25,803,711 | 41,097 |       974 |
+| 100k | rare                      |  4,601,640 | 40,685 |       973 |
+| 100k | phrase                    | 40,491,866 | 41,295 |       995 |
+| 100k | filtered cwd              | 28,855,800 | 40,692 |       972 |
+| 100k | phrase + filtered cwd     | 41,223,157 | 40,916 |       997 |
+| 100k | no match                  |     95,812 |  2,226 |        44 |
+| 100k | sessions grouped          | 22,589,254 | 23,998 |       649 |
+
+Every shape is below the 50 ms target at 100k rows, including phrase and the
+cwd filter (before: 75 ms and 184 ms). The wins came from three query changes:
+
+- `cwd_key` is an indexed FTS column holding `hex(cwd)`. Hex is injective and
+  tokenizes to one alnum term, so the cwd is part of MATCH and intersects with
+  the body doclist before bm25. The previous JOIN probed `teams` for every
+  matched row. A team move rewrites that team's `cwd_key` rows; the migration
+  rebuilds the FTS table once (+~5 MB per 100k rows, ~15% of the FTS index).
+- bm25 runs inside the bounded `recent` CTE instead of in an outer MATCH, which
+  previously scored every match before the rowid join dropped all but 10k. The
+  page's columns and snippet come from a second query constrained to the page's
+  rowids.
+- The exact COUNT runs concurrently with ranking, so phrase position counting
+  does not add to the rank latency. `SearchSessions` groups a bm25-computed CTE
+  and fetches snippets for the returned page only.
+
+Trade-offs: a search is now three statements instead of two (+~13 KB and
+~200 allocs), and the no-match fast path pays the concurrent-query setup
+(~100 µs, still negligible).
+
+## Compaction (new)
+
+1,000-message history (~100k tokens), fake in-process summary provider.
+
+| Benchmark                                |   ns/op |      B/op | allocs/op |
+| ---------------------------------------- | ------: | --------: | --------: |
+| `BenchmarkAgentContextEstimate1000/cold` | 198,702 | 1,331,181 |     4,812 |
+| `BenchmarkAgentContextEstimate1000/warm` |   28.51 |         0 |         0 |
+| `BenchmarkAgentCompact1000`              |  46,815 |   370,654 |       525 |
+
+The cold estimate walks 1,000 messages once (char counts + prefix sums); warm
+calls are O(1). `Compact` includes boundary selection, summary input assembly,
+the fake provider round-trip, marker creation and applying the result.
+
+## Kernel and existing benchmarks (refreshed)
+
+| Benchmark                                  |       ns/op |        B/op |  allocs/op |
+| ------------------------------------------ | ----------: | ----------: | ---------: |
+| `BenchmarkKernelToolEvents` (10k events)   |   1,968,459 |     230,633 |     19,754 |
+| `BenchmarkKernelSettle`                    |     340,556 |      23,162 |        590 |
+| `BenchmarkKernelSnapshot100Agents`         |     310,078 |     328,697 |      2,011 |
+| `BenchmarkKernelInbox` (50)                |     173,714 |      39,518 |        786 |
+| `BenchmarkTimeline10kRender`               |       7,256 |       1,248 |         24 |
+| `BenchmarkAgentsOverview50Render`          |      38,695 |       4,888 |        110 |
+| `BenchmarkOutputNew100k`                   |   5,925,128 |   4,028,080 |      7,697 |
+| `BenchmarkOutputOpen10k`                   |     832,577 |     539,635 |      2,377 |
+| `BenchmarkOutputSearchTyped10k`            |   2,408,694 |     154,296 |      1,268 |
+| `BenchmarkTranscriptViewportTool10kCold`   |     289,661 |     337,459 |        146 |
+| `BenchmarkTranscriptViewportTool10kCached` |     160,319 |       4,649 |         80 |
+| `BenchmarkTranscriptViewportMixed500`      |     589,389 |      10,608 |      1,388 |
+| `BenchmarkTranscriptViewportUser2000`      |     180,575 |       4,655 |         80 |
+| `BenchmarkTranscriptAppendBlock`           |     474,071 |      12,551 |      1,940 |
+| `BenchmarkMarkdownRender1KB`               |   2,255,513 |   1,451,942 |    123,736 |
+| `BenchmarkMarkdownRender10KB`              |  20,198,702 |  12,489,749 |  1,119,180 |
+| `BenchmarkMarkdownRender100KB`             | 197,081,555 | 126,733,885 | 10,823,035 |
+| `BenchmarkMarkdownRenderHot1KB`            |       312.6 |       2,176 |          2 |
+| `BenchmarkMarkdownRenderHot10KB`           |       2,137 |      19,072 |          2 |
+| `BenchmarkMarkdownRenderHot100KB`          |      17,531 |     188,416 |          2 |
+| `BenchmarkDiffRender5k`                    |  20,288,802 |   4,006,278 |    177,687 |
+| `BenchmarkDiffPreview5k`                   |     274,576 |     370,156 |      7,974 |
+| `BenchmarkFindSearch10k`                   |   7,021,687 |   1,596,229 |     30,632 |
+| `BenchmarkFindSearchAndHighlight10k`       |  12,303,006 |   7,534,851 |     71,868 |
+| `BenchmarkExportWrite1000Blocks/text`      |     539,298 |     324,792 |      1,714 |
+
+The package-local cold `BenchmarkOutputOpen100k` is ~6.7 ms: opening 100k lines pays one sanitize/copy pass, not eager wrapping. Kernel tool events now sustain ~5.1 M events/s in the 10k-event burst
+(`period/10,000`), consistent with the coalescing `statusWriter` (one SQLite
+transaction + one publish per dirty agent per 150 ms). Timeline and overview
+virtualization cut the old 117.6 ms / 1.12 ms frames to 7.3 µs / 38.7 µs.
+Output, tool-body caching, text export and hot markdown all improved by
+orders of magnitude versus the previous baseline.
+
+## Hotspots (current)
+
+|   # | Observation                                                                                     | Evidence                                                     |
+| --: | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+|   1 | Phrase searches still pay exact FTS5 position counting; ranking and the cwd filter are bounded. | 100k phrase 40 ms, common 26 ms                              |
+|   2 | 100 KB draft load restores the cursor through repeated `cursorLineNumber` walks.                | 2.15 s, 35.9 M allocs; 1 KB 138 µs                           |
+|   3 | Diff render styles/truncates every line even though ~40 are visible.                            | 5k: 20.3 ms, 177k allocs; preview 275 µs                     |
+|   4 | Cold glamour markdown still scales linearly; every new width/document pays full cost.           | 100 KB 197 ms/127 MB; hot cache 17.5 µs                      |
+|   5 | App search query edits still run one find pass over every cached plain line.                    | 3.55 ms/edit on the 2k+10k-tool fixture; search-only n 28 µs |
+|   6 | First transcript search is one cold render of the whole feed (now parallel).                    | 78.5 ms, ~264 MB on 2k mixed blocks                          |
+|   7 | `find.State` search over 10k lines is separate from search's already-stripped cache.            | 7.0 ms search, 12.3 ms with highlight                        |
+|   8 | Grant matching scans 50 grants linearly; the smart path approaches the 10 µs budget.            | 7.5 µs/decision with grants, 13.4 µs isolated match          |
+|   9 | Viewport mixed frames and appends still churn cache entries in long sessions.                   | 589 µs mixed500, 474 µs append                               |
+|  10 | Output search reindexes 10k lines on every keystroke (improved but still per-key).              | 2.41 ms/keystroke                                            |
+|  11 | 10k expanded tool body is fast when cached; a cold width renders all body lines once.           | 290 µs cold, 160 µs cached, 208 µs app warm frame            |
+|  12 | Help dialog rebuilds all sections every frame.                                                  | 1.39 ms render vs 0.31 ms settings                           |
 
 ## Optimization candidates (ranked)
 
-| Rank | Change | Expected win |
-| ---: | --- | --- |
-| 1 | Virtualize `Timeline.Render`: render only entries intersecting the visible window. | 117.6 ms → sub-ms per frame at 10k |
-| 2 | Stop re-rendering full prose on every streaming delta; cache stable markdown segments or throttle harder. | 17.6 ms per 8 KB append → partial render |
-| 3 | Make the output viewer windowed/lazy: wrap only visible lines and re-layout only on width change. | 100k open: 158.8 ms/215 MB → visible slice |
-| 4 | Render only the visible slice of an expanded tool body (split/cache body lines by width). | 24.5 ms cold 10k tool → ~0.1 ms |
-| 5 | Incremental/debounced output search with a stripped-line cache; prefilter before regex. | 57.8 ms per six keystrokes → one pass |
-| 6 | Cache diff hunks/rendered lines; avoid copying the full body for preview. | 19.8 ms 5k render → visible/preview slice |
-| 7 | Export text from source text, not ANSI viewport renders. | 178.8 ms/110 MB → markdown-like cost |
-| 8 | Replace transcript cache prune sort-per-frame with an O(1) LRU/ring or prune every N frames. | 9.9k allocs/frame in long sessions |
-| 9 | Render only visible overview rows and reuse gutter/name styles. | 1.1 ms/7.4k allocs → visible rows |
-| 10 | Reduce warm output-frame style allocations by caching gutters and number strings. | 1,000 allocs per 40-row frame |
-| 11 | Add FTS or an indexed prefix for conversation search if transcript history grows. | 364 µs search at 4k rows |
+| Rank | Change                                                                                                                          | Expected win                               |
+| ---: | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+|    1 | Restore the draft cursor in one pass (or store a rune offset and avoid `SetHeight`/`cursorLineNumber` per row); cap draft size. | 2.15 s → sub-ms for 100 KB                 |
+|    2 | Virtualize diff rendering: style only the visible window and cache hunks.                                                       | 20.3 ms/177k allocs → visible slice        |
+|    3 | Reuse the search plain-line cache for `find` and output search; debounce output reindex.                                        | 7–12 ms and 2.4 ms/keystroke → cached scan |
+|    4 | Cache stable markdown segments / keep a per-document render for cold widths.                                                    | 197 ms cold 100 KB → warm path             |
+|    5 | Avoid a full cold render on first search by warming visible blocks only, then the rest in the background.                       | 78.5 ms/264 MB first search                |
+|    6 | Index grants by tool (and optionally prefix) instead of scanning all grants.                                                    | 50 grants: 7.5–13.4 µs → <1 µs             |
+|    7 | Reduce viewport cache churn / batch appends in long sessions.                                                                   | 589 µs frames, 474 µs appends              |
+|    8 | Render help sections from a cached static tree.                                                                                 | 1.39 ms → settings-like 0.31 ms            |
+|    9 | Cache output search's stripped lines and match spans per query prefix.                                                          | 2.41 ms/keystroke → one pass               |
+|   10 | Phrase COUNT stays exact by contract; an approximate-total API would let it skip ~9 ms of FTS5 position work.                   | 100k phrase 40 ms → ~30 ms                 |
 
 ## Notes
 
-| Item | Note |
-| --- | --- |
-| App build tag | `app_bench_test.go` and `TestBenchAppSmoke` use `//go:build appbench` because `internal/tui/app` was being edited concurrently. They are excluded from the default suite. |
-| App baseline source | Clean `git archive HEAD` (`3a10179`) plus `tests/bench/`; the working tree package did not compile at measurement time. |
-| Smoke scope | `TestBenchSmoke` covers transcript, markdown, find, output, agentsview, diff and export. Store and app have their own smoke tests. |
-| Streaming pump | Not benchmarked: `newPump` is unexported and production files were out of scope. |
-| No thresholds | CI should not fail on these numbers; use them for before/after comparisons. |
+| Item                | Note                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App benchmarks      | New `AppShell*`/`AppDialogs*`/`AppSearch*` benchmarks run in the default suite (no tag). The older `app_bench_test.go`, `search_bench_test.go` and `modal_layout_bench_test.go` remain behind `//go:build appbench` and are not part of the default run. |
+| Search before/after | perf-search's tagged fixture measured 53.32 → 3.73 ms/edit, 49.61 ms → 28 µs for n, 514 → 78.5 ms first search. Our larger fixture: 64.86 → 3.55 ms/edit, 65.91 ms → 0.389 ms for n+frame.                                                               |
+| Modal before/after  | perf-modal's one-pass layout is in `internal/tui/app/modal.go`; `BenchmarkAppShellModalRendersPerFrame` is 1.000 renders/frame.                                                                                                                          |
+| Compaction          | `agent.ContextEstimate`/`Compact`/`UndoCompaction` landed; selection helpers remain unexported, so `Compact` is the public selection benchmark.                                                                                                          |
+| Lua                 | Every test skips cleanly when Lua 5.5 is absent. No interpreter cache exists.                                                                                                                                                                            |
+| No thresholds       | Use these numbers for before/after comparisons, not CI failures.                                                                                                                                                                                         |
+| Shared tree         | Concurrent agents were landing optimizations during this run; re-measure before comparing unrelated branches.                                                                                                                                            |

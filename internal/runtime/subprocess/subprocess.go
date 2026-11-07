@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -37,8 +36,10 @@ type Proc struct {
 }
 
 // Start runs cmd and calls onLine for every stdout record until the child exits.
+// The child runs in its own process group (see configureCommand) so Stop can
+// terminate the whole tree it spawns.
 func Start(cmd *exec.Cmd, onLine func([]byte)) (*Proc, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureCommand(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdin: %w", err)
@@ -88,7 +89,10 @@ func (p *Proc) Send(record any) error {
 	return nil
 }
 
-// Stop closes stdin and escalates to SIGTERM then SIGKILL if the child outlives ctx.
+// Stop closes stdin and escalates to a graceful terminate, then a forced kill
+// of the process tree, if the child outlives ctx. The signals are platform
+// specific: SIGTERM/SIGKILL on Unix, CTRL_BREAK_EVENT then taskkill /T /F on
+// Windows.
 func (p *Proc) Stop(ctx context.Context) error {
 	p.writeMu.Lock()
 	closeErr := p.stdin.Close()
@@ -98,24 +102,17 @@ func (p *Proc) Stop(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 	}
-	p.signal(syscall.SIGTERM)
+	p.terminate(false)
 	select {
 	case <-p.exited:
 	case <-time.After(killGrace):
-		p.signal(syscall.SIGKILL)
+		p.terminate(true)
 		<-p.exited
 	}
 	if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
 		return fmt.Errorf("close stdin: %w", closeErr)
 	}
 	return nil
-}
-
-func (p *Proc) signal(sig syscall.Signal) {
-	if p.cmd.Process == nil {
-		return
-	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, sig)
 }
 
 func (p *Proc) readStderr(stderr io.Reader) {

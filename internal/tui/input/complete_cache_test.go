@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,4 +278,158 @@ func benchmarkComposer(b *testing.B) *Model {
 		b.Fatal("no completions")
 	}
 	return &m
+}
+
+// TestMatchStreamsBeyondCachedPrefix forces the cached listing to a smaller
+// prefix than the directory and checks that match() still finds a late entry.
+func TestMatchStreamsBeyondCachedPrefix(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < completionScanLimit+88; i++ {
+		writeCacheTestFile(t, filepath.Join(dir, fmt.Sprintf("aaa%04d.txt", i)), "")
+	}
+	writeCacheTestFile(t, filepath.Join(dir, "zzz-late.txt"), "")
+	writeCacheTestFile(t, filepath.Join(dir, ".zzz-hidden"), "")
+
+	m, _ := newCacheTestModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./")
+	if len(m.Completions()) == 0 {
+		t.Fatal("no completions")
+	}
+	cached, ok := m.compCache.get(filepath.Clean(dir))
+	if !ok {
+		t.Fatal("directory not cached")
+	}
+	if cached.complete {
+		t.Fatalf("%d entries should exceed the %d-entry cache", completionScanLimit+89, completionScanLimit)
+	}
+	// Pretend the cache was filled before most entries existed: the tail
+	// scan resumes at zero and filters the whole directory.
+	cached.entries = nil
+	cached.scanned = 0
+
+	matched, err := m.compCache.match(filepath.Clean(dir), "zzz", false, completionLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matched) != 1 || matched[0].name != "zzz-late.txt" {
+		t.Fatalf("tail matches = %+v", matched)
+	}
+	matched, err = m.compCache.match(filepath.Clean(dir), ".zzz", true, completionLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matched) != 1 || matched[0].name != ".zzz-hidden" {
+		t.Fatalf("hidden tail matches = %+v", matched)
+	}
+}
+
+// TestScanDirTailSkipsConsumedEntries checks the resume offset that streaming
+// uses after the cached prefix.
+func TestScanDirTailSkipsConsumedEntries(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 200; i++ {
+		writeCacheTestFile(t, filepath.Join(dir, fmt.Sprintf("aaa%04d.txt", i)), "")
+	}
+	writeCacheTestFile(t, filepath.Join(dir, "zzz-late.txt"), "")
+
+	file, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := file.ReadDir(1000)
+	_ = file.Close()
+	if err != nil && len(raw) == 0 {
+		t.Fatal(err)
+	}
+	index := -1
+	for i, entry := range raw {
+		if entry.Name() == "zzz-late.txt" {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		t.Fatal("zzz-late.txt not in the directory listing")
+	}
+
+	file, err = os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err := scanDirTail(file, index, "zzz", false, nil, completionLimit)
+	_ = file.Close()
+	if err != nil || len(matched) != 1 || matched[0].name != "zzz-late.txt" {
+		t.Fatalf("tail at %d = %+v, %v", index, matched, err)
+	}
+
+	file, err = os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err = scanDirTail(file, index+1, "zzz", false, nil, completionLimit)
+	_ = file.Close()
+	if err != nil || len(matched) != 0 {
+		t.Fatalf("tail after %d = %+v, %v", index+1, matched, err)
+	}
+}
+
+// largeValueComposer returns a composer with ~1 MiB over 10000 logical lines,
+// the last of which holds the path token.
+func largeValueComposer(tb testing.TB, dir, token string) *Model {
+	tb.Helper()
+	const (
+		lines = 9999
+		width = 100
+	)
+	var builder strings.Builder
+	line := strings.Repeat("a", width) + "\n"
+	builder.Grow(lines*len(line) + len(token))
+	for range lines {
+		builder.WriteString(line)
+	}
+	builder.WriteString(token)
+	m := New(theme.New(true))
+	m.SetWidth(120)
+	m.SetCwd(dir)
+	m.SetValue(builder.String())
+	return &m
+}
+
+// BenchmarkComputeCompletionLargeValue measures one completion query on a
+// 10k-line ~1 MiB composer with the memo cleared, which is what typing a
+// character costs. Token extraction touches only the cursor line.
+func BenchmarkComputeCompletionLargeValue(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 1000; i++ {
+		writeCacheTestFile(b, filepath.Join(dir, fmt.Sprintf("file%04d.txt", i)), "")
+	}
+	m := largeValueComposer(b, dir, "./file")
+	m.computeCompletion()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.compCache.last = completionMemo{}
+		m.computeCompletion()
+	}
+}
+
+// BenchmarkComputeCompletionMidTokenLargeValue is the same query with the
+// cursor in the middle of the token on the last line.
+func BenchmarkComputeCompletionMidTokenLargeValue(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 1000; i++ {
+		writeCacheTestFile(b, filepath.Join(dir, fmt.Sprintf("file%04d.txt", i)), "")
+	}
+	m := largeValueComposer(b, dir, "./file")
+	for range 4 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	}
+	m.computeCompletion()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.compCache.last = completionMemo{}
+		m.computeCompletion()
+	}
 }

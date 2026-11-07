@@ -39,6 +39,15 @@ type Options struct {
 	// the same time. Zero uses the default and one keeps the sequential path;
 	// calls that can mutate or delegate always run one at a time.
 	ReadOnlyWorkers int
+	// ContextWindow is the fallback window when a resolved model declares none.
+	// Zero uses defaultContextWindow (128k).
+	ContextWindow int64
+	// ReserveTokens overrides the context kept free before auto-compaction.
+	// Zero uses max(16k, window/10).
+	ReserveTokens int64
+	// KeepTokens overrides how many recent tokens stay exact after compaction.
+	// Zero uses 20k.
+	KeepTokens int64
 }
 
 type Agent struct {
@@ -79,6 +88,22 @@ type Agent struct {
 	kick            chan struct{}
 	fatal           error
 	stop            context.CancelFunc
+
+	// Context governor state. Messages stay append-only; compaction is a
+	// model-facing summary plus a boundary, so Messages and rewind keep the
+	// full ledger.
+	contextWindow int64
+	reserveTokens int64
+	keepTokens    int64
+	systemTokens  int64
+	toolTokens    int64
+	compaction    *compactionState
+	contextGen    uint64
+	usageIndex    int
+	usageModel    string
+	tokenRef      string
+	tokenTokens   []int64
+	tokenPrefix   []int64
 }
 
 func New(ctx context.Context, opts Options) (*Agent, error) {
@@ -117,8 +142,15 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		approvalTimeout: normalizeApprovalTimeout(opts.ApprovalTimeout),
 		pending:         map[string]*pendingApproval{},
 		typed:           make(chan struct{}), kick: make(chan struct{}, 1),
+		contextWindow: opts.ContextWindow, reserveTokens: opts.ReserveTokens, keepTokens: opts.KeepTokens,
 	}
-	a.usage = lastUsage(history)
+	a.systemTokens = textTokens(a.prompt.System)
+	a.toolTokens = toolTokens(a.toolbox.specs)
+	a.usage, a.usageIndex, a.usageModel = lastUsageInfo(history)
+	a.tokenRef = model.Ref
+	a.tokenTokens = make([]int64, 0, len(history))
+	a.tokenPrefix = []int64{0}
+	a.loadCompaction(ctx)
 	return a, nil
 }
 
@@ -207,6 +239,7 @@ func (a *Agent) SetModel(ref string) error {
 	}
 	a.mu.Lock()
 	a.model = model
+	a.contextGen++
 	a.mu.Unlock()
 	return nil
 }
@@ -224,7 +257,10 @@ func (a *Agent) SetThinking(level string) error {
 func (a *Agent) Status() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return Status{Running: a.running, Model: a.model, Thinking: a.thinking, Usage: a.usage, Queued: len(a.queue), Mode: a.mode}
+	return Status{
+		Running: a.running, Model: a.model, Thinking: a.thinking, Usage: a.usage, Queued: len(a.queue),
+		Mode: a.mode, Context: a.estimateLocked(a.model),
+	}
 }
 
 func (a *Agent) Messages() []llm.Message {
@@ -285,6 +321,7 @@ func (a *Agent) commit(ctx context.Context, messages ...llm.Message) error {
 	}
 	a.mu.Lock()
 	a.messages = append(a.messages, messages...)
+	a.contextGen++
 	a.mu.Unlock()
 	for _, message := range messages {
 		a.observe(Event{Kind: EventMessage, Message: message})
@@ -316,10 +353,15 @@ func lastModel(messages []llm.Message) string {
 }
 
 func lastUsage(messages []llm.Message) llm.Usage {
+	usage, _, _ := lastUsageInfo(messages)
+	return usage
+}
+
+func lastUsageInfo(messages []llm.Message) (llm.Usage, int, string) {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Usage != nil {
-			return *messages[i].Usage
+			return *messages[i].Usage, i, messages[i].Model
 		}
 	}
-	return llm.Usage{}
+	return llm.Usage{}, -1, ""
 }

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-labelledby="title desc" color="#2B2F36">
+  <title id="title">dot-agents</title>
+  <desc id="desc">Monochrome dot-agents prompt mark.</desc>
+  <path d="M4.62 6.65 L12.3 12 L4.62 17.35" fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="17.85" cy="12.0" r="2.8" fill="currentColor"/>
+</svg>

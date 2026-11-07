@@ -2,6 +2,7 @@ package theme_test
 
 import (
 	"image/color"
+	"strconv"
 	"testing"
 
 	"charm.land/lipgloss/v2"
@@ -91,4 +92,54 @@ func TestANSI256ProfileMaintainsContrast(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRenderPaletteMatchesProfile(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		canonical := theme.NewForProfile(dark, colorprofile.TrueColor)
+		require.Equal(t, canonical.Palette, canonical.RenderPalette,
+			"truecolor may render the canonical palette")
+
+		ansi := theme.NewForProfile(dark, colorprofile.ANSI)
+		ansi256 := theme.NewForProfile(dark, colorprofile.ANSI256)
+		for name, value := range paletteValues(ansi.RenderPalette) {
+			require.NotContains(t, value, "#", "%s: ANSI must use indexes, not hex", name)
+			index, err := strconv.Atoi(value)
+			require.NoError(t, err, "%s: ANSI value %q is not an index", name, value)
+			require.Less(t, index, 16, "%s: ANSI index %d is not in the 16-color range", name, index)
+		}
+		for name, value := range paletteValues(ansi256.RenderPalette) {
+			require.NotContains(t, value, "#", "%s: ANSI256 must use indexes, not hex", name)
+			index, err := strconv.Atoi(value)
+			require.NoError(t, err, "%s: ANSI256 value %q is not an index", name, value)
+			require.GreaterOrEqual(t, index, 16, "%s: ANSI256 index %d is in the ANSI range", name, index)
+			require.Less(t, index, 256, "%s: ANSI256 index %d is not in the 256-color range", name, index)
+		}
+		require.NotEqual(t, ansi.RenderPalette, ansi256.RenderPalette)
+
+		for _, profile := range []colorprofile.Profile{colorprofile.ASCII, colorprofile.NoTTY, colorprofile.Unknown} {
+			mono := theme.NewForProfile(dark, profile)
+			require.True(t, mono.NoColor, "%s", profile)
+			require.Equal(t, theme.Palette{}, mono.RenderPalette,
+				"%s: monochrome has no renderable colors", profile)
+			require.Equal(t, canonical.Palette, mono.Palette,
+				"%s: the canonical palette is still available for export", profile)
+		}
+	}
+}
+
+// paletteValues lists the non-empty fields of a palette with their names.
+func paletteValues(p theme.Palette) map[string]string {
+	values := map[string]string{
+		"Text": p.Text, "Muted": p.Muted, "Faint": p.Faint, "Rule": p.Rule,
+		"Surface": p.Surface, "Selected": p.Selected, "Accent": p.Accent,
+		"Agent": p.Agent, "Success": p.Success, "Warning": p.Warning,
+		"Error": p.Error, "Code": p.Code, "Inline": p.Inline, "Link": p.Link,
+	}
+	for name, value := range values {
+		if value == "" {
+			delete(values, name)
+		}
+	}
+	return values
 }

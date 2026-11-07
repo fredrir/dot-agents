@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
@@ -17,6 +19,11 @@ import (
 const (
 	maxRows     = 10
 	promptWidth = 2
+
+	// maxAreaLines mirrors the textarea's unexported maxLines cap. A value with
+	// more logical lines is truncated on the way in, so setAreaValueCursor has
+	// to read the stored value back before restoring a cursor offset.
+	maxAreaLines = 10000
 
 	defaultPrompt = "› "
 	shellPrompt   = "$ "
@@ -66,6 +73,9 @@ type Model struct {
 	compCache *dirCache
 	home      string
 	homeSet   bool
+	// line caches the value and the cursor's logical line so token
+	// extraction never converts the whole value per keystroke.
+	line lineIndex
 
 	// Attachments.
 	attachments []Attachment
@@ -94,6 +104,9 @@ func New(t *theme.Theme) Model {
 	area.MaxWidth = 0
 	area.Placeholder = ""
 	area.SetVirtualCursor(false)
+	// The app routes alt+enter to queue before the composer sees it; the binding
+	// still inserts a newline when alt+enter resolves to newline (old configs)
+	// or when the composer runs without the app keymap.
 	area.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+j"))
 	area.KeyMap.TransposeCharacterBackward.SetEnabled(false)
 	area.KeyMap.SelectAll.SetEnabled(false)
@@ -157,6 +170,18 @@ func (m *Model) SetWidth(width int) {
 // Width reports the configured composer width.
 func (m *Model) Width() int { return m.width }
 
+// SetHeight clamps the composer to total terminal rows, including the header
+// rows above the textarea. The shell calls it after layout when a short
+// terminal gives the composer fewer rows than the textarea would like; the
+// textarea then scrolls so the caret stays visible instead of rendering past
+// the composer area. A height with no room for the textarea keeps one row.
+func (m *Model) SetHeight(height int) {
+	rows := max(height-len(m.headerLines()), 1)
+	if rows != m.area.Height() {
+		m.area.SetHeight(rows)
+	}
+}
+
 // Height reports the number of terminal rows the composer occupies: an
 // optional header (queued edit/shell hint/attachment chips) plus the textarea.
 func (m *Model) Height() int { return len(m.headerLines()) + max(m.area.Height(), 1) }
@@ -189,6 +214,7 @@ func (m *Model) Reset() {
 	m.editing, m.editBackup = false, ""
 	m.resetUndo()
 	m.comp = completionState{}
+	m.invalidateLine()
 }
 
 // Remember adds submitted text to history, newest last, skipping consecutive
@@ -210,8 +236,8 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		m.paste(msg.Content)
 		return nil
 	case tea.KeyPressMsg:
-		if cmd, handled := m.key(msg); handled {
-			return cmd
+		if m.key(msg) {
+			return nil
 		}
 		return m.updateKey(msg)
 	}
@@ -233,6 +259,7 @@ func (m *Model) updateKey(press tea.KeyPressMsg) tea.Cmd {
 	} else {
 		before.row, before.col = m.area.Line(), m.area.Column()
 	}
+	hadSelection := editable && m.area.HasSelection()
 
 	var cmd tea.Cmd
 	m.area, cmd = m.area.Update(press)
@@ -242,6 +269,7 @@ func (m *Model) updateKey(press tea.KeyPressMsg) tea.Cmd {
 		if value := m.area.Value(); value != before.value {
 			m.recordEdit(before, editKindFor(press))
 			m.syncPromptValue(value)
+			m.noteEditValue(value, before.row, hadSelection)
 			changed = true
 		} else {
 			m.lastKind = editNone
@@ -287,46 +315,46 @@ func keyMayEdit(press tea.KeyPressMsg) bool {
 
 // key handles composer-level keys. It returns handled=false when the textarea
 // should process the key.
-func (m *Model) key(press tea.KeyPressMsg) (tea.Cmd, bool) {
+func (m *Model) key(press tea.KeyPressMsg) bool {
 	// Keystroke is used instead of String so control chords still match when a
 	// test or terminal fills Key.Text.
 	switch press.Keystroke() {
 	case "ctrl+z":
 		m.Undo()
-		return nil, true
+		return true
 	case "ctrl+shift+z", "ctrl+shift+Z", "ctrl+y":
 		m.Redo()
-		return nil, true
+		return true
 	case "enter", "ctrl+m":
 		// Enter is app-owned. Never let it insert a newline.
 		m.lastKind = editNone
 		m.comp = completionState{}
-		return nil, true
+		return true
 	case "esc":
 		if m.comp.open {
 			m.comp = completionState{}
-			return nil, true
+			return true
 		}
-		return nil, false
+		return false
 	case "tab":
 		if m.Complete() {
-			return nil, true
+			return true
 		}
-		return nil, false
+		return false
 	case "up":
 		if m.area.Line() == 0 && m.area.LineInfo().RowOffset == 0 {
 			if m.browse(1) {
-				return nil, true
+				return true
 			}
 		}
 	case "down":
 		if m.atLastVisualLine() {
 			if m.browse(-1) {
-				return nil, true
+				return true
 			}
 		}
 	}
-	return nil, false
+	return false
 }
 
 // atLastVisualLine reports whether the cursor sits on the final visual row of
@@ -428,6 +456,9 @@ func (m *Model) Cursor() *tea.Cursor {
 		return nil
 	}
 	cursor.Y += len(m.headerLines())
+	if limit := m.Height() - 1; cursor.Y > limit {
+		cursor.Y = max(limit, 0)
+	}
 	return cursor
 }
 
@@ -439,7 +470,7 @@ func (m *Model) headerLines() []string {
 		lines = append(lines, fit(m.theme.Faint.Render("editing queued message"), width))
 	}
 	if m.Mode() == ModeShell {
-		lines = append(lines, fit(m.theme.Faint.Render("! shell · enter runs"), width))
+		lines = append(lines, fit(m.theme.Faint.Render("! shell, enter runs"), width))
 	}
 	lines = append(lines, m.attachmentLines(width)...)
 	return lines
@@ -459,4 +490,149 @@ func (m *Model) setAreaValue(text string) {
 	text = normalizePaste(text)
 	m.area.SetValue(text)
 	m.syncPromptValue(text)
+	// SetValue sanitizes input, so the textarea's value is not necessarily
+	// text; drop the cache and let the next query read it back once.
+	m.invalidateLine()
+}
+
+// setAreaValueCursor replaces the textarea contents and restores a logical
+// (row, col) cursor position without touching undo/history state.
+//
+// The textarea has no direct cursor setter: [textarea.Model.MoveToBegin] and
+// [textarea.Model.MoveToEnd] are O(1), but every CursorUp/CursorDown
+// repositions the view, which re-counts (and re-wraps) every visual row before
+// the cursor. Walking rows one at a time is therefore quadratic in the line
+// count: restoring the cursor of a 100 KiB draft took seconds. Instead the
+// value is assembled from both sides of the cursor. InsertString leaves the
+// cursor at the end of the inserted run, so inserting the tail first, moving
+// the cursor home with MoveToBegin and inserting the head last ends with the
+// whole value in place and the cursor exactly on (row, col). The view is then
+// scrolled so the restored cursor is visible (see scrollCursorIntoView).
+func (m *Model) setAreaValueCursor(text string, row, col int) {
+	text = normalizePaste(text)
+	value := text
+	if !m.buildValueAtCursor(text, row, col) {
+		// The textarea rewrites tabs and control characters and caps very long
+		// values, so offsets computed from text do not map onto the stored
+		// value. Set the value first, then restore the cursor against what was
+		// kept.
+		m.setAreaValue(text)
+		m.area.MoveToEnd()
+		value = m.area.Value()
+		row = clamp(row, 0, m.area.LineCount()-1)
+		if !m.buildValueAtCursor(value, row, col) {
+			m.setCursor(row, col)
+		}
+	}
+	m.syncPromptValue(value)
+	m.invalidateLine()
+	m.scrollCursorIntoView()
+}
+
+// buildValueAtCursor replaces the textarea contents with text and leaves the
+// cursor at (row, col). It reports false, without guaranteeing the resulting
+// value, when the textarea would not store text verbatim: its input sanitizer
+// expands tabs and drops control characters, and values beyond its line cap
+// are truncated. The caller then has to read the stored value back and retry.
+func (m *Model) buildValueAtCursor(text string, row, col int) bool {
+	lines := strings.Count(text, "\n") + 1
+	if lines > maxAreaLines || !verbatimValue(text) {
+		return false
+	}
+	// A cursor on the last line needs no row walk at all: inserting the value
+	// leaves the cursor there, so only the column is missing. This is the
+	// common saved draft (the cursor was at the end while typing).
+	if row >= lines-1 {
+		m.resetAreaValue(text)
+		m.area.SetCursorColumn(col)
+		return m.area.LineCount() == lines
+	}
+	offset, ok := cursorOffsetInValue(text, row, col)
+	if !ok {
+		return false
+	}
+	// InsertString leaves the cursor at the end of the inserted run, so the
+	// tail goes in first and the head last.
+	m.resetAreaValue(text[offset:])
+	m.area.MoveToBegin()
+	m.area.InsertString(text[:offset])
+	// Guard against a textarea that dropped lines after all; the caller's
+	// fallback re-reads the value and restores the cursor from it.
+	return m.area.LineCount() == lines
+}
+
+// resetAreaValue replaces the textarea contents and leaves the cursor at the
+// end of the value. It is SetValue without the redundant height recalculation
+// (SetValue recalculates in InsertString and again on return); every
+// recalculation re-wraps and re-hashes the whole buffer.
+func (m *Model) resetAreaValue(text string) {
+	m.area.Reset()
+	m.area.InsertString(text)
+}
+
+// scrollCursorIntoView scrolls the textarea so the cursor sits on a visible
+// row.
+//
+// The textarea only repositions its view when the viewport content matches the
+// buffer: Update refreshes that content on every key, and ScrollUp/ScrollDown
+// leave the offset alone while the viewport is empty. A programmatic
+// value+cursor change bypasses Update, so a caret outside the visible rows
+// needs one content refresh before the view can follow it. That refresh
+// renders the value the next frame would render anyway; it is skipped, along
+// with the reposition, when the caret is already on screen (small values, or a
+// cursor near the top), and it never walks rows one at a time.
+func (m *Model) scrollCursorIntoView() {
+	cursor := m.area.Cursor()
+	if cursor == nil || (cursor.Y >= 0 && cursor.Y < m.area.Height()) {
+		return
+	}
+	_ = m.area.View()
+	m.area.SetHeight(m.area.Height())
+}
+
+// verbatimValue reports whether the textarea stores text unchanged. Its input
+// sanitizer expands tabs to spaces, drops control characters (except newlines)
+// and drops undecodable bytes (U+FFFD), all of which would shift the cursor
+// byte offset.
+func verbatimValue(text string) bool {
+	for _, r := range text {
+		if r == '\n' {
+			continue
+		}
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// cursorOffsetInValue returns the byte offset of the logical (row, col)
+// position in text. Column counts runes and is clamped to the end of the line,
+// matching textarea.SetCursorColumn. It reports false when row does not exist.
+func cursorOffsetInValue(text string, row, col int) (int, bool) {
+	if row < 0 || col < 0 {
+		return 0, false
+	}
+	offset := 0
+	for range row {
+		next := strings.IndexByte(text[offset:], '\n')
+		if next < 0 {
+			return 0, false
+		}
+		offset += next + 1
+	}
+	rest := text[offset:]
+	end := strings.IndexByte(rest, '\n')
+	if end < 0 {
+		end = len(rest)
+	}
+	line := rest[:end]
+	for range col {
+		if line == "" {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(line)
+		line = line[size:]
+	}
+	return offset + end - len(line), true
 }

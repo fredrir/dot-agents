@@ -12,6 +12,8 @@ import (
 	"unicode"
 
 	xansi "github.com/charmbracelet/x/ansi"
+
+	"github.com/fredrir/dot-agents/internal/paths"
 )
 
 const (
@@ -125,7 +127,7 @@ func (m *Model) attachmentLines(width int) []string {
 // The opened file is checked again to narrow the Stat/open race, and
 // O_NONBLOCK keeps a quickly swapped FIFO from hanging the open itself.
 func inspectAttachment(path string) (string, os.FileInfo, []byte, error) {
-	expanded, err := expandHome(path)
+	expanded, err := paths.ExpandHome(path)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -141,7 +143,7 @@ func inspectAttachment(path string) (string, os.FileInfo, []byte, error) {
 	if err != nil {
 		return "", nil, nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	opened, err := file.Stat()
 	if err != nil {
 		return "", nil, nil, err
@@ -281,18 +283,4 @@ func formatSize(size int64) string {
 		}
 	}
 	return fmt.Sprintf("%.0f PB", value)
-}
-
-func expandHome(path string) (string, error) {
-	if path == "~" {
-		return os.UserHomeDir()
-	}
-	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(home, path[2:]), nil
-	}
-	return path, nil
 }

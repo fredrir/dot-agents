@@ -1,24 +1,24 @@
-        dot-agents  test
 
+
+
+
+
+
+
+
+        dot-agents test
         No model configured
-        config    <config>
-        problem   no provider or model is configured
-        cwd       <cwd>
+        ctrl+, set up a model   ? help
 
-        To fix
-        Press ctrl+, for settings, or type /setup in the composer. You can also add a
-        provider to the config file.
-           {"model": "provider/model", "providers": {"provider": {
-             "api": "openai-completions", "baseUrl": "https://api.example.com/v#",
-             "apiKey": "$OPENAI_API_KEY", "models": [{"id": "model"}]}}}
 
-        Controls
-           enter   send     /       commands   ?       help
-           ctrl+f  search   ctrl+g  agents     ctrl+,  preferences
 
-        Once configured, type a message below to begin.
 
-  ─ → lead ────────────────────────────────────────────────────────────────────────────── normal ─
+
+
+
+
+
+  ─ → lead ─────────────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  no model                                                                               notify on
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  no model

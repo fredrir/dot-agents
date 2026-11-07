@@ -72,10 +72,8 @@ func TestE2EDialogFocusCapture(t *testing.T) {
 func TestE2EResizeWhileScrolledPreservesTop(t *testing.T) {
 	h := e2eNew(t, e2eTranscriptOptions(true))
 	h.Size(80, 20)
-	blocks := make([]*transcript.Prose, 0, 40)
 	for i := range 40 {
 		block := &transcript.Prose{Text: fmt.Sprintf("unique block %02d text", i)}
-		blocks = append(blocks, block)
 		h.Model.AppendBlock(block)
 	}
 	h.Model.View()
@@ -286,8 +284,8 @@ func TestE2EIssueRetryDismissAndPersistence(t *testing.T) {
 	require.Contains(t, h.View(), "connection reset", "failures survive resize and streaming")
 	require.Len(t, h.Model.Issues(), 1)
 
-	h.Key("ctrl+shift+x")
-	require.Empty(t, h.Model.Issues(), "ctrl+shift+x dismisses the latest issue")
+	h.Key(h.Model.KeyHint(keymap.DismissIssue))
+	require.Empty(t, h.Model.Issues(), "dismiss-issue removes the latest issue")
 	require.NotContains(t, h.View(), "connection reset")
 
 	h.Model.AddIssue(app.IssueWarn, "second issue", "", true, nil)
@@ -444,7 +442,8 @@ func TestE2EToggleThinkingToolsAndClick(t *testing.T) {
 
 func TestE2EModeCycle(t *testing.T) {
 	h := e2eNew(t, e2eCatalogOpts())
-	require.Equal(t, app.ModeNormal, h.Model.Mode())
+	require.Equal(t, app.ModeSmart, h.Model.Mode())
+	require.Contains(t, h.View(), "smart")
 	h.Key("ctrl+m")
 	require.Equal(t, app.ModePlan, h.Model.Mode())
 	require.Contains(t, h.View(), "plan")
@@ -452,6 +451,8 @@ func TestE2EModeCycle(t *testing.T) {
 	require.Equal(t, app.ModeAuto, h.Model.Mode())
 	h.Key("ctrl+m")
 	require.Equal(t, app.ModeNormal, h.Model.Mode())
+	h.Key("ctrl+m")
+	require.Equal(t, app.ModeSmart, h.Model.Mode())
 }
 
 func e2eCatalogOpts() e2eOptions {

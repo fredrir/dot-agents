@@ -140,10 +140,7 @@ func (k *Kernel) identityOf(row storedb.Agent) string {
 	if row.ID == k.rootID {
 		return protocol.RootIdentity()
 	}
-	k.mu.Lock()
-	maxDepth := k.settings.MaxDepth
-	k.mu.Unlock()
-	return protocol.ChildIdentity(parentAddressOf(row), domain.Address(row.Path), int(row.Depth), maxDepth)
+	return protocol.ChildIdentity(parentAddressOf(row), domain.Address(row.Path))
 }
 
 func (k *Kernel) pins(ctx context.Context, agentID string) ([]protocol.Pin, error) {

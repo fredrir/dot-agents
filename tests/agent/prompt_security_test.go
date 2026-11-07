@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,4 +165,62 @@ func TestBuildPromptAllowsContextSymlinkInsideTrustedTree(t *testing.T) {
 	require.Contains(t, p.System, "shared rules")
 	require.Len(t, p.Files, 1)
 	require.True(t, strings.HasSuffix(p.Files[0].Path, "AGENTS.md"))
+}
+
+func largeContextFile(marker string) string {
+	var body strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&body, "%s line %d of a long instructions file\n", marker, i)
+	}
+	return body.String()
+}
+
+func TestBuildPromptCapsOneContextFile(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o755))
+	writeContext(t, filepath.Join(repo, "AGENTS.md"), largeContextFile("repo"))
+
+	p := agent.BuildPrompt(repo, "", "")
+	require.Len(t, p.Files, 1)
+	require.LessOrEqual(t, p.Files[0].Chars, int64(32<<10+160), "one file is capped at 32 KiB plus its marker")
+	require.Contains(t, p.System, "file is larger than 32 KiB")
+	require.NotContains(t, p.System, "repo line 2999 of")
+	require.Equal(t, p.Files[0].Chars, int64(len(mustSection(t, p.System, p.Files[0].Path))), "Chars records what entered the prompt")
+}
+
+func TestBuildPromptCapsTotalContextBytes(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repo, ".git"), 0o755))
+	cwd := filepath.Join(repo, "a", "b", "c")
+	dirs := []string{repo, filepath.Join(repo, "a"), filepath.Join(repo, "a", "b"), cwd}
+	for i, dir := range dirs {
+		writeContext(t, filepath.Join(dir, "AGENTS.md"), largeContextFile(fmt.Sprintf("dir%d", i)))
+	}
+
+	p := agent.BuildPrompt(cwd, "", "")
+	require.Len(t, p.Files, 3, "the fourth file no longer fits the 96 KiB budget")
+	require.NotContains(t, p.System, "dir0 line 0", "the broadest file yields its budget to the specific ones")
+	require.Contains(t, p.System, "dir1 line 0")
+	require.Contains(t, p.System, "dir2 line 0")
+	require.Contains(t, p.System, "dir3 line 0", "cwd instructions are the last to be dropped")
+	require.Contains(t, p.System, "context file budget is used up")
+	var total int64
+	for _, file := range p.Files {
+		total += file.Chars
+	}
+	require.LessOrEqual(t, total, int64(96<<10), "recorded context chars stay inside the total budget")
+}
+
+// mustSection returns the instructions section body for one path, so a test can
+// compare the recorded Chars count with the text the model actually receives.
+func mustSection(t *testing.T, system, path string) string {
+	t.Helper()
+	header := "## " + path + "\n"
+	start := strings.Index(system, header)
+	require.GreaterOrEqual(t, start, 0)
+	body := system[start+len(header):]
+	if end := strings.Index(body, "\n\n## "); end >= 0 {
+		body = body[:end]
+	}
+	return body
 }

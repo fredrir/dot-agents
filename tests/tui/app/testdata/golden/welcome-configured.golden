@@ -1,24 +1,24 @@
 
 
-        dot-agents  test  ● working
-
-        model     GPT
-        provider  p
-        thinking  high
-        agent     lead
-        catalog   # provider · # model
-        cwd       <cwd>
-        config    <config>
-
-        Controls
-           enter   send     /       commands   ?       help
-           ctrl+f  search   ctrl+g  agents     ctrl+,  preferences
-
-        Type a message below to begin.
 
 
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+
+
+
+
+        dot-agents test
+        opening session
+        esc cancel   ? help
+
+
+
+
+
+
+
+
+
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                                              notify on
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high

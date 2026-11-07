@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 
 	v1 "github.com/fredrir/dot-agents/internal/gen/dotagents/v1"
+	"github.com/fredrir/dot-agents/internal/kernel"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
@@ -39,10 +40,17 @@ type TeamUpdate struct {
 
 // WatchTeam streams team updates to fn until ctx ends, resubscribing after transient failures.
 func (m *Member) WatchTeam(ctx context.Context, fn func(TeamUpdate)) {
+	attempt := 0
 	for ctx.Err() == nil {
-		stream, err := m.rpc.Subscribe(ctx, connect.NewRequest(&v1.SubscribeRequest{Caller: m.caller, Team: true}))
+		request := connect.NewRequest(&v1.SubscribeRequest{Caller: m.caller, Team: true})
+		if m.token != "" {
+			request.Header().Set(kernel.RootTokenHeader, m.token)
+		}
+		stream, err := m.rpc.Subscribe(ctx, request)
 		if err == nil {
 			for stream.Receive() {
+				// Receiving a message resets the backoff for the next failure.
+				attempt = 0
 				msg := stream.Msg()
 				switch {
 				case msg.GetResync() != nil:
@@ -51,12 +59,23 @@ func (m *Member) WatchTeam(ctx context.Context, fn func(TeamUpdate)) {
 					fn(TeamUpdate{Agents: views([]*v1.AgentView{msg.GetAgentChanged().GetAgent()})})
 				}
 			}
+			err = stream.Err()
 			_ = stream.Close()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// Only connection failures back off exponentially; a clean end or an
+		// application error retries at the minimum delay.
+		if connect.CodeOf(err) == connect.CodeUnavailable {
+			attempt++
+		} else {
+			attempt = 0
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryDelay):
+		case <-time.After(retryDelay(attempt)):
 		}
 	}
 }

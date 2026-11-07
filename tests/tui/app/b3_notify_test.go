@@ -30,7 +30,7 @@ func b3RawOutput(cmd tea.Cmd) string {
 				walk(child)
 			}
 		case tea.RawMsg:
-			out.WriteString(fmt.Sprint(msg.Msg))
+			_, _ = fmt.Fprint(&out, msg.Msg)
 		}
 	}
 	walk(cmd)

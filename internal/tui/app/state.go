@@ -12,7 +12,11 @@ import (
 type Mode string
 
 const (
-	// ModeNormal asks for approval before mutating tools.
+	// ModeSmart is the default: it works autonomously inside the workspace and
+	// asks at the boundary, for unparseable bash and for unknown tools.
+	ModeSmart Mode = "smart"
+	// ModeNormal asks for approval before every mutating, delegating or
+	// unclassified tool.
 	ModeNormal Mode = "normal"
 	// ModePlan denies mutations and asks the agent to present a plan.
 	ModePlan Mode = "plan"
@@ -22,10 +26,11 @@ const (
 
 func (m Mode) String() string { return string(m) }
 
-// Mode reports the current execution mode.
+// Mode reports the current execution mode. A model created without an
+// explicit mode starts in smart, matching the agent and kernel defaults.
 func (m *Model) Mode() Mode {
 	if m.mode == "" {
-		return ModeNormal
+		return ModeSmart
 	}
 	return m.mode
 }
@@ -35,7 +40,7 @@ func (m *Model) SetMode(mode Mode) tea.Cmd { return m.setMode(mode) }
 
 func (m *Model) setMode(mode Mode) tea.Cmd {
 	switch mode {
-	case ModeNormal, ModePlan, ModeAuto:
+	case ModeSmart, ModeNormal, ModePlan, ModeAuto:
 	default:
 		return m.notify("unknown mode "+string(mode), toastWarn)
 	}
@@ -48,15 +53,20 @@ func (m *Model) setMode(mode Mode) tea.Cmd {
 	return notify
 }
 
+// cycleMode walks smart → plan → auto → normal → smart. Smart is the safe
+// default, plan is the hard-stop next to it, auto is the explicit trust
+// shortcut, and normal keeps the old prompt-heavy behavior one step away.
 func (m *Model) cycleMode() tea.Cmd {
-	next := ModeNormal
+	next := ModeSmart
 	switch m.Mode() {
-	case ModeNormal:
+	case ModeSmart:
 		next = ModePlan
 	case ModePlan:
 		next = ModeAuto
 	case ModeAuto:
 		next = ModeNormal
+	case ModeNormal:
+		next = ModeSmart
 	}
 	return m.setMode(next)
 }
@@ -174,9 +184,23 @@ func (m *Model) returnToLead() tea.Cmd {
 }
 
 // saveDraft stores the composer value for the current recipient, writing the
-// per-recipient draft file as well as the in-memory copy.
+// per-recipient draft file as well as the in-memory copy. A prompt-history
+// insertion parks the draft it replaced here: while the composer still holds
+// the inserted prompt unchanged, the old draft stays the saved one.
 func (m *Model) saveDraft() {
-	m.persistDraft(m.Recipient(), m.input.Value())
+	key, value := m.Recipient(), m.input.Value()
+	if stash := m.historyDraft; stash != nil {
+		switch {
+		case stash.key != key:
+			m.historyDraft = nil
+		case value == stash.text:
+			m.persistDraft(key, stash.saved)
+			return
+		default:
+			m.historyDraft = nil
+		}
+	}
+	m.persistDraft(key, value)
 }
 
 // restoreDraft loads the draft for name from disk (falling back to memory),
@@ -271,6 +295,8 @@ func (m *Model) recipientStatus() string {
 			return ""
 		case m.running:
 			return "working"
+		case m.sessionDead():
+			return "disconnected"
 		default:
 			return "idle"
 		}

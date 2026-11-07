@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/domain"
@@ -109,18 +108,7 @@ func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
 	}
 	text := "plan mode: no changes were made; present a plan and ask the user to switch modes (alt+m).\n\n" +
 		"attempted: " + call.Name + " (" + class.String() + ")"
-	if args := strings.TrimSpace(string(call.Arguments)); args != "" && args != "{}" {
-		text += "\narguments: " + clipRunes(args, 600)
-	}
 	return ToolResult{Text: text}, true
-}
-
-func clipRunes(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit]) + "..."
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {

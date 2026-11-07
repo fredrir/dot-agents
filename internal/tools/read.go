@@ -142,7 +142,7 @@ func (t read) numbered(ctx context.Context, reader *bufio.Reader, path string, o
 	case shown == 0:
 		return Failure("offset %d past end of file (%s)", offset, plural(total, "line", "lines"))
 	}
-	text := t.ws.capOutput("read", strings.TrimSuffix(out.String(), "\n"))
+	text := t.ws.capOutputAt("read", strings.TrimSuffix(out.String(), "\n"), defaultModelMaxBytes, defaultReadLimit)
 	if capped {
 		text += fmt.Sprintf("\n\n[lines %d-%d; stopped at the %d MiB read limit; file continues]",
 			offset, offset+shown-1, maxReadBytes>>20)

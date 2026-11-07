@@ -3,28 +3,28 @@
 
 
 
-        dot-agents  test  ● working
 
-        model     GPT
-        provid╭─ Permission needed ──────────────────────────────────────────────────╮
-        thinki│ ▸ edit  mutating                                                     │
-        agent │ internal/tui/app/view.go                                             │
-        catalo│ # of # request · approval required                                   │
-        cwd   │                                                                      │
-        config│ edit internal/tui/app/view.go                                        │
+              ╭─ Permission needed ──────────────────────────────────────────────────╮
+              │ ▸ edit  mutating                                                     │
+              │ edit internal/tui/app/view.go  # of # request                        │
+              │ allow once, always allow, ▸ deny  (tab select, enter confirm)        │
+              │ why: the policy requires approval for this call                      │
+        dot-ag│ not reversible, inside workspace                                     │
+        openin│ a: allows this call only (no scoped pattern could be derived)        │
+        esc ca│                                                                      │
+              │ edit internal/tui/app/view.go                                        │
               │ - old line                                                           │
-        Contro│ … # more lines (j/k scroll)                                          │
-           ent╰─ y allow once · a always allow · n/esc deny ─────────────────────────╯
-           ctrl+f  search   ctrl+g  agents     ctrl+,  preferences
-
-        Type a message below to begin.
+              │ + new line                                                           │
+              ╰─ y allow once, a always, n/esc deny, tab select, enter confirm ──────╯
 
 
 
 
 
-  ⠋ opening session
-  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+
+
+  permission needed: edit internal/tui/app/view.go
+  ─ → lead  opening ────────────────────────────────────────────────────────────────────── smart ─
   ›
-  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
-  GPT  high                                                          notify on   permission needed
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT  high                                                                      permission needed

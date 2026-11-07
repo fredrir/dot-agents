@@ -202,14 +202,99 @@ func (a *Agent) pauseRemaining(ctx context.Context, calls []llm.Part) error {
 }
 
 func (a *Agent) request(ctx context.Context) (llm.Message, error) {
-	a.mu.Lock()
-	model, thinking := a.model, a.thinking
-	history := slices.Clone(a.messages)
-	a.mu.Unlock()
-	req := llm.Request{
-		Model: model.ID, System: a.prompt.System, Messages: requestMessages(history, model.Ref), Tools: a.toolbox.specs,
-		Effort: effort(model, thinking), MaxTokens: model.MaxTokens,
+	overflowRetried := false
+	for {
+		if !overflowRetried {
+			_, err := a.maybeCompact(ctx, false)
+			if ctx.Err() != nil {
+				return abortedReply(), nil //nolint:nilerr // cancellation ends the turn as an abort, not an agent failure
+			}
+			switch {
+			case errors.Is(err, ErrLost):
+				return llm.Message{}, err
+			case err != nil:
+				a.log.Warn("auto compaction", "err", err)
+			}
+		}
+		a.mu.Lock()
+		model, thinking := a.model, a.thinking
+		messages := a.requestMessagesLocked(model)
+		a.mu.Unlock()
+		req := llm.Request{
+			Model: model.ID, System: a.prompt.System, Messages: messages, Tools: a.toolbox.specs,
+			Effort: effort(model, thinking), MaxTokens: model.MaxTokens,
+		}
+		reply := a.stream(ctx, model, req)
+		if reply.StopReason == llm.StopError && isContextLengthError(reply.Error) {
+			if !overflowRetried {
+				overflowRetried = true
+				compacted, err := a.maybeCompact(ctx, true)
+				if ctx.Err() != nil {
+					return abortedReply(), nil //nolint:nilerr // cancellation ends the turn as an abort, not an agent failure
+				}
+				switch {
+				case errors.Is(err, ErrLost):
+					return llm.Message{}, err
+				case err != nil:
+					a.log.Warn("overflow compaction", "err", err)
+				}
+				if compacted {
+					continue
+				}
+			}
+			reply.Error = contextStopError(reply.Error)
+		}
+		if reply.Role == "" {
+			reply = abortedReply()
+			if ctx.Err() == nil {
+				reply.StopReason, reply.Error = llm.StopError, "stream ended without a reply"
+			}
+		}
+		reply.Model = model.Ref
+		reply = a.label(reply)
+		if err := a.commit(ctx, reply); err != nil {
+			return llm.Message{}, err
+		}
+		for _, call := range reply.ToolCalls() {
+			a.observe(Event{Kind: EventToolStarted, Part: call})
+		}
+		if reply.Usage != nil {
+			a.mu.Lock()
+			a.usage = *reply.Usage
+			a.usageIndex = len(a.messages) - 1
+			a.usageModel = model.Ref
+			a.mu.Unlock()
+			a.report(ctx, a.host.RecordUsage(context.WithoutCancel(ctx), *reply.Usage, reply.Usage.Context()))
+		}
+		return reply, nil
 	}
+}
+
+func abortedReply() llm.Message {
+	return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopAborted}
+}
+
+func contextStopError(text string) string {
+	return "context window exhausted after automatic compaction; summarize or start a new conversation: " + text
+}
+
+// requestMessagesLocked builds the model-facing history: an active summary
+// replaces every message before its boundary, then the exact kept messages
+// follow. Full history stays in a.messages for display, rewind and export.
+func (a *Agent) requestMessagesLocked(model llm.Model) []llm.Message {
+	start, compacted := a.compactionStartLocked()
+	messages := requestMessages(a.messages[start:], model.Ref)
+	if !compacted {
+		return messages
+	}
+	summary := a.compaction.text()
+	if summary == "" {
+		return messages
+	}
+	return append([]llm.Message{llm.UserText(llm.OriginCompaction, "", summary)}, messages...)
+}
+
+func (a *Agent) stream(ctx context.Context, model llm.Model, req llm.Request) llm.Message {
 	var reply llm.Message
 	for event := range model.Provider.Stream(ctx, req) {
 		switch event.Kind {
@@ -226,27 +311,7 @@ func (a *Agent) request(ctx context.Context) (llm.Message, error) {
 			reply = event.Message
 		}
 	}
-	if reply.Role == "" {
-		reply = llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopAborted}
-		if ctx.Err() == nil {
-			reply.StopReason, reply.Error = llm.StopError, "stream ended without a reply"
-		}
-	}
-	reply.Model = model.Ref
-	reply = a.label(reply)
-	if err := a.commit(ctx, reply); err != nil {
-		return llm.Message{}, err
-	}
-	for _, call := range reply.ToolCalls() {
-		a.observe(Event{Kind: EventToolStarted, Part: call})
-	}
-	if reply.Usage != nil {
-		a.mu.Lock()
-		a.usage = *reply.Usage
-		a.mu.Unlock()
-		a.report(ctx, a.host.RecordUsage(context.WithoutCancel(ctx), *reply.Usage, reply.Usage.Context()))
-	}
-	return reply, nil
+	return reply
 }
 
 // label names each tool call for display and drops calls from replies that never finished.
