@@ -136,7 +136,7 @@ func senderOf(message llm.Message) string {
 	return string(message.Origin)
 }
 
-func (f *Feed) commitAssistant(message llm.Message, took []time.Duration) {
+func (f *Feed) commitAssistant(message llm.Message, live []liveThinking) {
 	for _, part := range message.Parts {
 		switch part.Kind {
 		case llm.PartText:
@@ -148,8 +148,14 @@ func (f *Feed) commitAssistant(message llm.Message, took []time.Duration) {
 				continue
 			}
 			thinking := &Thinking{Text: part.Text}
-			if len(took) > 0 {
-				thinking.Took, took = took[0], took[1:]
+			if len(live) > 0 {
+				streamed := live[0]
+				live = live[1:]
+				thinking.Took = streamed.took
+				if streamed.open != nil {
+					open := *streamed.open
+					thinking.Open = &open
+				}
 			}
 			f.blocks = append(f.blocks, thinking)
 		case llm.PartToolCall:
@@ -217,12 +223,23 @@ func (f *Feed) addLive(index int, block Block) {
 	f.blocks = append(f.blocks, block)
 }
 
-// dropLive removes streamed blocks before their committed message replaces them, keeping thinking durations in order.
-func (f *Feed) dropLive() []time.Duration {
+// liveThinking is the state of one streamed thinking block that survives the
+// swap to its committed counterpart: how long it streamed and the user's
+// per-block expand override.
+type liveThinking struct {
+	took time.Duration
+	open *bool
+}
+
+// dropLive removes streamed blocks before their committed message replaces
+// them. It returns the streamed thinking blocks in display order (the same
+// order their committed counterparts appear in), keeping durations and expand
+// overrides aligned with the blocks that replace them.
+func (f *Feed) dropLive() []liveThinking {
 	if len(f.live) == 0 {
 		return nil
 	}
-	var took []time.Duration
+	var live []liveThinking
 	kept := f.blocks[:0]
 	for _, block := range f.blocks {
 		if !f.isLive(block) {
@@ -230,12 +247,12 @@ func (f *Feed) dropLive() []time.Duration {
 			continue
 		}
 		if thinking, ok := block.(*Thinking); ok {
-			took = append(took, thinking.duration(time.Now()))
+			live = append(live, liveThinking{took: thinking.duration(time.Now()), open: thinking.Open})
 		}
 	}
 	f.blocks = kept
 	f.live = map[int]Block{}
-	return took
+	return live
 }
 
 func (f *Feed) isLive(block Block) bool {
