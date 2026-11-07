@@ -234,6 +234,7 @@ func (m *Model) attach(s *session.Session) tea.Cmd {
 	m.queued = nil
 	m.feed.Reset(s.Agent.Messages())
 	m.view.Reset()
+	m.highlight = nil
 	m.agents = newRoster()
 	m.child = nil
 	m.recipient = domainRoot
@@ -342,6 +343,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if cmd, handled := m.dispatchMessage(msg); handled {
 		return m, cmd
+	}
+	// Feature dialogs can also receive their own asynchronous messages without
+	// the feature wrapping them in a registered message first. Core and
+	// registered handlers above always win.
+	if modal := m.modal(); modal != nil {
+		if cmd, handled := m.handleModal(modal, msg); handled {
+			return m, cmd
+		}
 	}
 	return m, nil
 }

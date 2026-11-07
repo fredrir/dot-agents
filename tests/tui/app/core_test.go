@@ -382,3 +382,17 @@ func TestDecliningModalStillBlocksComposer(t *testing.T) {
 	require.Equal(t, "draft", model.Composer())
 	require.Equal(t, 1, model.ModalDepth())
 }
+
+type asyncProbeMsg struct{ value string }
+
+func TestAsyncMessagesReachActiveModal(t *testing.T) {
+	model := newTestModel(t, app.Deps{})
+	_, _ = model.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	modal := &recordModal{lines: []string{"one"}}
+	model.PushModal(modal)
+	_, _ = model.Update(asyncProbeMsg{value: "probe result"})
+	require.Len(t, modal.msgs, 1)
+	probe, ok := modal.msgs[0].(asyncProbeMsg)
+	require.True(t, ok)
+	require.Equal(t, "probe result", probe.value)
+}
