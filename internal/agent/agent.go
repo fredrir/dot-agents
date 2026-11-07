@@ -32,20 +32,25 @@ type Options struct {
 	Approvals  Approvals
 	Observer   func(Event)
 	Logger     *slog.Logger
+	// ReadOnlyWorkers bounds how many read-only tool calls from one reply run at
+	// the same time. Zero uses the default and one keeps the sequential path;
+	// calls that can mutate or delegate always run one at a time.
+	ReadOnlyWorkers int
 }
 
 type Agent struct {
-	host     Host
-	session  string
-	root     bool
-	identity string
-	cwd      string
-	observe  func(Event)
-	log      *slog.Logger
-	models   Models
-	toolbox  toolbox
-	prompt   Prompt
-	receipts chan []byte
+	host            Host
+	session         string
+	root            bool
+	identity        string
+	cwd             string
+	observe         func(Event)
+	log             *slog.Logger
+	models          Models
+	toolbox         toolbox
+	prompt          Prompt
+	receipts        chan []byte
+	readOnlyWorkers int
 
 	mu            sync.Mutex
 	messages      []llm.Message
@@ -89,13 +94,17 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	if observe == nil {
 		observe = func(Event) {}
 	}
+	workers := opts.ReadOnlyWorkers
+	if workers < 1 {
+		workers = defaultReadOnlyWorkers
+	}
 	a := &Agent{
 		host: opts.Host, session: opts.Session, root: opts.Root, identity: opts.Attachment.Identity,
 		cwd:     opts.Cwd,
 		observe: observe, log: logger, models: opts.Models,
 		toolbox:  newToolbox(opts.Tools, opts.Attachment.Tools),
 		prompt:   BuildPrompt(opts.Cwd, opts.ConfigDir, opts.Attachment.SystemPrompt),
-		receipts: make(chan []byte, 1),
+		receipts: make(chan []byte, 1), readOnlyWorkers: workers,
 		messages: history, model: model, thinking: normalizeThinking(opts.Thinking),
 		mode: normalizeMode(opts.Mode), approvals: opts.Approvals,
 		pending: map[string]*pendingApproval{}, always: map[alwaysKey]bool{},

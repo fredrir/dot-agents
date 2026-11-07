@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/fredrir/dot-agents/internal/llm"
+	"github.com/fredrir/dot-agents/internal/protocol"
 )
 
-const abortedResult = "aborted by the user"
+const (
+	abortedResult = "aborted by the user"
+	// defaultReadOnlyWorkers bounds how many read-only calls of one reply run at
+	// once when Options.ReadOnlyWorkers is zero.
+	defaultReadOnlyWorkers = 4
+)
 
 func (a *Agent) turn(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
@@ -52,6 +60,15 @@ func (a *Agent) steps(ctx context.Context) (bool, error) {
 			}
 			return false, nil
 		}
+		if a.readOnlyWorkers > 1 && readOnlyBatch(calls) {
+			if err := a.runReadOnly(ctx, calls); err != nil {
+				return false, err
+			}
+			if stopped(ctx) {
+				return true, nil
+			}
+			continue
+		}
 		for i, call := range calls {
 			if stopped(ctx) {
 				return true, a.abortCalls(ctx, calls[i:])
@@ -72,6 +89,73 @@ func (a *Agent) steps(ctx context.Context) (bool, error) {
 }
 
 func stopped(ctx context.Context) bool { return ctx.Err() != nil }
+
+// readOnlyBatch reports whether a reply's calls may run at once: every call is
+// read-only and none is wait_agent, which blocks until another agent or the user
+// acts. Mixed, mutating, delegating and unknown batches keep the sequential path,
+// so approvals and dialogs also stay in call order.
+func readOnlyBatch(calls []llm.Part) bool {
+	if len(calls) < 2 {
+		return false
+	}
+	for _, call := range calls {
+		if ClassOf(call.Name) != ToolClassReadOnly || call.Name == protocol.ToolWaitAgent {
+			return false
+		}
+	}
+	return true
+}
+
+// runReadOnly runs one reply's read-only calls with at most a.readOnlyWorkers in
+// flight. Results keep the call order: a call that never started because the turn
+// was aborted becomes an aborted result, while a call already running keeps its
+// own result. Tool errors stay per-call results; a kernel error cancels the batch
+// and is returned before anything is committed. Events and the transcript commit
+// happen on the turn goroutine, in call order, once every call finished.
+func (a *Agent) runReadOnly(ctx context.Context, calls []llm.Part) error {
+	results := make([]llm.Message, len(calls))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		next    atomic.Int64
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		failure error
+	)
+	for range max(1, min(a.readOnlyWorkers, len(calls))) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(calls) {
+					return
+				}
+				if stopped(runCtx) {
+					results[i] = llm.ToolResult(calls[i], abortedResult, "aborted", true)
+					continue
+				}
+				result, err := a.execute(runCtx, calls[i])
+				if err != nil {
+					mu.Lock()
+					if failure == nil {
+						failure = err
+					}
+					mu.Unlock()
+					cancel()
+					return
+				}
+				results[i] = result
+			}
+		})
+	}
+	wg.Wait()
+	if failure != nil {
+		return failure
+	}
+	for i, call := range calls {
+		a.observe(Event{Kind: EventToolEnded, Part: call, Message: results[i]})
+	}
+	return a.commit(ctx, results...)
+}
 
 func (a *Agent) flushQueue(ctx context.Context) error {
 	a.mu.Lock()
