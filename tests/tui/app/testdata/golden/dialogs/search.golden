@@ -1,0 +1,30 @@
+  alpha beta alpha
+
+  ▍ gamma alpha
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭─ search ─────────────────────────────────────────────────────────────────────────────────────╮
+  │ search  alpha▏                                                                               │
+  │ ▸ alpha beta alpha                                                                           │
+  │   alpha beta alpha                                                                           │
+  │   ▍ gamma alpha                                                                              │
+  ╰─ #/# · enter keep · esc clear ───────────────────────────────────────────────────────────────╯
+  ›
+  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
+  GPT  high                                                                              notify on

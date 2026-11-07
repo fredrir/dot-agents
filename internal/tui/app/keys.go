@@ -34,7 +34,6 @@ var stubActionLabels = map[keymap.Action]string{
 	keymap.Attach:      "attachments",
 	keymap.Copy:        "copy",
 	keymap.Editor:      "external editor",
-	keymap.Shell:       "shell",
 }
 
 func (m *Model) onKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -51,7 +50,7 @@ func (m *Model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
-	return m.input.Update(msg)
+	return m.inputUpdate(msg)
 }
 
 // onAction is the central action dispatch. Built-ins run first, then feature
@@ -66,6 +65,9 @@ func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
 	case keymap.Cancel, keymap.Back:
 		return m.escape(), true
 	case keymap.Quit:
+		if m.input.Editing() {
+			m.cancelQueueEdit()
+		}
 		m.saveDraft()
 		return m.quit(), true
 	case keymap.Clear:
@@ -154,6 +156,22 @@ func (m *Model) openCommands() tea.Cmd {
 // escape returns from a child view or cancels the root turn. It never
 // interrupts a working child; ctrl+c does that for the current recipient.
 func (m *Model) escape() tea.Cmd {
+	// Completion closes before any other escape behavior.
+	if m.input.CompletionOpen() {
+		m.input.CloseCompletion()
+		return nil
+	}
+	if m.input.Editing() {
+		return m.cancelQueueEdit()
+	}
+	if cStateFor(m).shell != nil {
+		m.CancelLocalShell()
+		return nil
+	}
+	if session := b1SearchPeek(m); session != nil && session.query != "" {
+		session.b1Clear(m)
+		return nil
+	}
 	if m.child != nil {
 		return m.returnToLead()
 	}
@@ -169,6 +187,17 @@ func (m *Model) clear() tea.Cmd {
 	if m.modal() != nil {
 		return m.popModal()
 	}
+	if m.input.CompletionOpen() {
+		m.input.CloseCompletion()
+		return nil
+	}
+	if m.input.Editing() {
+		return m.cancelQueueEdit()
+	}
+	if cStateFor(m).shell != nil {
+		m.CancelLocalShell()
+		return nil
+	}
 	if m.input.Value() != "" {
 		m.input.Reset()
 		m.saveDraft()
@@ -181,38 +210,52 @@ func (m *Model) clear() tea.Cmd {
 	return m.quit()
 }
 
-// submit sends the composer to the recipient, or runs an exact slash command.
+// submit sends the composer to the recipient, runs a slash command, or runs
+// direct shell input. Shell commands never reach the model.
 func (m *Model) submit() tea.Cmd {
 	text := strings.TrimSpace(m.input.Value())
-	if text == "" {
+	if m.input.Editing() {
+		return m.submitQueueEdit(text)
+	}
+	attachments := m.input.Attachments()
+	if text == "" && len(attachments) == 0 {
 		return nil
 	}
-	if command, ok := m.commandNamed(text); ok {
-		m.input.Reset()
-		return m.run(command)
+	if text != "" {
+		if command, ok := m.commandNamed(text); ok {
+			m.input.SetValue("")
+			return m.run(command)
+		}
+		if command, ok := shellCommand(m.input.Value()); ok {
+			return m.submitShell(command)
+		}
 	}
 	if m.session == nil {
 		return m.notify("no session; configure a model first", toastWarn)
 	}
-	m.input.Remember(text)
 	if m.Recipient() == domainRoot {
-		m.input.Reset()
-		m.saveDraft()
+		if len(attachments) > 0 {
+			m.input.SetValue("")
+			m.invalidateDraftTick()
+			return m.rootSendCommand(text, attachments)
+		}
+		m.input.SetValue("")
 		if m.viewingAgent(domainRoot) {
 			m.view.Bottom()
 		}
-		m.enqueue(text)
-		m.session.Agent.Submit(llm.UserText(llm.OriginTyped, "", text))
-		m.recordTimeline("send", domainRoot, text, "")
-		return m.animate()
+		return m.deliverRoot(text, []llm.Part{{Kind: llm.PartText, Text: text}}, text)
 	}
-	m.input.Reset()
-	m.saveDraft()
+	wire := text
+	if note := ChildAttachmentNote(attachments); note != "" {
+		wire += "\n\n" + note
+	}
+	m.input.SetValue("")
+	m.invalidateDraftTick()
 	recipient := m.Recipient()
 	if m.child != nil {
 		m.child.stale = true
 	}
-	return tea.Batch(m.sendTo(recipient, text), m.loadChild())
+	return tea.Batch(m.sendToComposer(recipient, wire, text), m.loadChild())
 }
 
 func (m *Model) viewport() *transcript.Viewport {

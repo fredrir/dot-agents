@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
@@ -151,7 +152,7 @@ func TestRewindKeepsIrreversibleCheckpointBetweenReplies(t *testing.T) {
 	a := writeTestFile(t, dir, "a.txt", "hello\n")
 	b := writeTestFile(t, dir, "b.txt", "world\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, steps: []step{
+		dir: dir, mode: agent.ModeAuto, steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"first"}`)}},
 			{text: "first"},
 			{calls: []llm.Part{call("c2", "bash", `{"command":"printf x >> b.txt"}`)}},
@@ -197,7 +198,7 @@ func TestRewindMultiCallReplyWithIrreversibleActionUndoesSelectedSibling(t *test
 	a := writeTestFile(t, dir, "a.txt", "hello\n")
 	b := writeTestFile(t, dir, "b.txt", "world\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, steps: []step{
+		dir: dir, mode: agent.ModeAuto, steps: []step{
 			{calls: []llm.Part{
 				call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"first"}`),
 				call("c2", "bash", `{"command":"printf x >> b.txt"}`),

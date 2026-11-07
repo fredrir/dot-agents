@@ -53,6 +53,36 @@ type Block interface {
 	Compact() bool
 }
 
+// plainTheme backs a zero-value Context. Its zero lipgloss styles render
+// unstyled text, so blocks stay width-safe without a caller-supplied theme.
+var plainTheme = &theme.Theme{}
+
+// themeOrDefault returns the context theme, substituting a plain one for a
+// zero-value Context so Render never dereferences a nil theme.
+func (c Context) themeOrDefault() *theme.Theme {
+	if c.Theme != nil {
+		return c.Theme
+	}
+	return plainTheme
+}
+
+// renderMarkdown renders committed Markdown, falling back to plain wrapping
+// when the caller supplied no renderer (a zero-value Context).
+func (c Context) renderMarkdown(text string, width int) []string {
+	if c.Markdown == nil {
+		return wrap(text, width)
+	}
+	return c.Markdown.Render(text, width)
+}
+
+// renderStreamingMarkdown is renderMarkdown for a still-growing message.
+func (c Context) renderStreamingMarkdown(text string, width int) []string {
+	if c.Markdown == nil {
+		return wrap(text, width)
+	}
+	return c.Markdown.RenderStreaming(text, width)
+}
+
 type Toggler interface {
 	Toggle(c Context)
 }
@@ -113,9 +143,10 @@ func (b *User) Animated() bool { return false }
 func (b *User) Compact() bool  { return false }
 
 func (b *User) Render(c Context) []string {
-	bar, text := c.Theme.Bar, c.Theme.Text
+	t := c.themeOrDefault()
+	bar, text := t.Bar, t.Text
 	if b.Pending {
-		bar, text = c.Theme.Faint, c.Theme.Muted
+		bar, text = t.Faint, t.Muted
 	}
 	width := max(c.Width-2, 1)
 	var lines []string
@@ -133,9 +164,10 @@ func (b *User) Render(c Context) []string {
 // attachmentLines renders compact, dimmed chips after the message text.
 // Image data URLs never reach the transcript: only the name is shown.
 func (b *User) attachmentLines(c Context, width int) []string {
-	bar := c.Theme.Bar
+	t := c.themeOrDefault()
+	bar := t.Bar
 	if b.Pending {
-		bar = c.Theme.Faint
+		bar = t.Faint
 	}
 	var out []string
 	for _, attachment := range b.Attachments {
@@ -154,7 +186,7 @@ func (b *User) attachmentLines(c Context, width int) []string {
 			if i > 0 {
 				prefix = bar.Render("  ")
 			}
-			out = append(out, prefix+c.Theme.Faint.Render(line))
+			out = append(out, prefix+t.Faint.Render(line))
 		}
 	}
 	return out
@@ -165,9 +197,13 @@ type Prose struct {
 	Text      string
 	Streaming bool
 
-	rendered []string
-	at       time.Time
-	width    int
+	rendered          []string
+	at                time.Time
+	width             int
+	renderedVersion   uint64
+	renderedStreaming bool
+	renderedSet       bool
+	markdown          *markdown.Renderer
 }
 
 func (b *Prose) Animated() bool { return b.Streaming }
@@ -179,10 +215,27 @@ func (b *Prose) Append(delta string) {
 }
 
 func (b *Prose) Render(c Context) []string {
-	if b.Streaming && b.width == c.Width && c.Now.Sub(b.at) < streamThrottle {
+	// No new delta and no width change: reuse the last render even when the
+	// throttle window has elapsed. The viewport asks animated blocks to draw
+	// every frame, but prose only changes when a delta arrives.
+	if b.renderedSet && b.markdown == c.Markdown && b.width == c.Width &&
+		b.renderedVersion == b.version && b.renderedStreaming == b.Streaming {
 		return b.rendered
 	}
-	b.rendered, b.at, b.width = c.Markdown.Render(b.Text, c.Width), c.Now, c.Width
+	if b.Streaming && b.renderedSet && b.width == c.Width && c.Now.Sub(b.at) < streamThrottle {
+		return b.rendered
+	}
+	var lines []string
+	if b.Streaming {
+		// Growing messages use the fast path; the committed render below is
+		// what gives the final message complete glamour formatting.
+		lines = c.renderStreamingMarkdown(b.Text, c.Width)
+	} else {
+		lines = c.renderMarkdown(b.Text, c.Width)
+	}
+	b.rendered, b.at, b.width = lines, c.Now, c.Width
+	b.renderedVersion, b.renderedStreaming, b.renderedSet = b.version, b.Streaming, true
+	b.markdown = c.Markdown
 	return b.rendered
 }
 
@@ -205,24 +258,25 @@ func (b *Thinking) Append(delta string) {
 }
 
 func (b *Thinking) Render(c Context) []string {
+	t := c.themeOrDefault()
 	open := expanded(b.Open, c.Thinking)
-	glyph := c.Theme.Faint.Render(glyphClosed)
+	glyph := t.Faint.Render(glyphClosed)
 	if open {
-		glyph = c.Theme.Faint.Render(glyphOpen)
+		glyph = t.Faint.Render(glyphOpen)
 	}
 	if b.Streaming {
-		glyph = c.Theme.Accent.Render(Spinner(c.Frame))
+		glyph = t.Accent.Render(Spinner(c.Frame))
 	}
-	header := glyph + " " + c.Theme.Thinking.Render("thinking")
+	header := glyph + " " + t.Thinking.Render("thinking")
 	if took := b.duration(c.Now); took >= time.Second {
-		header += c.Theme.Faint.Render("  " + seconds(took))
+		header += t.Faint.Render("  " + seconds(took))
 	}
 	if !open || strings.TrimSpace(b.Text) == "" {
 		return []string{header}
 	}
 	body := wrap(strings.TrimSpace(b.Text), c.Width-2)
 	for i := range body {
-		body[i] = "  " + c.Theme.Thinking.Render(body[i])
+		body[i] = "  " + t.Thinking.Render(body[i])
 	}
 	return append([]string{header}, body...)
 }
@@ -252,11 +306,12 @@ func (b *Notice) Animated() bool { return false }
 func (b *Notice) Compact() bool  { return b.Quiet }
 
 func (b *Notice) Render(c Context) []string {
+	t := c.themeOrDefault()
 	if b.Quiet {
-		return prefixed(wrap(strings.TrimSpace(b.Text), c.Width-2), c.Theme.Faint.Render("○ "), "  ")
+		return prefixed(wrap(strings.TrimSpace(b.Text), c.Width-2), t.Faint.Render("○ "), "  ")
 	}
-	header := c.Theme.Agent.Render("◆ " + b.Sender)
-	body := c.Markdown.Render(b.Text, c.Width-2)
+	header := t.Agent.Render("◆ " + b.Sender)
+	body := c.renderMarkdown(b.Text, c.Width-2)
 	return append([]string{header}, prefixed(body, "  ", "  ")...)
 }
 
@@ -269,7 +324,7 @@ func (b *Failure) Animated() bool { return false }
 func (b *Failure) Compact() bool  { return false }
 
 func (b *Failure) Render(c Context) []string {
-	return prefixed(wrap(strings.TrimSpace(b.Text), c.Width-2), c.Theme.Error.Render("✗ "), "  ")
+	return prefixed(wrap(strings.TrimSpace(b.Text), c.Width-2), c.themeOrDefault().Error.Render("✗ "), "  ")
 }
 
 type Marker struct {
@@ -280,4 +335,6 @@ type Marker struct {
 func (b *Marker) Animated() bool { return false }
 func (b *Marker) Compact() bool  { return true }
 
-func (b *Marker) Render(c Context) []string { return []string{c.Theme.Faint.Render(b.Text)} }
+func (b *Marker) Render(c Context) []string {
+	return []string{c.themeOrDefault().Faint.Render(b.Text)}
+}

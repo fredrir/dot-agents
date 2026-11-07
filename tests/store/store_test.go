@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -105,4 +107,48 @@ func TestTaskColumnsRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, task, back)
+}
+
+// requirePrivate asserts that path exists and is readable only by its owner.
+func requirePrivate(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "%s mode", path)
+}
+
+func TestOpenCreatesPrivateDatabaseAndSidecars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := store.Open(context.Background(), path)
+	require.NoError(t, err)
+	requirePrivate(t, path)
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(path + suffix); err == nil {
+			requirePrivate(t, path+suffix)
+		}
+	}
+	require.NoError(t, db.Close())
+}
+
+func TestOpenTightensExistingDatabase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o644))
+	require.NoError(t, os.Chmod(path, 0o644))
+
+	db, err := store.Open(context.Background(), path)
+	require.NoError(t, err)
+	// The database must be tightened before migrations run, not just at close.
+	requirePrivate(t, path)
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(path + suffix); err == nil {
+			requirePrivate(t, path+suffix)
+		}
+	}
+	require.NoError(t, db.Close())
 }

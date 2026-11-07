@@ -3,7 +3,12 @@ import type {
   ExtensionContext,
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import { type Caller, connect, type KernelClient } from "./client.ts";
+import {
+  type Caller,
+  connect,
+  type KernelClient,
+  ROOT_TOKEN_HEADER,
+} from "./client.ts";
 import type {
   AgentView,
   ToolDefinition,
@@ -86,17 +91,18 @@ export async function openSession(
     resolveKernelBinary(text(settings.kernelBinary), entry),
     base.sessionId,
     ctx.cwd,
+    {
+      settingsJson: JSON.stringify(raw ?? {}),
+      bridgeEntry: entry,
+      launcher: resolveLauncher(text(settings.piBinary)),
+    },
   );
   try {
     const client = connect(kernel.socket);
-    const attached = await client.attach({
-      ...base,
-      root: {
-        settingsJson: JSON.stringify(raw ?? {}),
-        bridgeEntry: entry,
-        launcher: resolveLauncher(text(settings.piBinary)),
-      },
-    });
+    const attached = await client.attach(
+      { ...base, root: {} },
+      { headers: { [ROOT_TOKEN_HEADER]: kernel.rootToken } },
+    );
     return { ...build(client, attached, true, ctx), kernel };
   } catch (error) {
     await kernel.stop();

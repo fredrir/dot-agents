@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -158,26 +157,15 @@ type sendMsg struct {
 	gen       int
 	recipient string
 	text      string
-	err       error
+	// composer is the text to restore on failure (without the attachment
+	// metadata note that is sent to the child).
+	composer string
+	err      error
 }
 
 // sendTo sends text to a child agent without blocking the UI.
 func (m *Model) sendTo(name, text string) tea.Cmd {
-	gen := m.gen
-	member := (*client.Member)(nil)
-	if m.session != nil {
-		member = m.session.Member
-	}
-	ctx := m.ctx
-	return func() tea.Msg {
-		if member == nil {
-			return sendMsg{gen: gen, recipient: name, text: text, err: errors.New("no session")}
-		}
-		return sendMsg{
-			gen: gen, recipient: name, text: text,
-			err: member.SendUserMessage(context.WithoutCancel(ctx), name, text),
-		}
-	}
+	return m.sendToComposer(name, text, text)
 }
 
 // onSend restores the composer and adds a retry issue when a child send fails.
@@ -187,25 +175,15 @@ func (m *Model) onSend(msg sendMsg) tea.Cmd {
 	}
 	if msg.err == nil {
 		m.resolveIssueText("message to " + msg.recipient + " could not be sent")
-		return nil
+		return m.childSendSucceeded(msg)
 	}
 	recipient, text := msg.recipient, msg.text
 	m.addIssue(IssueError, "message to "+recipient+" could not be sent", msg.err.Error(), true, func() tea.Cmd {
 		return m.sendTo(recipient, text)
 	})
-	if m.Recipient() == recipient {
-		m.restoreComposer(text)
-	} else {
-		if m.drafts == nil {
-			m.drafts = map[string]string{}
-		}
-		if existing := m.drafts[recipient]; existing != "" {
-			m.drafts[recipient] = text + "\n\n" + existing
-		} else {
-			m.drafts[recipient] = text
-		}
-	}
-	m.recordTimeline("send", recipient, text, "failed")
+	restore := firstNonEmpty(msg.composer, text)
+	m.attachmentSendFailed(recipient, restore, "")
+	m.recordTimeline("send", recipient, restore, "failed")
 	return m.animate()
 }
 
@@ -213,7 +191,7 @@ func (m *Model) interrupt(name string) tea.Cmd {
 	member := m.session.Member
 	return func() tea.Msg {
 		if err := member.Interrupt(context.WithoutCancel(m.ctx), name); err != nil {
-			return toastMsg{text: err.Error(), level: toastError}
+			return newToast(err.Error(), toastError)
 		}
 		return nil
 	}

@@ -278,7 +278,31 @@ func TestDesktopCommandInvocation(t *testing.T) {
 
 	data, err := os.ReadFile(out)
 	require.NoError(t, err)
-	require.Equal(t, "work failed - scout\ntests failed\n", string(data))
+	require.Equal(t, "--\nwork failed - scout\ntests failed\n", string(data), "arguments end option parsing")
+}
+
+func TestDesktopCommandSeparatesOptionLikeTitle(t *testing.T) {
+	script, out := desktopScript(t)
+	now, _ := clock(t)
+	n := notify.New(notify.Config{
+		Enabled: true,
+		Desktop: true,
+		Command: script,
+		Now:     now,
+	})
+
+	cmd := n.Send(notify.Notice{Kind: notify.Done, Title: "--icon=/tmp/pwn", Body: "-1"})
+	require.NotNil(t, cmd)
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, sub := range batch {
+			sub()
+		}
+	}
+
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, "--\n--icon=/tmp/pwn\n-1\n", string(data))
 }
 
 func TestDesktopDisabledDoesNotRunCommand(t *testing.T) {

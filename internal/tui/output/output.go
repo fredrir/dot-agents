@@ -4,6 +4,13 @@
 // routes every message to it until it emits overlay.Close. The viewer wraps long lines, keeps
 // line numbers, scrolls by line/page and can search its own content without involving the
 // transcript viewport.
+//
+// Layout is lazy. New and SetLines only copy the source lines; the viewer wraps a source line
+// the first time it needs its height, and keeps the wrapped segments of a bounded window of
+// recent lines. Opening a 100k-line buffer therefore does not wrap 100k lines, and scrolling
+// pays only for the lines that enter the viewport. The scroll anchor is a
+// (source line, wrapped segment) pair, so resizing keeps the same text at the top even though
+// every line may wrap differently.
 package output
 
 import (
@@ -26,6 +33,10 @@ const (
 	pageOverlap   = 1
 	wheelLines    = 3
 	statusTimeout = 1500 * time.Millisecond
+
+	// layoutFloor is the minimum number of source lines whose wrapped segments are
+	// cached. The capacity also grows with the viewport (see layoutCapacity).
+	layoutFloor = 256
 )
 
 // row is one visual line: a wrapped segment of a source line.
@@ -35,53 +46,202 @@ type row struct {
 	raw   string // ANSI-preserving segment
 	plain string // ANSI-stripped segment (used for search highlights)
 	start int    // rune offset of plain in the source plain line
-	end   int    // end rune offset of plain in the source plain line
+}
+
+// lineLayout is the cached wrapping of one source line.
+type lineLayout struct {
+	count int            // wrapped row count (always >= 1)
+	segs  []plainSegment // plain segments with rune offsets
+	raws  []string       // ANSI-preserving segments
+}
+
+// layoutCache is a bounded FIFO cache of wrapped source lines. It deliberately evicts in
+// insertion order: scrolling is mostly sequential, and a line that falls out of the cache is
+// cheap to wrap again.
+type layoutCache struct {
+	entries map[int]*lineLayout
+	order   []int
+	head    int
+	size    int
+}
+
+func (c *layoutCache) get(line int) *lineLayout {
+	if c == nil || c.entries == nil {
+		return nil
+	}
+	return c.entries[line]
+}
+
+func (c *layoutCache) put(line int, layout *lineLayout) {
+	if c.entries == nil || len(c.order) == 0 {
+		return
+	}
+	if _, ok := c.entries[line]; ok {
+		c.entries[line] = layout
+		return
+	}
+	if c.size < len(c.order) {
+		c.order[(c.head+c.size)%len(c.order)] = line
+		c.size++
+	} else {
+		delete(c.entries, c.order[c.head])
+		c.order[c.head] = line
+		c.head = (c.head + 1) % len(c.order)
+	}
+	c.entries[line] = layout
+}
+
+func (c *layoutCache) resize(capacity int) {
+	if capacity < 1 {
+		capacity = 1
+	}
+	c.entries = make(map[int]*lineLayout, capacity)
+	c.order = make([]int, capacity)
+	c.head, c.size = 0, 0
 }
 
 // Model is a full screen output viewer. It implements overlay.Modal.
 type Model struct {
 	title       string
 	lines       []string // raw source lines, ANSI allowed
-	plain       []string // ANSI-stripped, tab-expanded search lines
+	plain       []string // lazily built ANSI-stripped, tab-expanded search lines
 	search      search
 	lineNumbers bool
 	selected    int // selected source line (0 based)
-	top         int // top visual row
+	topLine     int // source line at the top of the viewport
+	topSub      int // wrapped segment of topLine at the top of the viewport
 	width       int
 	height      int
 	help        bool
 	status      string
 	statusUntil time.Time
 
-	rev         int
-	cacheRev    int
-	cacheWidth  int
-	cacheGutter int
-	rows        []row
+	gutterWidth  int // gutter width in cells, 0 when hidden
+	digits       int // line-number digits
+	contentWidth int
+	cacheWidth   int // contentWidth the layout caches are valid for, -1 when dirty
+
+	counts  []int32 // wrapped row count per source line, 0 = not computed yet
+	layouts layoutCache
+	win     []row // reused visible window
 }
 
 var _ overlay.Modal = (*Model)(nil)
 
 // New returns a viewer for lines. The model takes a copy of the slice; SetLines can replace the
-// content later (for example while a tool is still streaming).
+// content later (for example while a tool is still streaming). No line is wrapped until the
+// viewer is rendered.
 func New(title string, lines []string) *Model {
-	m := &Model{title: title, lineNumbers: true, cacheWidth: -1, cacheRev: -1}
+	m := &Model{title: title, lineNumbers: true, cacheWidth: -1}
 	m.SetLines(lines)
 	return m
 }
 
 // SetLines replaces the content. Long outputs can be updated while the viewer is open; the
 // visible anchor line is kept when possible and all offsets are clamped to the new content.
+//
+// Growing the buffer while every existing line stays the same is the streaming fast path: the
+// source slice is extended in place, new lines are appended to the plain/search caches, and the
+// already wrapped lines keep their cached layout. Shrinking or rewriting content resets the
+// layout caches and reindexes an active search.
 func (m *Model) SetLines(lines []string) {
-	m.lines = append([]string(nil), lines...)
-	m.plain = m.plain[:0]
-	for _, line := range m.lines {
-		m.plain = append(m.plain, xansi.Strip(expandTabs(line)))
+	if m.canAppend(lines) {
+		m.appendLines(lines)
+		return
 	}
-	m.rev++
+	m.lines = make([]string, len(lines))
+	copy(m.lines, lines)
+	m.plain = nil
+	m.counts = nil
+	m.layouts = layoutCache{}
 	m.cacheWidth = -1
-	m.search.reindex(m.plain)
-	m.ensure()
+	if m.search.text() != "" {
+		m.ensurePlain()
+		m.search.rebuild(m.lines, m.plain)
+	} else {
+		m.search.reset(m.search.open)
+	}
+}
+
+// canAppend reports whether lines extends the current buffer without changing existing lines.
+func (m *Model) canAppend(lines []string) bool {
+	if len(lines) < len(m.lines) {
+		return false
+	}
+	for i, line := range m.lines {
+		if line != lines[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// appendLines applies the append-only fast path.
+func (m *Model) appendLines(lines []string) {
+	oldLen := len(m.lines)
+	if len(lines) == oldLen {
+		return
+	}
+	m.lines = extendStrings(m.lines, lines[oldLen:])
+	if m.plain != nil {
+		for _, raw := range m.lines[oldLen:] {
+			m.plain = append(m.plain, stripANSI(expandTabs(raw)))
+		}
+	}
+	if m.cacheWidth > 0 && len(m.counts) == oldLen {
+		m.counts = append(m.counts, make([]int32, len(m.lines)-oldLen)...)
+	}
+	if m.search.text() != "" {
+		m.ensurePlain()
+		if m.search.indexed != m.search.text() {
+			m.search.refresh(m.lines, m.plain)
+		} else {
+			m.search.appendLines(m.lines, m.plain, oldLen)
+		}
+	}
+}
+
+// extendStrings appends src to dst, growing with amortized capacity so streaming line-by-line
+// stays linear instead of copying the whole slice for every update.
+func extendStrings(dst, src []string) []string {
+	total := len(dst) + len(src)
+	if cap(dst) < total {
+		capacity := max(total, 2*cap(dst))
+		grown := make([]string, len(dst), capacity)
+		copy(grown, dst)
+		dst = grown
+	}
+	dst = dst[:total]
+	copy(dst[total-len(src):], src)
+	return dst
+}
+
+// ensurePlain builds the ANSI-stripped, tab-expanded lines the search engine and the wrapper
+// share. It is called on the first search (or when streamed content reaches an active search),
+// never by New.
+func (m *Model) ensurePlain() {
+	if len(m.plain) == len(m.lines) {
+		return
+	}
+	plain := make([]string, len(m.lines))
+	start := 0
+	if len(m.plain) < len(m.lines) {
+		copy(plain, m.plain)
+		start = len(m.plain)
+	}
+	for i := start; i < len(m.lines); i++ {
+		plain[i] = stripANSI(expandTabs(m.lines[i]))
+	}
+	m.plain = plain
+}
+
+// linePlain returns the ANSI-stripped line, computing it on demand when search has not built
+// the full plain buffer yet.
+func (m *Model) linePlain(line int) string {
+	if line < len(m.plain) {
+		return m.plain[line]
+	}
+	return stripANSI(expandTabs(m.lines[line]))
 }
 
 // Title is the modal title and the left side of the footer.
@@ -96,7 +256,6 @@ func (m *Model) SetLineNumbers(on bool) {
 		return
 	}
 	m.lineNumbers = on
-	m.cacheWidth = -1
 	m.ensure()
 }
 
@@ -130,9 +289,9 @@ func (m *Model) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		if msg.Y < 0 || msg.Y >= max(m.height, 1) {
 			return overlay.Event{}, nil, false
 		}
-		index := m.top + msg.Y
-		if index >= 0 && index < len(m.rows) {
-			m.selected = m.rows[index].line
+		window := m.window()
+		if msg.Y < len(window) {
+			m.selected = window[msg.Y].line
 			m.status = ""
 		}
 		return overlay.Event{}, nil, true
@@ -236,20 +395,30 @@ func (m *Model) handleSearchKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bo
 }
 
 func (m *Model) applySearch(reveal bool) {
-	m.search.reindex(m.plain)
+	m.ensure()
+	m.search.refresh(m.lines, m.plainOrBuild())
 	switch {
 	case m.search.text() == "":
 		m.status = ""
-	case len(m.search.state.Matches) == 0:
+	case len(m.search.matches) == 0:
 		m.status = "no matches"
 	default:
 		m.status = ""
+		// Keep the current match; growth of the query must not jump back to the first hit.
 		if reveal {
-			m.search.selectFirst()
 			m.revealCurrent()
 		}
 	}
-	m.clamp()
+	m.clampAnchor()
+}
+
+// plainOrBuild builds the plain line cache when a search needs it.
+func (m *Model) plainOrBuild() []string {
+	if m.search.text() == "" {
+		return m.plain
+	}
+	m.ensurePlain()
+	return m.plain
 }
 
 func (m *Model) navigate(delta int) {
@@ -269,27 +438,53 @@ func (m *Model) revealCurrent() {
 	if !ok {
 		return
 	}
-	m.selected = match.Line
-	m.reveal(m.rowFor(match.Line, match.Start))
+	m.selected = int(match.line)
+	m.revealRow(int(match.line), m.subFor(int(match.line), int(match.start)))
 }
 
-func (m *Model) reveal(index int) {
-	if index < 0 {
+// revealRow scrolls just enough for the given visual row to be visible.
+func (m *Model) revealRow(line, sub int) {
+	if line < 0 || line >= len(m.lines) {
+		return
+	}
+	if line < m.topLine || (line == m.topLine && sub < m.topSub) {
+		m.topLine, m.topSub = line, sub
+		m.clampAnchor()
 		return
 	}
 	height := max(m.height, 1)
-	switch {
-	case index < m.top:
-		m.top = index
-	case index >= m.top+height:
-		m.top = index - height + 1
+	rows, reached := 0, false
+	for l := m.topLine; l <= line; l++ {
+		count := m.lineCount(l)
+		start := 0
+		if l == m.topLine {
+			start = m.topSub
+		}
+		if l == line {
+			if sub >= start {
+				rows += sub - start + 1
+				reached = true
+			}
+			break
+		}
+		rows += count - start
+		if rows >= height {
+			break
+		}
 	}
-	m.clamp()
+	if !reached || rows > height {
+		m.topLine, m.topSub = m.moveUpFrom(line, sub, height-1)
+	}
+	m.clampAnchor()
 }
 
 func (m *Model) scroll(delta int) {
-	m.top += delta
-	m.clamp()
+	m.ensure()
+	if len(m.lines) == 0 {
+		return
+	}
+	m.moveRows(delta)
+	m.clampAnchor()
 	m.followSelection()
 }
 
@@ -298,29 +493,29 @@ func (m *Model) page(delta int) {
 }
 
 func (m *Model) toTop() {
-	m.top = 0
-	m.clamp()
-	if len(m.rows) > 0 {
-		m.selected = m.rows[0].line
+	m.topLine, m.topSub = 0, 0
+	m.clampAnchor()
+	if len(m.lines) > 0 {
+		m.selected = 0
 	}
 }
 
 func (m *Model) toBottom() {
-	m.top = m.maxTop()
-	m.clamp()
-	if len(m.rows) > 0 {
-		m.selected = m.rows[len(m.rows)-1].line
+	m.clampAnchor()
+	if len(m.lines) > 0 {
+		m.topLine, m.topSub = m.tailAnchor(max(m.height, 1))
+		m.selected = len(m.lines) - 1
 	}
 }
 
 func (m *Model) followSelection() {
-	if len(m.rows) == 0 {
+	window := m.window()
+	if len(window) == 0 {
 		m.selected = 0
 		return
 	}
-	first := m.rows[m.top].line
-	end := min(m.top+max(m.height, 1)-1, len(m.rows)-1)
-	last := m.rows[end].line
+	first := window[0].line
+	last := window[len(window)-1].line
 	if m.selected < first {
 		m.selected = first
 	}
@@ -334,16 +529,16 @@ func (m *Model) copyLine() tea.Cmd {
 		return m.notice("nothing to copy")
 	}
 	line := min(max(m.selected, 0), len(m.lines)-1)
-	text := xansi.Strip(m.lines[line])
+	text := stripANSI(m.lines[line])
 	return m.copied(text, fmt.Sprintf("copied line %d", line+1))
 }
 
 func (m *Model) copyScreen() tea.Cmd {
 	m.ensure()
-	end := min(m.top+max(m.height, 1), len(m.rows))
-	visible := make([]string, 0, end-m.top)
-	for i := m.top; i < end; i++ {
-		visible = append(visible, m.rows[i].plain)
+	window := m.window()
+	visible := make([]string, 0, len(window))
+	for _, row := range window {
+		visible = append(visible, row.plain)
 	}
 	if len(visible) == 0 {
 		return m.notice("nothing to copy")
@@ -385,9 +580,9 @@ func (m *Model) Render(env overlay.Env) []string {
 		return out
 	}
 	out := make([]string, env.Height)
-	end := min(m.top+env.Height, len(m.rows))
-	for i := m.top; i < end; i++ {
-		out[i-m.top] = m.renderRow(t, m.rows[i], env.Width)
+	window := m.window()
+	for i, row := range window {
+		out[i] = m.renderRow(t, row, env.Width)
 	}
 	return out
 }
@@ -401,10 +596,10 @@ func (m *Model) renderRow(t *theme.Theme, r row, width int) string {
 }
 
 func (m *Model) gutter(t *theme.Theme, r row) string {
-	if m.cacheGutter == 0 {
+	if m.gutterSize() == 0 {
 		return ""
 	}
-	digits := max(m.cacheGutter-3, 1)
+	digits := max(m.gutterSize()-3, 1)
 	number := strings.Repeat(" ", digits)
 	if r.index == 0 {
 		number = fmt.Sprintf("%*d", digits, r.line+1)
@@ -421,30 +616,23 @@ func (m *Model) gutter(t *theme.Theme, r row) string {
 }
 
 func (m *Model) content(t *theme.Theme, r row) string {
-	spans := m.search.spans(r.line)
-	if len(spans) == 0 {
+	matches := m.search.spanRange(r.line)
+	if len(matches) == 0 {
 		return t.Text.Render(r.raw)
 	}
 	current, hasCurrent := m.search.currentMatch()
 	visible := utf8.RuneCountInString(r.plain)
-	local := func(span [2]int) ([2]int, bool) {
-		start := max(span[0]-r.start, 0)
-		end := min(span[1]-r.start, visible)
-		if start >= end {
-			return [2]int{}, false
-		}
-		return [2]int{start, end}, true
-	}
 	var others, currentSpans [][2]int
-	for _, span := range spans {
-		mapped, ok := local(span)
-		if !ok {
+	for _, match := range matches {
+		start := max(int(match.start)-r.start, 0)
+		end := min(int(match.end)-r.start, visible)
+		if start >= end {
 			continue
 		}
-		if hasCurrent && current.Line == r.line && current.Start == span[0] && current.End == span[1] {
-			currentSpans = append(currentSpans, mapped)
+		if hasCurrent && int(current.line) == r.line && current.start == match.start && current.end == match.end {
+			currentSpans = append(currentSpans, [2]int{start, end})
 		} else {
-			others = append(others, mapped)
+			others = append(others, [2]int{start, end})
 		}
 	}
 	text := t.Text.Render(r.raw)
@@ -508,13 +696,12 @@ func (m *Model) scrollSummary() string {
 		return "no output"
 	}
 	m.ensure()
-	if len(m.rows) == 0 {
+	window := m.window()
+	if len(window) == 0 {
 		return fmt.Sprintf("line 0/%d", total)
 	}
-	top := min(max(m.top, 0), len(m.rows)-1)
-	bottom := min(top+max(m.height, 1)-1, len(m.rows)-1)
-	first := m.rows[top].line + 1
-	last := m.rows[bottom].line + 1
+	first := window[0].line + 1
+	last := window[len(window)-1].line + 1
 	if first == last {
 		return fmt.Sprintf("line %d/%d", first, total)
 	}
@@ -525,20 +712,41 @@ func (m *Model) prepare(width, height int) {
 	width = max(width, 1)
 	height = max(height, 0)
 	m.width, m.height = width, height
-	if m.cacheWidth != width || m.cacheRev != m.rev {
-		anchorLine, anchorSub, hadAnchor := 0, 0, false
-		if len(m.rows) > 0 && m.top >= 0 && m.top < len(m.rows) {
-			anchorLine = m.rows[m.top].line
-			anchorSub = m.top - m.firstRow(anchorLine)
-			hadAnchor = true
-		}
-		m.rebuild(width)
-		if hadAnchor {
-			m.top = m.rowForAnchor(anchorLine, anchorSub)
-		}
+	digits := max(len(strconv.Itoa(max(len(m.lines), 1))), 1)
+	gutter := digits + 3
+	if !m.lineNumbers || width <= gutter+2 {
+		gutter = 0
 	}
-	m.clamp()
+	contentWidth := max(width-gutter, 1)
+	m.digits = digits
+	m.gutterWidth = gutter
+	capacity := layoutCapacity(height)
+	switch {
+	case contentWidth != m.cacheWidth:
+		m.cacheWidth = contentWidth
+		m.contentWidth = contentWidth
+		if len(m.counts) == len(m.lines) {
+			clear(m.counts) // reuse the row-count table across resizes
+		} else {
+			m.counts = make([]int32, len(m.lines))
+		}
+		m.layouts.resize(capacity)
+	case len(m.counts) != len(m.lines):
+		m.counts = make([]int32, len(m.lines))
+		m.layouts.resize(capacity)
+	case cap(m.layouts.order) < capacity:
+		m.layouts.resize(capacity)
+	}
+	m.clampAnchor()
 }
+
+// layoutCapacity bounds how many wrapped source lines are cached for the current viewport.
+func layoutCapacity(height int) int {
+	return max(8*height, layoutFloor)
+}
+
+// gutterSize reports how many cells the line-number gutter takes in the current layout.
+func (m *Model) gutterSize() int { return m.gutterWidth }
 
 func (m *Model) ensure() {
 	width, height := m.width, m.height
@@ -551,90 +759,168 @@ func (m *Model) ensure() {
 	m.prepare(width, height)
 }
 
-func (m *Model) rebuild(width int) {
-	digits := max(len(strconv.Itoa(max(len(m.lines), 1))), 1)
-	gutter := digits + 3
-	if !m.lineNumbers || width <= gutter+2 {
-		gutter = 0
+// lineCount returns the number of wrapped rows for one source line, wrapping it if necessary.
+// The count is kept for every line (4 bytes each) so scrolling and end-of-buffer math never
+// needs a full layout.
+func (m *Model) lineCount(line int) int {
+	if line < 0 || line >= len(m.lines) {
+		return 0
 	}
-	contentWidth := max(width-gutter, 1)
-	m.rows = m.rows[:0]
-	for i, raw := range m.lines {
-		rawSegments := splitWrapped(expandTabs(raw), contentWidth)
-		plainSegments := wrapPlain(m.plain[i], contentWidth)
-		for j, segment := range plainSegments {
-			rawSegment := segment.text
-			if j < len(rawSegments) {
-				rawSegment = rawSegments[j]
+	if m.cacheWidth <= 0 || len(m.counts) != len(m.lines) {
+		return 1
+	}
+	if count := m.counts[line]; count > 0 {
+		return int(count)
+	}
+	return m.layoutLine(line).count
+}
+
+// layoutLine wraps one source line and caches its segments. The cache is bounded; a miss costs
+// one wrap of one line.
+func (m *Model) layoutLine(line int) *lineLayout {
+	if layout := m.layouts.get(line); layout != nil {
+		return layout
+	}
+	width := max(m.contentWidth, 1)
+	plain := m.linePlain(line)
+	segments := wrapPlain(plain, width)
+	raws := splitWrapped(expandTabs(m.lines[line]), width)
+	layout := &lineLayout{count: len(segments), segs: segments, raws: raws}
+	if line < len(m.counts) {
+		m.counts[line] = int32(layout.count)
+	}
+	m.layouts.put(line, layout)
+	return layout
+}
+
+// windowRows lays out the visible rows starting at the anchor.
+func (m *Model) windowRows(height int) []row {
+	m.win = m.win[:0]
+	if height <= 0 {
+		return m.win
+	}
+	for line := m.topLine; line < len(m.lines) && len(m.win) < height; line++ {
+		layout := m.layoutLine(line)
+		start := 0
+		if line == m.topLine {
+			start = min(m.topSub, max(layout.count-1, 0))
+		}
+		for j := start; j < layout.count && len(m.win) < height; j++ {
+			segment := layout.segs[j]
+			raw := segment.text
+			if j < len(layout.raws) {
+				raw = layout.raws[j]
 			}
-			m.rows = append(m.rows, row{
-				line: i, index: j, raw: rawSegment, plain: segment.text,
-				start: segment.start, end: segment.end,
+			m.win = append(m.win, row{
+				line: line, index: j, raw: raw, plain: segment.text, start: segment.start,
 			})
 		}
 	}
-	m.cacheRev = m.rev
-	m.cacheWidth = width
-	m.cacheGutter = gutter
+	return m.win
 }
 
-func (m *Model) clamp() {
+// window returns the visible rows, pulling the anchor back when the last screen would
+// otherwise be partially empty (the old "clamp to the last full page" behaviour).
+func (m *Model) window() []row {
 	height := max(m.height, 1)
-	m.top = min(max(m.top, 0), max(len(m.rows)-height, 0))
+	window := m.windowRows(height)
+	if len(window) < height && (m.topLine > 0 || m.topSub > 0) {
+		m.topLine, m.topSub = m.tailAnchor(height)
+		window = m.windowRows(height)
+	}
+	return window
+}
+
+// tailAnchor returns the anchor of the last full screen, or (0,0) when the content is shorter
+// than the viewport.
+func (m *Model) tailAnchor(height int) (int, int) {
+	remaining := height
+	for line := len(m.lines) - 1; line >= 0; line-- {
+		count := m.lineCount(line)
+		if count >= remaining {
+			return line, count - remaining
+		}
+		remaining -= count
+	}
+	return 0, 0
+}
+
+// moveRows moves the anchor by delta visual rows without laying out more lines than it walks.
+func (m *Model) moveRows(delta int) {
 	if len(m.lines) == 0 {
-		m.selected = 0
-	} else {
-		m.selected = min(max(m.selected, 0), len(m.lines)-1)
+		return
+	}
+	for delta > 0 {
+		count := m.lineCount(m.topLine)
+		if m.topSub+delta < count {
+			m.topSub += delta
+			return
+		}
+		delta -= count - m.topSub
+		m.topLine++
+		m.topSub = 0
+		if m.topLine >= len(m.lines) {
+			m.topLine, m.topSub = m.tailAnchor(max(m.height, 1))
+			return
+		}
+	}
+	for delta < 0 {
+		if m.topSub+delta >= 0 {
+			m.topSub += delta
+			return
+		}
+		delta += m.topSub + 1
+		m.topLine--
+		if m.topLine < 0 {
+			m.topLine, m.topSub = 0, 0
+			return
+		}
+		m.topSub = m.lineCount(m.topLine) - 1
 	}
 }
 
-func (m *Model) maxTop() int {
-	return max(len(m.rows)-max(m.height, 1), 0)
+// moveUpFrom returns the anchor delta rows above (line, sub).
+func (m *Model) moveUpFrom(line, sub, delta int) (int, int) {
+	for delta > 0 {
+		if sub >= delta {
+			sub -= delta
+			return line, sub
+		}
+		delta -= sub + 1
+		line--
+		if line < 0 {
+			return 0, 0
+		}
+		sub = m.lineCount(line) - 1
+	}
+	return line, sub
 }
 
-func (m *Model) firstRow(line int) int {
-	for i, row := range m.rows {
-		if row.line == line {
-			return i
+// subFor returns the wrapped segment that contains rune offset start inside a source line.
+func (m *Model) subFor(line, start int) int {
+	layout := m.layoutLine(line)
+	found := 0
+	for i, segment := range layout.segs {
+		if start < segment.start {
+			break
 		}
-	}
-	return -1
-}
-
-// rowForAnchor maps a preserved (source line, wrapped-segment offset) anchor back to a row.
-func (m *Model) rowForAnchor(line, sub int) int {
-	first := m.firstRow(line)
-	if first < 0 {
-		return m.top
-	}
-	last := first
-	for last+1 < len(m.rows) && m.rows[last+1].line == line {
-		last++
-	}
-	return min(first+max(sub, 0), last)
-}
-
-// rowFor returns the visual row for a rune offset in a source plain line.
-func (m *Model) rowFor(line, start int) int {
-	found := -1
-	for i, row := range m.rows {
-		if row.line != line {
-			if found >= 0 {
-				break
-			}
-			continue
-		}
-		if found < 0 {
-			found = i
-		}
-		if start >= row.start {
-			found = i
-		}
-	}
-	if found < 0 {
-		return m.top
+		found = i
 	}
 	return found
+}
+
+// clampAnchor keeps the anchor and selection inside the content.
+func (m *Model) clampAnchor() {
+	if len(m.lines) == 0 {
+		m.topLine, m.topSub, m.selected = 0, 0, 0
+		return
+	}
+	m.topLine = min(max(m.topLine, 0), len(m.lines)-1)
+	m.topSub = max(m.topSub, 0)
+	if m.cacheWidth > 0 && len(m.counts) == len(m.lines) {
+		m.topSub = min(m.topSub, max(m.lineCount(m.topLine)-1, 0))
+	}
+	m.selected = min(max(m.selected, 0), len(m.lines)-1)
 }
 
 func themeFor(env overlay.Env) *theme.Theme {
@@ -666,6 +952,15 @@ func fit(left, right string, width int) string {
 
 func expandTabs(line string) string { return strings.ReplaceAll(line, "\t", "    ") }
 
+// stripANSI removes escape sequences, returning the string unchanged when it has none. Most
+// tool output is plain text, so the common path avoids xansi.Strip's buffer allocation.
+func stripANSI(line string) string {
+	if strings.IndexByte(line, 0x1b) < 0 {
+		return line
+	}
+	return xansi.Strip(line)
+}
+
 func splitWrapped(line string, width int) []string {
 	wrapped := strings.TrimSuffix(xansi.Wrap(line, max(width, 1), ""), "\n")
 	if wrapped == "" {
@@ -675,8 +970,8 @@ func splitWrapped(line string, width int) []string {
 }
 
 type plainSegment struct {
-	text       string
-	start, end int // rune offsets in the source plain line
+	text  string
+	start int // rune offset of text in the source plain line
 }
 
 // wrapPlain wraps exactly like xansi.Wrap (the wrapper used for the ANSI-preserving content)
@@ -684,11 +979,11 @@ type plainSegment struct {
 // highlighted after wrapping.
 func wrapPlain(line string, width int) []plainSegment {
 	if line == "" {
-		return []plainSegment{{text: "", start: 0, end: 0}}
+		return []plainSegment{{text: "", start: 0}}
 	}
 	wrapped := strings.TrimSuffix(xansi.Wrap(line, max(width, 1), ""), "\n")
 	if wrapped == "" {
-		return []plainSegment{{text: "", start: 0, end: 0}}
+		return []plainSegment{{text: "", start: 0}}
 	}
 	texts := strings.Split(wrapped, "\n")
 	segments := make([]plainSegment, 0, len(texts))
@@ -705,10 +1000,9 @@ func wrapPlain(line string, width int) []plainSegment {
 			}
 		}
 		start := posRune + utf8.RuneCountInString(line[pos:byteStart])
-		end := start + utf8.RuneCountInString(text)
-		segments = append(segments, plainSegment{text: text, start: start, end: end})
+		segments = append(segments, plainSegment{text: text, start: start})
 		pos = byteStart + len(text)
-		posRune = end
+		posRune = start + utf8.RuneCountInString(text)
 	}
 	return segments
 }

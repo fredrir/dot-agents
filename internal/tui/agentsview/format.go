@@ -54,6 +54,11 @@ func Preview(text string, width int) string {
 	if text == "" {
 		return ""
 	}
+	// A string with no more bytes than cells cannot overflow, so the common
+	// short agent/status values skip truncation entirely.
+	if len(text) <= width {
+		return text
+	}
 	return xansi.Truncate(text, width, "…")
 }
 
@@ -64,7 +69,39 @@ func envTheme(env overlay.Env) *theme.Theme {
 	return fallbackTheme
 }
 
-func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+func oneLine(text string) string {
+	if normalizedOneLine(text) {
+		return text
+	}
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// normalizedOneLine reports whether oneLine would return text unchanged: no
+// leading/trailing whitespace, no repeated spaces and no other ASCII space
+// bytes. Non-ASCII input falls back to strings.Fields so Unicode spaces keep
+// their existing behavior.
+func normalizedOneLine(text string) bool {
+	if text == "" {
+		return true
+	}
+	previousSpace := false
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == ' ':
+			if i == 0 || i == len(text)-1 || previousSpace {
+				return false
+			}
+			previousSpace = true
+		case c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r':
+			return false
+		case c >= 0x80:
+			return false
+		default:
+			previousSpace = false
+		}
+	}
+	return true
+}
 
 func compact(n int64) string {
 	switch {
@@ -83,6 +120,18 @@ func truncate(text string, width int) string {
 		return ""
 	}
 	return xansi.Truncate(text, width, "…")
+}
+
+// cellWidth is lipgloss.Width for plain text with a fast ASCII path. The
+// grapheme-aware width walk dominates the cold measurement pass otherwise;
+// escape sequences and wide characters still use the full algorithm.
+func cellWidth(text string) int {
+	for i := 0; i < len(text); i++ {
+		if text[i] < 0x20 || text[i] >= 0x80 {
+			return lipgloss.Width(text)
+		}
+	}
+	return len(text)
 }
 
 // fit truncates to width, ellipsizes when needed and pads to exactly width.

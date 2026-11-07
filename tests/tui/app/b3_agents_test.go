@@ -11,6 +11,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/client"
 	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/models"
+	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/tui/app"
 )
 
@@ -23,6 +24,9 @@ func b3NewModel(t *testing.T, deps app.Deps) *app.Model {
 	}
 	if deps.Catalog == nil {
 		deps.Catalog = models.New(config.File{}, nil)
+	}
+	if deps.Layout.Home == "" {
+		deps.Layout = paths.Layout{Home: t.TempDir()}
 	}
 	model := app.New(t.Context(), deps)
 	model.Init()

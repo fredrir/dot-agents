@@ -74,14 +74,11 @@ func (h *Handler) Attach(ctx context.Context, req *connect.Request[v1.AttachRequ
 	request := kernel.AttachRequest{
 		Caller: caller(msg.GetCaller()), SessionFile: msg.GetSessionFile(), SessionID: msg.GetSessionId(),
 		Cwd: msg.GetCwd(), Model: msg.GetModel(), Thinking: msg.GetThinking(),
+		Root:      msg.GetRoot() != nil,
+		RootToken: req.Header().Get(kernel.RootTokenHeader),
 	}
-	if root := msg.GetRoot(); root != nil {
-		request.Root = &kernel.RootAttach{
-			SettingsJSON: []byte(root.GetSettingsJson()),
-			BridgeEntry:  root.GetBridgeEntry(),
-			Launcher:     kernel.Launcher{Command: root.GetLauncher().GetCommand(), Args: root.GetLauncher().GetArgs()},
-		}
-	}
+	// Root settings, bridge and launcher fields in the proto are legacy and
+	// intentionally ignored: trusted configuration comes from Kernel.Options.
 	result, err := h.kernel.Attach(ctx, request)
 	if err != nil {
 		return nil, toConnect(err)

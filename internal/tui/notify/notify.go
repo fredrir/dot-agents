@@ -12,10 +12,12 @@
 // WezTerm, Windows Terminal and other terminals understand. Only one OSC channel is used:
 // emitting OSC 9 and OSC 777 together makes terminals that support both show the
 // notification twice. Desktop runs [Config.Command] (default
-// [DefaultCommand], "notify-send") with the title and body as its two arguments. The
-// desktop process is bounded to two seconds and runs inside the command's goroutine, so it
-// never blocks Update or rendering. Desktop defaults to false; the app turns it on from
-// preferences so a fresh install never touches the user's desktop.
+// [DefaultCommand], "notify-send") with "--", the title and the body as its
+// arguments; the separator stops a title that starts with a dash from being
+// parsed as an option. The desktop process is bounded to two seconds and runs
+// inside the command's goroutine, so it never blocks Update or rendering.
+// Desktop defaults to false; the app turns it on from preferences so a fresh
+// install never touches the user's desktop.
 //
 // # Rate limiting
 //
@@ -93,8 +95,8 @@ type Config struct {
 	// Desktop runs Command for a native desktop notification.
 	Desktop bool
 	// Command is the desktop notifier executable. Empty means DefaultCommand. The title and
-	// body are passed as the only arguments, so use a wrapper script if extra flags are
-	// needed.
+	// body are passed after a "--" separator, so a title that starts with a dash cannot be
+	// interpreted as a notifier option. Use a wrapper script if extra flags are needed.
 	Command string
 	// MinInterval is the per-kind rate limit. Zero or negative means DefaultMinInterval.
 	MinInterval time.Duration
@@ -251,8 +253,9 @@ func desktopCommand(command, title, body string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), desktopTimeout)
 		defer cancel()
 		// The notification is best effort: a missing or failing notifier must never affect
-		// the session.
-		_ = exec.CommandContext(ctx, command, title, body).Run()
+		// the session. "--" ends option parsing so an agent-controlled title such as
+		// "--icon=/tmp/x" cannot become a notify-send option.
+		_ = exec.CommandContext(ctx, command, "--", title, body).Run()
 		return nil
 	}
 }

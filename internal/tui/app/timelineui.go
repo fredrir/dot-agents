@@ -52,18 +52,18 @@ func (m *Model) openTimeline() tea.Cmd {
 }
 
 // b3TimelineEvent records the events that are not already covered by the
-// shell's built-in timeline entries.
-func b3TimelineEvent(m *Model, event agent.Event) tea.Cmd {
+// shell's built-in timeline entries. It has no asynchronous work to return.
+func b3TimelineEvent(m *Model, event agent.Event) {
 	switch event.Kind {
 	case agent.EventApprovalRequested:
 		if event.Approval == nil {
-			return nil
+			return
 		}
 		m.recordTimeline("permission", domainRoot,
 			b3OneLine(event.Approval.Tool+" "+event.Approval.Label), "pending")
 	case agent.EventApprovalResolved:
 		if event.Approval == nil {
-			return nil
+			return
 		}
 		status := event.Decision.String()
 		if event.Cancelled {
@@ -73,8 +73,10 @@ func b3TimelineEvent(m *Model, event agent.Event) tea.Cmd {
 			b3OneLine(event.Approval.Tool+" "+event.Approval.Label), status)
 	case agent.EventMessage:
 		b3MessageTimeline(m, event.Message)
+	default:
+		// Streaming, lifecycle and settlement events are not timeline entries;
+		// the shell already records turn boundaries and tool activity.
 	}
-	return nil
 }
 
 func b3MessageTimeline(m *Model, message llm.Message) {

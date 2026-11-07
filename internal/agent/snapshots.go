@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/fredrir/dot-agents/internal/llm"
@@ -161,14 +163,58 @@ func captureFile(path string) (*fileSnapshot, string) {
 		return nil, "cannot snapshot " + path + ": " + err.Error()
 	case info.IsDir():
 		return nil, "cannot snapshot directory " + path
+	case !info.Mode().IsRegular():
+		return nil, fmt.Sprintf("cannot snapshot %s: not a regular file (%s); changes cannot be undone",
+			path, snapshotFileKind(info.Mode()))
 	case info.Size() > maxSnapshotFileBytes:
 		return nil, fmt.Sprintf("file too large to snapshot (%d bytes); changes cannot be undone", info.Size())
 	}
-	content, err := os.ReadFile(path)
+	// O_NONBLOCK keeps a FIFO swapped in after the Stat from blocking the
+	// open. The opened file is checked again, and reading is bounded even if
+	// the file grows after the size check.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, "cannot snapshot " + path + ": " + err.Error()
 	}
-	return &fileSnapshot{path: path, existed: true, content: content, mode: info.Mode()}, ""
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, "cannot snapshot " + path + ": " + err.Error()
+	}
+	if !opened.Mode().IsRegular() {
+		return nil, fmt.Sprintf("cannot snapshot %s: not a regular file (%s); changes cannot be undone",
+			path, snapshotFileKind(opened.Mode()))
+	}
+	if opened.Size() > maxSnapshotFileBytes {
+		return nil, fmt.Sprintf("file too large to snapshot (%d bytes); changes cannot be undone", opened.Size())
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxSnapshotFileBytes+1))
+	if err != nil {
+		return nil, "cannot snapshot " + path + ": " + err.Error()
+	}
+	if len(content) > maxSnapshotFileBytes {
+		return nil, fmt.Sprintf("file too large to snapshot (%d bytes); changes cannot be undone", len(content))
+	}
+	return &fileSnapshot{path: path, existed: true, content: content, mode: opened.Mode()}, ""
+}
+
+func snapshotFileKind(mode fs.FileMode) string {
+	switch {
+	case mode.IsDir():
+		return "directory"
+	case mode&fs.ModeNamedPipe != 0:
+		return "named pipe"
+	case mode&fs.ModeSocket != 0:
+		return "socket"
+	case mode&fs.ModeDevice != 0 && mode&fs.ModeCharDevice != 0:
+		return "character device"
+	case mode&fs.ModeDevice != 0:
+		return "block device"
+	case mode&fs.ModeIrregular != 0:
+		return "irregular file"
+	default:
+		return "not a regular file"
+	}
 }
 
 // resolve mirrors the workspace resolution used by internal/tools.

@@ -1,0 +1,30 @@
+
+
+
+        dot-agents  test
+
+        No model configured
+        config    <config>
+        proble╭─ Model setup ────────────────────────────────────────────────────────╮
+        cwd   │ Step # of #                                                          │
+              │ Provider name                                                        │
+        To fix│                                                                      │
+        Press │ A short name for this provider. It prefixes model references and     │
+        provid│ cannot contain a slash.                                              │
+           {"m│                                                                      │
+             "│ Provider: example: openai, ntnu, local                               │
+             "│                                                                      │
+              │ Model refs look like provider/model.                                 │
+        Contro╰─ type to edit · enter next · shift+tab back · esc back ──────────────╯
+           enter   send     /       commands   ?       help
+           ctrl+f  search   ctrl+g  agents     ctrl+,  preferences
+
+        Once configured, type a message below to begin.
+
+
+
+
+  ─ → lead ────────────────────────────────────────────────────────────────────────────── normal ─
+  ›
+  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
+  no model                                                                               notify on

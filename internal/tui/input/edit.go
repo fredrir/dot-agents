@@ -15,7 +15,7 @@ func (m *Model) StartEdit(text string) {
 	m.pushUndo(before)
 	m.redo = nil
 	m.lastKind = editNone
-	m.recall, m.draft = -1, ""
+	m.resetBrowsing()
 	m.comp = completionState{}
 }
 
@@ -24,7 +24,13 @@ func (m *Model) Editing() bool { return m.editing }
 
 // FinishEdit returns the edited text, ends editing mode, and restores the
 // composer contents that were present before StartEdit. The app decides
-// whether to send/re-queue the returned text or drop it.
+// whether to send/re-queue the returned text or drop it. Undo/redo history is
+// reset so an Undo or Redo can never resurrect the queued text; the edited
+// value is returned exactly once to the caller.
+//
+// When no edit is active FinishEdit is a no-op that returns the current
+// composer value (the historical behavior app code relies on); use Editing to
+// tell the two cases apart.
 func (m *Model) FinishEdit() string {
 	if !m.editing {
 		return m.area.Value()
@@ -34,7 +40,8 @@ func (m *Model) FinishEdit() string {
 	m.setAreaValue(m.editBackup)
 	m.area.MoveToEnd()
 	m.editBackup = ""
-	m.recall, m.draft = -1, ""
+	m.resetBrowsing()
+	m.resetUndo()
 	m.comp = completionState{}
 	return edited
 }

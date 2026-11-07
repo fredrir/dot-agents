@@ -1,0 +1,30 @@
+              ╭─ Sessions ───────────────────────────────────────────────────────────╮
+              │ Search: press / to search                                            │
+              │ Project: All projects (#)  ‹ ›                                       │
+              │ # conversations · page #/#                                           │
+              │   Gamma             #-#-#│Beta                                  │
+        dot-ag│ › Beta              #-#-#│                                      │
+              │   Alpha             #-#-#│Project                               │
+        model │                               │/work/beta                            │
+        provid│                               │                                      │
+        agent │                               │Updated #-#-# <time> (#-#-#) │
+        catalo│                               │Messages #                            │
+        cwd   │                               │ID c#                                │
+        config│                               │                                      │
+              │                               │Preview                               │
+        Contro│                               │opening beta                          │
+           ent│                               │                                      │
+           ctr│                               │                                      │
+              │                               │                                      │
+        Type a│                               │                                      │
+              │                               │                                      │
+              │                               │                                      │
+              │                               │                                      │
+              │                               │                                      │
+              │                               │                                      │
+              ╰─ page #/# · enter · r · / · ←/→ · [ ] · esc  ────────────────────────╯
+  ⠋ opening session
+  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+  ›
+  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
+  GPT                                                                                    notify on

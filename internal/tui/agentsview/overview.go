@@ -27,11 +27,42 @@ type Overview struct {
 	selected int
 	offset   int
 	page     int
+
+	// version changes with Set so row line caches can be reused between
+	// frames and dropped when the team snapshot changes.
+	version     uint64
+	working     int
+	unreadTotal int
+	hasTeam     bool
+	cache       overviewRowCache
 }
 
 type overviewRow struct {
 	view  client.AgentView
 	depth int
+}
+
+// overviewRowCache holds rendered lines for recently visible rows. Width and
+// theme are part of the cache generation because they change every cell.
+type overviewRowCache struct {
+	width   int
+	theme   *theme.Theme
+	version uint64
+	cache   boundedCache[overviewCachedRow]
+}
+
+type overviewCachedRow struct {
+	key   overviewRowKey
+	lines []string
+}
+
+// overviewRowKey covers the per-frame inputs that can change a row without a
+// new team snapshot: selection, unread count, elapsed time and spinner frame.
+type overviewRowKey struct {
+	selected bool
+	unread   int
+	elapsed  string
+	icon     string
 }
 
 type overviewNode struct {
@@ -64,6 +95,9 @@ func (o *Overview) Set(views []client.AgentView, unread map[string]int, current 
 			o.unread[name] = count
 		}
 	}
+	o.version++
+	o.cache.cache.reset()
+	o.recount()
 
 	jumped := current != o.current
 	o.current = current
@@ -118,14 +152,19 @@ func (o *Overview) unreadFor(view client.AgentView) int {
 	return o.unread[view.ID]
 }
 
-func (o *Overview) descendants() int {
-	count := 0
+// recount caches the header totals and the empty-state decision. Both depend
+// only on the roster and unread map, so a frame never scans every row.
+func (o *Overview) recount() {
+	o.working, o.unreadTotal, o.hasTeam = 0, 0, false
 	for _, row := range o.rows {
+		if row.view.Working() {
+			o.working++
+		}
+		o.unreadTotal += o.unreadFor(row.view)
 		if row.depth > 0 {
-			count++
+			o.hasTeam = true
 		}
 	}
-	return count
 }
 
 // Kind places the roster as a centered dialog.
@@ -215,7 +254,7 @@ func (o *Overview) Render(env overlay.Env) []string {
 		return nil
 	}
 	t := envTheme(env)
-	if o.descendants() == 0 {
+	if !o.hasTeam {
 		return o.renderEmpty(t, width, height)
 	}
 
@@ -241,12 +280,15 @@ func (o *Overview) Render(env overlay.Env) []string {
 		listLines = max(height-headerLines-detailLines, 1)
 	}
 
-	blocks := make([][]string, len(o.rows))
-	for i, row := range o.rows {
-		blocks[i] = o.renderRow(t, env, row, i == o.selected, width)
+	// Wide rows are one line tall and narrow rows are two, so the window
+	// geometry is known without rendering every row first.
+	rowLines := 1
+	if width < 44 {
+		rowLines = 2
 	}
-
-	offset := o.visibleOffset(blocks, listLines)
+	offset := o.visibleOffset(listLines, rowLines)
+	// offset is the viewport anchor used to keep the next frame's scroll
+	// minimal as the selection moves; selection itself is never touched here.
 	o.offset = offset
 	o.page = max(1, listLines)
 
@@ -255,8 +297,8 @@ func (o *Overview) Render(env overlay.Env) []string {
 		lines = append(lines, o.headerLine(t, width))
 	}
 	used := 0
-	for i := offset; i < len(blocks) && used < listLines; i++ {
-		for _, line := range blocks[i] {
+	for i := offset; i < len(o.rows) && used < listLines; i++ {
+		for _, line := range o.renderRowCached(t, env, i, i == o.selected, width, listLines) {
 			if used >= listLines {
 				break
 			}
@@ -280,42 +322,69 @@ func (o *Overview) Render(env overlay.Env) []string {
 }
 
 // visibleOffset chooses the first row so the selected block is fully visible
-// in listLines, scrolling the minimum amount.
-func (o *Overview) visibleOffset(blocks [][]string, listLines int) int {
-	if len(blocks) == 0 {
+// in listLines, scrolling the minimum amount. All rows have the same height,
+// so this is arithmetic instead of walking every visible block.
+func (o *Overview) visibleOffset(listLines, rowLines int) int {
+	if len(o.rows) == 0 || rowLines <= 0 {
 		return 0
 	}
-	offset := min(max(o.offset, 0), len(blocks)-1)
+	offset := min(max(o.offset, 0), len(o.rows)-1)
 	if o.selected < offset {
 		offset = o.selected
 	}
-	for offset < o.selected {
-		needed := 0
-		for i := offset; i <= o.selected; i++ {
-			needed += len(blocks[i])
-		}
-		if needed <= listLines {
-			break
-		}
-		offset++
+	if o.selected <= offset {
+		return offset
+	}
+	fit := listLines / rowLines
+	if fit <= 0 {
+		return o.selected
+	}
+	if first := o.selected + 1 - fit; first > offset {
+		return min(first, o.selected)
 	}
 	return offset
 }
 
+// renderRowCached materializes one row and remembers it for the next frame.
+// Only the visible window is rendered; the cache is bounded by the window.
+func (o *Overview) renderRowCached(t *theme.Theme, env overlay.Env, index int, selected bool, width, listLines int) []string {
+	row := o.rows[index]
+	if o.cache.version != o.version || o.cache.width != width || o.cache.theme != t {
+		o.cache.version, o.cache.width, o.cache.theme = o.version, width, t
+		o.cache.cache.reset()
+	}
+	icon, _ := agentIcon(t, row.view, env.Frame)
+	key := overviewRowKey{
+		selected: selected,
+		unread:   o.unreadFor(row.view),
+		elapsed:  Elapsed(env.Now, row.view.StartedAt),
+		icon:     icon,
+	}
+	if cached, ok := o.cache.cache.get(index); ok && cached.key == key {
+		return cached.lines
+	}
+	lines := o.renderRow(t, env, row, selected, width)
+	o.cache.cache.put(index, overviewCachedRow{key: key, lines: lines}, 2*listLines+64)
+	return lines
+}
+
+// CacheStats reports the virtualized rendering cache. Render populates it with
+// the visible window only.
+func (o *Overview) CacheStats() CacheStats {
+	lines := 0
+	for _, block := range o.cache.cache.data {
+		lines += len(block.lines)
+	}
+	return CacheStats{Entries: len(o.rows), Rendered: o.cache.cache.len(), Lines: lines}
+}
+
 func (o *Overview) headerLine(t *theme.Theme, width int) string {
-	working, unread := 0, 0
-	for _, row := range o.rows {
-		if row.view.Working() {
-			working++
-		}
-		unread += o.unreadFor(row.view)
-	}
 	label := fmt.Sprintf("%d %s", len(o.rows), plural(len(o.rows), "agent"))
-	if working > 0 {
-		label += fmt.Sprintf(" · %d working", working)
+	if o.working > 0 {
+		label += fmt.Sprintf(" · %d working", o.working)
 	}
-	if unread > 0 {
-		label += fmt.Sprintf(" · %d unread", unread)
+	if o.unreadTotal > 0 {
+		label += fmt.Sprintf(" · %d unread", o.unreadTotal)
 	}
 	return fit(t.Faint.Render(label), width)
 }

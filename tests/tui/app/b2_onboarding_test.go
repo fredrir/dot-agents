@@ -78,8 +78,8 @@ func b2KeyPress(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 	case "ctrl+u":
 		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
-	case "ctrl+shift+e":
-		return tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl | tea.ModShift}
+	case "alt+e":
+		return tea.KeyPressMsg{Code: 'e', Mod: tea.ModAlt}
 	default:
 		runes := []rune(name)
 		return tea.KeyPressMsg{Code: runes[0], Text: name}

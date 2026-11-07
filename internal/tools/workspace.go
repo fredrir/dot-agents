@@ -77,11 +77,20 @@ func truncateLine(line string) string {
 }
 
 func pathFailure(err error, noun, path string) Result {
+	var nonRegular *nonRegularError
+	var tooLarge *fileTooLargeError
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return Failure("%s not found: %s", noun, path)
 	case errors.Is(err, fs.ErrPermission):
 		return Failure("permission denied: %s", path)
+	case errors.As(err, &nonRegular):
+		if nonRegular.kind == "directory" {
+			return Failure("is a directory: %s", path)
+		}
+		return Failure("not a regular file: %s (%s)", path, nonRegular.kind)
+	case errors.As(err, &tooLarge):
+		return Failure("file too large: %s (%d bytes; limit %d bytes)", path, tooLarge.size, tooLarge.max)
 	case errors.Is(err, syscall.EISDIR):
 		return Failure("is a directory: %s", path)
 	case errors.Is(err, syscall.ENOTDIR):

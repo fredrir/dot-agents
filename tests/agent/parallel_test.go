@@ -138,6 +138,7 @@ func newParallel(t *testing.T, workers int, local []tools.Tool, kernel []agent.K
 		Host: h, Models: catalog{r.provider}, Session: "session", Cwd: t.TempDir(), Root: false,
 		Attachment: agent.Attachment{Name: "child", Tools: kernel},
 		Tools:      local, Thinking: "high", Observer: r.events.observe, ReadOnlyWorkers: workers,
+		Mode: agent.ModeAuto,
 	})
 	require.NoError(t, err)
 	r.agent = a

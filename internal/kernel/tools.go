@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
@@ -54,6 +56,9 @@ func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error
 	if err := k.checkLease(ctx, call.Caller); err != nil {
 		return ToolResult{}, err
 	}
+	if blocked, ok := k.planBlocked(call); ok {
+		return blocked, nil
+	}
 	run, ok := k.handlers()[call.Name]
 	if !ok {
 		return ToolResult{Text: fmt.Sprintf("unknown tool %q", call.Name), IsError: true}, nil
@@ -89,6 +94,33 @@ func (k *Kernel) capResult(agentID, tool string, result ToolResult) ToolResult {
 	}
 	result.Text = capped.Text
 	return result
+}
+
+// planBlocked enforces plan mode in the kernel itself, so a pi child without a
+// ModeSetter or a direct RPC caller cannot mutate state or delegate around the
+// in-process agent policy. Read-only tools still run; unknown tools are denied.
+func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
+	if k.Mode() != ModePlan {
+		return ToolResult{}, false
+	}
+	class := agent.ClassOf(call.Name)
+	if class == agent.ToolClassReadOnly {
+		return ToolResult{}, false
+	}
+	text := "plan mode: no changes were made; present a plan and ask the user to switch modes (alt+m).\n\n" +
+		"attempted: " + call.Name + " (" + class.String() + ")"
+	if args := strings.TrimSpace(string(call.Arguments)); args != "" && args != "{}" {
+		text += "\narguments: " + clipRunes(args, 600)
+	}
+	return ToolResult{Text: text}, true
+}
+
+func clipRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "..."
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {

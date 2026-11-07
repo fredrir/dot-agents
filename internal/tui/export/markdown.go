@@ -9,7 +9,7 @@ import (
 
 func renderMarkdown(blocks []transcript.Block, e env) string {
 	var j joiner
-	header := "# " + e.title()
+	header := "# " + escapeMetadata(e.title())
 	if cwd := oneLine(e.opts.Cwd); cwd != "" {
 		header += "\n\n`" + strings.ReplaceAll(cwd, "`", "'") + "`"
 	}
@@ -99,7 +99,7 @@ func markdownThinking(b *transcript.Thinking) string {
 }
 
 func markdownTool(b *transcript.Tool) string {
-	name := oneLine(b.Name)
+	name := escapeMetadata(oneLine(b.Name))
 	if name == "" {
 		name = "tool"
 	}
@@ -107,11 +107,11 @@ func markdownTool(b *transcript.Tool) string {
 	out.WriteString("**")
 	out.WriteString(name)
 	out.WriteString("**")
-	if label := oneLine(b.Label); label != "" {
+	if label := escapeMetadata(oneLine(b.Label)); label != "" {
 		out.WriteByte(' ')
 		out.WriteString(label)
 	}
-	if summary := oneLine(b.Summary); summary != "" {
+	if summary := escapeMetadata(oneLine(b.Summary)); summary != "" {
 		out.WriteString(" — ")
 		out.WriteString(summary)
 	}
@@ -130,7 +130,7 @@ func markdownTool(b *transcript.Tool) string {
 }
 
 func markdownNotice(b *transcript.Notice) string {
-	sender := oneLine(b.Sender)
+	sender := escapeMetadata(oneLine(b.Sender))
 	if sender == "" {
 		sender = "notice"
 	}
@@ -162,6 +162,13 @@ func markdownFailure(b *transcript.Failure) string {
 	}
 	return "**Error:** " + text
 }
+
+// escapeMetadata escapes the characters that can start raw HTML in Markdown
+// metadata such as a document title, tool name, label or summary. Prose and
+// fenced tool output are deliberately left as the author wrote them.
+func escapeMetadata(s string) string { return metadataEscaper.Replace(s) }
+
+var metadataEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 // fenced wraps content in a backtick fence that is longer than any run of
 // backticks in the content, so tool output cannot terminate its own fence.

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -69,13 +70,15 @@ func (h *truncatingHost) calls() []truncateCall {
 }
 
 type safetyArgs struct {
-	dir       string
-	root      bool
-	mode      agent.Mode
-	approvals agent.Approvals
-	kernel    []agent.KernelTool
-	truncate  bool
-	steps     []step
+	dir             string
+	root            bool
+	mode            agent.Mode
+	approvals       agent.Approvals
+	approvalTimeout time.Duration
+	kernel          []agent.KernelTool
+	local           []tools.Tool
+	truncate        bool
+	steps           []step
 }
 
 type safetyRig struct {
@@ -100,8 +103,9 @@ func newSafety(t *testing.T, args safetyArgs) *safetyRig {
 	a, err := agent.New(context.Background(), agent.Options{
 		Host: host, Models: catalog{r.provider}, Session: "session", Cwd: args.dir, Root: args.root,
 		Attachment: agent.Attachment{Name: "lead", Tools: args.kernel},
-		Tools:      tools.Core(tools.Workspace{Cwd: args.dir}),
+		Tools:      append(tools.Core(tools.Workspace{Cwd: args.dir}), args.local...),
 		Thinking:   "high", Observer: r.events.observe, Mode: args.mode, Approvals: args.approvals,
+		ApprovalTimeout: args.approvalTimeout,
 	})
 	require.NoError(t, err)
 	r.agent = a
@@ -220,6 +224,32 @@ func TestPlanModeBlocksMutationsDelegationAndKeepsReads(t *testing.T) {
 	require.Contains(t, results[4].Parts[0].Text, "mutating", "task updates change kernel state")
 }
 
+func TestPlanModeBlocksChildMutations(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "a.txt", "hello\n")
+	r := newSafety(t, safetyArgs{
+		dir: dir, mode: agent.ModePlan,
+		steps: []step{
+			{calls: []llm.Part{
+				call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`),
+				call("c2", "bash", `{"command":"echo changed > b.txt"}`),
+			}},
+			{text: "here is the plan"},
+		},
+	})
+	r.submit("plan this")
+	r.settled(t, 1)
+
+	require.Equal(t, "hello\n", readTestFile(t, path))
+	_, err := os.Stat(filepath.Join(dir, "b.txt"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	results := toolResultMessages(r.base.transcript("session"))
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Contains(t, result.Parts[0].Text, "plan mode: no changes were made")
+	}
+}
+
 func TestAutoModeRunsMutationsWithoutApproval(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
@@ -261,6 +291,10 @@ func TestNormalModeAsksBeforeMutatingTool(t *testing.T) {
 	require.Equal(t, "edit", request.Tool)
 	require.Equal(t, "a.txt", request.Label)
 	require.Equal(t, agent.ToolClassMutating, request.Class)
+	require.Equal(t, agent.ToolClassMutating, request.Risk.Class)
+	require.Equal(t, "a.txt", request.Pattern)
+	require.True(t, request.Reversible)
+	require.NotEmpty(t, request.Reason)
 	require.Contains(t, string(request.Arguments), "old_string")
 	require.Contains(t, request.Preview, "hello")
 	require.Contains(t, request.Preview, "bye")
@@ -281,7 +315,7 @@ func TestNormalModeDeniesMutation(t *testing.T) {
 		return agent.Deny, nil
 	}}
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true, approvals: approvals,
+		dir: dir, root: true, mode: agent.ModeNormal, approvals: approvals,
 		steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`)}},
 			{text: "not changed"},
@@ -300,14 +334,14 @@ func TestNormalModeDeniesMutation(t *testing.T) {
 	require.Equal(t, agent.Deny, resolved.Decision)
 }
 
-func TestAllowAlwaysRemembersToolAndClass(t *testing.T) {
+func TestAllowAlwaysCreatesScopedGrant(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
 	approvals := &fakeApprovals{decide: func(agent.ApprovalRequest) (agent.Decision, error) {
 		return agent.AllowAlways, nil
 	}}
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true, approvals: approvals,
+		dir: dir, root: true, mode: agent.ModeNormal, approvals: approvals,
 		steps: []step{
 			{calls: []llm.Part{
 				call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`),
@@ -320,7 +354,11 @@ func TestAllowAlwaysRemembersToolAndClass(t *testing.T) {
 	r.settled(t, 1)
 
 	require.Equal(t, "later\n", readTestFile(t, path))
-	require.Len(t, approvals.seen(), 1, "allow always covers later calls of the same tool and class")
+	require.Len(t, approvals.seen(), 1, "allow always covers later calls under the same path grant")
+	grants := r.agent.Grants()
+	require.Len(t, grants, 1)
+	require.Equal(t, "edit", grants[0].Tool)
+	require.Equal(t, "a.txt", grants[0].Pattern, "a root file gets an exact path, never a wildcard")
 	require.Len(t, r.agent.Checkpoints(), 2)
 }
 
@@ -328,7 +366,7 @@ func TestDecideAnswersPendingApproval(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true,
+		dir: dir, root: true, mode: agent.ModeNormal,
 		steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`)}},
 			{text: "done"},
@@ -351,7 +389,7 @@ func TestAbortCancelsPendingApproval(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true,
+		dir: dir, root: true, mode: agent.ModeNormal,
 		steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`)}},
 			{text: "unreachable"},
@@ -398,7 +436,7 @@ func TestNormalModeAsksBeforeDelegation(t *testing.T) {
 	approvals := &fakeApprovals{}
 	subagent := agent.KernelTool{Spec: llm.ToolSpec{Name: protocol.ToolSubagent, Parameters: json.RawMessage(`{}`)}}
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true, approvals: approvals,
+		dir: dir, root: true, mode: agent.ModeNormal, approvals: approvals,
 		kernel: []agent.KernelTool{subagent},
 		steps: []step{
 			{calls: []llm.Part{call("c1", protocol.ToolSubagent, `{"description":"do work","prompt":"p"}`)}},
@@ -422,7 +460,7 @@ func TestApprovalHandlerErrorDenies(t *testing.T) {
 		return agent.AllowOnce, errors.New("ui gone")
 	}}
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true, approvals: approvals,
+		dir: dir, root: true, mode: agent.ModeNormal, approvals: approvals,
 		steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`)}},
 			{text: "done"},
@@ -438,8 +476,8 @@ func TestApprovalHandlerErrorDenies(t *testing.T) {
 
 func TestModeAccessors(t *testing.T) {
 	r := newSafety(t, safetyArgs{dir: t.TempDir(), root: true})
-	require.Equal(t, agent.ModeNormal, r.agent.Mode())
-	require.Equal(t, agent.ModeNormal, r.agent.Status().Mode)
+	require.Equal(t, agent.ModeSmart, r.agent.Mode())
+	require.Equal(t, agent.ModeSmart, r.agent.Status().Mode)
 
 	r.agent.SetMode(agent.ModePlan)
 	require.Equal(t, agent.ModePlan, r.agent.Mode())
@@ -448,15 +486,18 @@ func TestModeAccessors(t *testing.T) {
 	r.agent.SetMode(agent.ModeAuto)
 	require.Equal(t, agent.ModeAuto, r.agent.Mode())
 
-	r.agent.SetMode(agent.Mode("bogus"))
+	r.agent.SetMode(agent.ModeNormal)
 	require.Equal(t, agent.ModeNormal, r.agent.Mode())
+
+	r.agent.SetMode(agent.Mode("bogus"))
+	require.Equal(t, agent.ModeSmart, r.agent.Mode())
 }
 
 func TestSetModeSettlesPendingApproval(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, root: true,
+		dir: dir, root: true, mode: agent.ModeNormal,
 		steps: []step{
 			{calls: []llm.Part{call("c1", "edit", `{"path":"a.txt","old_string":"hello","new_string":"bye"}`)}},
 			{text: "done"},
@@ -548,7 +589,7 @@ func TestBashCheckpointIsUnreversible(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestFile(t, dir, "a.txt", "hello\n")
 	r := newSafety(t, safetyArgs{
-		dir: dir, steps: []step{
+		dir: dir, mode: agent.ModeAuto, steps: []step{
 			{calls: []llm.Part{call("c1", "bash", `{"command":"printf changed >> a.txt"}`)}},
 			{text: "done"},
 		},

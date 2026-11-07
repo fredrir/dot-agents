@@ -80,7 +80,7 @@ func (m *Model) ApplyEditor(text string) {
 	m.pushUndo(before)
 	m.redo = nil
 	m.lastKind = editNone
-	m.recall, m.draft = -1, ""
+	m.keepBrowsing()
 	m.comp = completionState{}
 	m.DiscardEditor()
 }

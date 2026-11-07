@@ -2,6 +2,7 @@ package input_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,7 +275,11 @@ func TestDraftPersistencePerKey(t *testing.T) {
 		t.Fatalf("save draft: %v", err)
 	}
 
-	path := filepath.Join(dir, "alice.json")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("draft files = %v, %v", entries, err)
+	}
+	path := filepath.Join(dir, entries[0].Name())
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("draft file: %v", err)
@@ -315,8 +320,8 @@ func TestDraftPersistencePerKey(t *testing.T) {
 	if err := m.SaveDraft("bob"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "bob.json")); err != nil {
-		t.Fatalf("bob draft: %v", err)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatalf("bob draft files = %v, %v", entries, err)
 	}
 	m.Reset()
 	if err := m.LoadDraft("bob"); err != nil || m.Value() != "bob text" {
@@ -332,8 +337,18 @@ func TestDraftPersistencePerKey(t *testing.T) {
 	if err := m.ClearDraft("alice"); err != nil {
 		t.Fatalf("clear draft: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "alice.json")); !os.IsNotExist(err) {
-		t.Fatalf("alice draft still exists: %v", err)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("files after clearing alice = %v, %v", entries, err)
+	}
+	m.Reset()
+	if err := m.LoadDraft("alice"); err != nil {
+		t.Fatalf("load cleared draft: %v", err)
+	}
+	if m.Value() != "" {
+		t.Fatalf("cleared draft restored %q", m.Value())
+	}
+	if err := m.LoadDraft("bob"); err != nil || m.Value() != "bob text" {
+		t.Fatalf("bob after clearing alice value=%q err=%v", m.Value(), err)
 	}
 	before := m.Value()
 	if err := m.LoadDraft("missing"); err != nil {
@@ -544,13 +559,191 @@ func TestPathCompletion(t *testing.T) {
 	}
 
 	// At most eight candidates.
+	m.SetCwd(dir) // force a fresh listing after creating more files
 	for i := 0; i < 12; i++ {
 		writeFile(t, filepath.Join(dir, "f"+strings.Repeat("x", i)+".txt"), "x")
 	}
 	m.SetValue("./f")
 	press(m, tea.KeyRight, 0)
-	if got := len(m.Completions()); got > 8 {
+	if got := len(m.Completions()); got != 8 {
 		t.Fatalf("completion limit = %d", got)
+	}
+}
+
+func TestCompletionRefreshesOnSetCwd(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "alpha.txt"), "a")
+	m := newModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./")
+	if paths := completionPaths(m.Completions()); !containsPath(paths, "./alpha.txt") {
+		t.Fatalf("initial completions = %v", paths)
+	}
+
+	// A listing is served from cache until the TTL expires or the callers
+	// forces a refresh by setting the cwd again.
+	writeFile(t, filepath.Join(dir, "beta.txt"), "b")
+	m.SetValue("./")
+	if paths := completionPaths(m.Completions()); containsPath(paths, "./beta.txt") {
+		t.Fatalf("new file visible before refresh: %v", paths)
+	}
+
+	m.SetCwd(dir)
+	m.SetValue("./")
+	if paths := completionPaths(m.Completions()); !containsPath(paths, "./beta.txt") {
+		t.Fatalf("new file missing after refresh: %v", paths)
+	}
+}
+
+func TestCompletionListingRefreshesAfterTTL(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the completion cache TTL")
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "alpha.txt"), "a")
+	m := newModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./")
+	if paths := completionPaths(m.Completions()); !containsPath(paths, "./alpha.txt") {
+		t.Fatalf("initial completions = %v", paths)
+	}
+
+	writeFile(t, filepath.Join(dir, "beta.txt"), "b")
+	m.SetValue("./")
+	if paths := completionPaths(m.Completions()); containsPath(paths, "./beta.txt") {
+		t.Fatalf("new file visible before the TTL: %v", paths)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		m.SetValue("./")
+		if paths := completionPaths(m.Completions()); containsPath(paths, "./beta.txt") {
+			return
+		}
+	}
+	t.Fatal("new file not visible after the completion cache TTL")
+}
+
+func TestCompletionCwdChange(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	writeFile(t, filepath.Join(first, "alpha.txt"), "a")
+	writeFile(t, filepath.Join(second, "beta.txt"), "b")
+	m := newModel(t)
+	m.SetCwd(first)
+	m.SetValue("./")
+	press(m, tea.KeyRight, 0)
+	paths := completionPaths(m.Completions())
+	if !containsPath(paths, "./alpha.txt") || containsPath(paths, "./beta.txt") {
+		t.Fatalf("first dir completions = %v", paths)
+	}
+
+	m.SetCwd(second)
+	m.SetValue("./")
+	press(m, tea.KeyRight, 0)
+	paths = completionPaths(m.Completions())
+	if !containsPath(paths, "./beta.txt") || containsPath(paths, "./alpha.txt") {
+		t.Fatalf("second dir completions = %v", paths)
+	}
+}
+
+func TestCompletionSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "target", "nested.txt"), "n")
+	writeFile(t, filepath.Join(dir, "real.txt"), "r")
+	if err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "linked")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "real.txt"), filepath.Join(dir, "filelink")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	m := newModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./li")
+	press(m, tea.KeyRight, 0)
+	completions := m.Completions()
+	if len(completions) != 1 || completions[0].Path != "./linked/" || !completions[0].IsDir {
+		t.Fatalf("symlink dir completions = %+v", completions)
+	}
+
+	m.SetValue("./filel")
+	press(m, tea.KeyRight, 0)
+	completions = m.Completions()
+	if len(completions) != 1 || completions[0].Path != "./filelink" || completions[0].IsDir {
+		t.Fatalf("symlink file completions = %+v", completions)
+	}
+
+	// The cached listing still reports the resolved kinds.
+	m.SetValue("./li")
+	press(m, tea.KeyRight, 0)
+	if got := m.Completions(); len(got) != 1 || !got[0].IsDir || got[0].Path != "./linked/" {
+		t.Fatalf("cached symlink completions = %+v", got)
+	}
+}
+
+func TestCompletionPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	writeFile(t, filepath.Join(locked, "secret.txt"), "s")
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	m := newModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./locked/")
+	press(m, tea.KeyRight, 0)
+	if got := m.Completions(); len(got) != 0 {
+		t.Fatalf("unreadable dir completions = %+v", got)
+	}
+	if !m.CompletionOpen() {
+		t.Fatal("path token should stay open without candidates")
+	}
+	for i := 0; i < 3; i++ {
+		m.SetValue("./locked/")
+		if got := m.Completions(); len(got) != 0 {
+			t.Fatalf("cached failure completions = %+v", got)
+		}
+	}
+
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.SetCwd(dir) // explicit refresh
+	m.SetValue("./locked/")
+	press(m, tea.KeyRight, 0)
+	if paths := completionPaths(m.Completions()); !containsPath(paths, "./locked/secret.txt") {
+		t.Fatalf("restored completions = %v", paths)
+	}
+}
+
+func TestCompletionWarmAllocationsBounded(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 200; i++ {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), "x")
+	}
+	m := newModel(t)
+	m.SetCwd(dir)
+	m.SetValue("./file")
+	if len(m.Completions()) == 0 {
+		t.Fatal("no completions")
+	}
+	warm := testing.AllocsPerRun(100, func() { m.Completions() })
+	if warm > 8 {
+		t.Fatalf("warm Completions allocates %.1f objects, want <= 8", warm)
+	}
+	cold := testing.AllocsPerRun(20, func() {
+		m.SetCwd(dir)
+		m.Completions()
+	})
+	if cold < 10*warm {
+		t.Fatalf("cold completions allocate %.1f objects, warm %.1f: cache does not avoid work", cold, warm)
 	}
 }
 

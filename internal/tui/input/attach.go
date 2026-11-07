@@ -2,17 +2,22 @@ package input
 
 import (
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
-const attachmentPreviewBytes = 512
+const (
+	attachmentPreviewBytes = 512
+	attachmentNameRunes    = 64
+)
 
 // Attachment is a file staged with the prompt. Preview holds a short text
 // snippet for text-like files; images use the MIME type and the "image" chip
@@ -25,15 +30,16 @@ type Attachment struct {
 	Preview string
 }
 
-// AddAttachment stages path. Only regular files are accepted; duplicates are
-// ignored. Large files are read for at most a small preview prefix.
+// AddAttachment stages path. Only regular files are accepted; duplicates
+// (including hard links and symlinks to the same file) are ignored. Large
+// files are read for at most a small preview prefix.
 func (m *Model) AddAttachment(path string) error {
 	clean, info, head, err := inspectAttachment(path)
 	if err != nil {
 		return err
 	}
 	for _, existing := range m.attachments {
-		if existing.Path == clean {
+		if existing.Path == clean || sameAttachment(existing.Path, info) {
 			return nil
 		}
 	}
@@ -43,10 +49,18 @@ func (m *Model) AddAttachment(path string) error {
 		preview = textPreview(head)
 	}
 	m.attachments = append(m.attachments, Attachment{
-		Path: clean, Name: filepath.Base(clean), MIME: mediaType,
+		Path: clean, Name: sanitizeAttachmentName(filepath.Base(clean)), MIME: mediaType,
 		Size: info.Size(), Preview: preview,
 	})
 	return nil
+}
+
+// sameAttachment reports whether path names the same file as info. It lets
+// hard links and differently spelled symlink paths dedupe by identity instead
+// of by string equality.
+func sameAttachment(path string, info os.FileInfo) bool {
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(other, info)
 }
 
 // Attachments returns a copy of the staged files.
@@ -105,6 +119,11 @@ func (m *Model) attachmentLines(width int) []string {
 	return lines
 }
 
+// inspectAttachment validates path and reads a bounded preview. Non-regular
+// files (directories, FIFOs, sockets, devices) are rejected from Stat before
+// any open, so /dev/null and a writer-less FIFO can never block or be staged.
+// The opened file is checked again to narrow the Stat/open race, and
+// O_NONBLOCK keeps a quickly swapped FIFO from hanging the open itself.
 func inspectAttachment(path string) (string, os.FileInfo, []byte, error) {
 	expanded, err := expandHome(path)
 	if err != nil {
@@ -115,17 +134,73 @@ func inspectAttachment(path string) (string, os.FileInfo, []byte, error) {
 	if err != nil {
 		return "", nil, nil, err
 	}
-	if info.IsDir() {
-		return "", nil, nil, fmt.Errorf("input: attachment %q is a directory", clean)
+	if !info.Mode().IsRegular() {
+		return "", nil, nil, nonRegularAttachmentError(clean, info)
 	}
-	head := make([]byte, attachmentPreviewBytes)
-	file, err := os.Open(clean)
+	file, err := os.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	defer file.Close()
-	n, _ := file.Read(head)
-	return clean, info, head[:n], nil
+	opened, err := file.Stat()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if !opened.Mode().IsRegular() {
+		return "", nil, nil, nonRegularAttachmentError(clean, opened)
+	}
+	head := make([]byte, attachmentPreviewBytes)
+	n, readErr := io.ReadFull(file, head)
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		return "", nil, nil, readErr
+	}
+	return clean, opened, head[:n], nil
+}
+
+func nonRegularAttachmentError(path string, info os.FileInfo) error {
+	kind := "is not a regular file"
+	switch {
+	case info.IsDir():
+		kind = "is a directory"
+	case info.Mode()&os.ModeNamedPipe != 0:
+		kind = "is a named pipe"
+	case info.Mode()&os.ModeSocket != 0:
+		kind = "is a socket"
+	case info.Mode()&os.ModeDevice != 0:
+		kind = "is a device"
+	}
+	return fmt.Errorf("input: attachment %q %s", path, kind)
+}
+
+// sanitizeAttachmentName makes a display name safe for a single rendered row:
+// ANSI escapes are stripped, control characters (newline, tab, ESC) become a
+// single space, runs of whitespace collapse, and the result is truncated. This
+// keeps View line count, Height and Cursor offsets in agreement.
+func sanitizeAttachmentName(name string) string {
+	name = xansi.Strip(name)
+	var b strings.Builder
+	space := false
+	for _, r := range name {
+		switch {
+		case unicode.IsControl(r) || unicode.IsSpace(r):
+			if !space {
+				b.WriteByte(' ')
+				space = true
+			}
+		default:
+			b.WriteRune(r)
+			space = false
+		}
+	}
+	clean := strings.TrimSpace(b.String())
+	runes := []rune(clean)
+	if len(runes) > attachmentNameRunes {
+		clean = strings.TrimSpace(string(runes[:attachmentNameRunes])) + "…"
+	}
+	if clean == "" {
+		return "file"
+	}
+	return clean
 }
 
 func attachmentMIME(path string, head []byte) string {

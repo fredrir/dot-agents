@@ -32,6 +32,9 @@ type Options struct {
 	Approvals  Approvals
 	Observer   func(Event)
 	Logger     *slog.Logger
+	// ApprovalTimeout bounds how long a tool call waits for a decision. Zero
+	// uses defaultApprovalTimeout (ten minutes).
+	ApprovalTimeout time.Duration
 	// ReadOnlyWorkers bounds how many read-only tool calls from one reply run at
 	// the same time. Zero uses the default and one keeps the sequential path;
 	// calls that can mutate or delegate always run one at a time.
@@ -52,26 +55,30 @@ type Agent struct {
 	receipts        chan []byte
 	readOnlyWorkers int
 
-	mu            sync.Mutex
-	messages      []llm.Message
-	queue         []llm.Message
-	model         llm.Model
-	thinking      string
-	mode          Mode
-	approvals     Approvals
-	pending       map[string]*pendingApproval
-	pendingOrder  []string
-	always        map[alwaysKey]bool
-	checkpoints   []checkpoint
-	snapshotCount int
-	snapshotBytes int
-	usage         llm.Usage
-	running       bool
-	cancel        context.CancelFunc
-	typed         chan struct{}
-	kick          chan struct{}
-	fatal         error
-	stop          context.CancelFunc
+	mu              sync.Mutex
+	messages        []llm.Message
+	queue           []llm.Message
+	model           llm.Model
+	thinking        string
+	mode            Mode
+	approvals       Approvals
+	approvalTimeout time.Duration
+	pending         map[string]*pendingApproval
+	pendingOrder    []string
+	grants          []Grant
+	denials         int
+	denialsTurn     int
+	paused          bool
+	checkpoints     []checkpoint
+	snapshotCount   int
+	snapshotBytes   int
+	usage           llm.Usage
+	running         bool
+	cancel          context.CancelFunc
+	typed           chan struct{}
+	kick            chan struct{}
+	fatal           error
+	stop            context.CancelFunc
 }
 
 func New(ctx context.Context, opts Options) (*Agent, error) {
@@ -107,8 +114,9 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		receipts: make(chan []byte, 1), readOnlyWorkers: workers,
 		messages: history, model: model, thinking: normalizeThinking(opts.Thinking),
 		mode: normalizeMode(opts.Mode), approvals: opts.Approvals,
-		pending: map[string]*pendingApproval{}, always: map[alwaysKey]bool{},
-		typed: make(chan struct{}), kick: make(chan struct{}, 1),
+		approvalTimeout: normalizeApprovalTimeout(opts.ApprovalTimeout),
+		pending:         map[string]*pendingApproval{},
+		typed:           make(chan struct{}), kick: make(chan struct{}, 1),
 	}
 	a.usage = lastUsage(history)
 	return a, nil
@@ -289,6 +297,13 @@ func normalizeThinking(level string) string {
 		return level
 	}
 	return thinkingOff
+}
+
+func normalizeApprovalTimeout(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return defaultApprovalTimeout
+	}
+	return timeout
 }
 
 func lastModel(messages []llm.Message) string {

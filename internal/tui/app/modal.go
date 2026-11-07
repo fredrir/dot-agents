@@ -1,13 +1,14 @@
 package app
 
 import (
+	"fmt"
 	"strings"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/ui"
 )
@@ -15,6 +16,7 @@ import (
 const (
 	modalCenterWidth = 72
 	modalBottomMax   = 14
+	modalWheelLines  = 3
 )
 
 // modal returns the focused dialog, or nil.
@@ -75,6 +77,59 @@ type modalLayout struct {
 	footer  string
 }
 
+// modalScroller is the optional interface for dialogs with content larger than
+// their box. The shell forwards wheel and pgup/pgdn to it after the dialog
+// declines them, and never to the transcript behind the dialog.
+type modalScroller interface {
+	Scroll(delta int)
+}
+
+// layoutContent renders a dialog at up to maxHeight rows. When Render returns
+// more lines than fit, the last content row is reserved for a dim overflow cue
+// and the dialog is rendered one row shorter, so no real content hides behind
+// the cue. Modals that window their own content and never return more lines
+// than Env.Height keep their own affordance (help, permissions and rewind do).
+func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight int) ([]string, int, overlay.Env) {
+	maxHeight = max(maxHeight, 1)
+	env.Height = maxHeight
+	raw := modal.Render(env)
+	if len(raw) <= maxHeight {
+		height := max(len(raw), 1)
+		env.Height = height
+		lines := clampLines(modal.Render(env), height)
+		return lines, max(len(lines), 1), env
+	}
+	height := maxHeight
+	renderHeight := height
+	if height > 1 {
+		renderHeight = height - 1
+	}
+	env.Height = renderHeight
+	lines := clampLines(modal.Render(env), renderHeight)
+	_, scrollable := modal.(modalScroller)
+	cue := m.overflowCue(len(raw), renderHeight, scrollable)
+	if height <= 1 {
+		lines = []string{cue}
+	} else {
+		lines = append(lines, cue)
+	}
+	env.Height = height
+	return lines, height, env
+}
+
+// overflowCue is the dim row that tells the user content continues past the
+// box. It never replaces the dialog's own footer hints. Dialogs that implement
+// Scroll advertise pgup/pgdn; the rest only suggest resizing the terminal so
+// the cue never promises a key that does nothing.
+func (m *Model) overflowCue(total, visible int, scrollable bool) string {
+	hidden := max(total-visible, 1)
+	hint := "resize"
+	if scrollable {
+		hint = "pgup/pgdn"
+	}
+	return m.theme.Faint.Render(fmt.Sprintf("… %d more · %s", hidden, hint))
+}
+
 // layoutModal computes the box and content area, then renders the content at
 // the exact size the box can hold.
 func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
@@ -84,18 +139,15 @@ func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 	}
 	var box ui.Rect
 	var lines []string
+	var height int
 	switch modal.Kind() {
 	case overlay.Center:
 		body := area.Body
 		width := min(max(body.Dx(), 1), modalCenterWidth)
 		contentWidth := max(width-4, 1)
 		maxContent := max(body.Dy()-2, 1)
-		env.Width, env.Height = contentWidth, maxContent
-		lines = clampLines(modal.Render(env), maxContent)
-		height := max(min(len(lines), maxContent), 1)
-		env.Height = height
-		lines = clampLines(modal.Render(env), height)
-		height = max(len(lines), 1)
+		env.Width = contentWidth
+		lines, height, env = m.layoutContent(modal, env, maxContent)
 		boxHeight := min(height+2, max(body.Dy(), 1))
 		x := body.Min.X + max((body.Dx()-width)/2, 0)
 		y := body.Min.Y + max((body.Dy()-boxHeight)/2, 0)
@@ -109,20 +161,15 @@ func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
 		}
 		available := min(max(anchor-area.Column.Min.Y, 1), modalBottomMax)
 		maxContent := max(available-2, 1)
-		env.Width, env.Height = contentWidth, maxContent
-		lines = clampLines(modal.Render(env), maxContent)
-		height := max(min(len(lines), maxContent), 1)
-		env.Height = height
-		lines = clampLines(modal.Render(env), height)
-		height = max(len(lines), 1)
+		env.Width = contentWidth
+		lines, height, env = m.layoutContent(modal, env, maxContent)
 		boxHeight := min(height+2, max(anchor-area.Column.Min.Y, 1))
 		box = ui.Area(area.Column.Min.X, max(anchor-boxHeight, area.Column.Min.Y), width, boxHeight)
 	case overlay.Full:
 		box = area.Body
 		env.Width = max(box.Dx()-4, 1)
-		env.Height = max(box.Dy()-2, 1)
 		env.Compact = m.display.Compact
-		lines = clampLines(modal.Render(env), env.Height)
+		lines, _, env = m.layoutContent(modal, env, max(box.Dy()-2, 1))
 		return modalLayout{box: box, content: modalContent(box), env: env, lines: lines, footer: modal.Footer(env)}
 	}
 	return modalLayout{
@@ -232,29 +279,58 @@ func (m *Model) routeModal(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// handleModal runs a modal handler and its event. Paste and printable keys
-// that the dialog declines are swallowed, because they must never reach the
-// composer behind it.
+// handleModal runs a modal handler. A focused dialog owns keys, paste, wheel
+// and clicks. When it declines, only the explicit global allowlist below may
+// run; nothing reaches input.Update or app.escape, because the composer and a
+// running turn sit behind the dialog. Paste and mouse input are always
+// swallowed so a declined event can never scroll or click the transcript.
 func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 	event, cmd, handled := modal.Handle(msg)
-	if !handled {
-		switch msg := msg.(type) {
-		case tea.PasteMsg:
-			return cmd, true
-		case tea.KeyPressMsg:
-			printable := msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && unicode.IsPrint(msg.Code)
-			if msg.Text != "" || printable || msg.Code == tea.KeyEnter || msg.Code == tea.KeyTab {
-				return cmd, true
+	if handled {
+		if event.Kind != "" {
+			if next := m.onOverlayEvent(event); next != nil {
+				return tea.Batch(cmd, next), true
 			}
 		}
-		return cmd, false
+		return cmd, true
 	}
-	if event.Kind != "" {
-		if next := m.onOverlayEvent(event); next != nil {
-			return tea.Batch(cmd, next), true
+	switch msg := msg.(type) {
+	case tea.PasteMsg, tea.MouseClickMsg:
+		return cmd, true
+	case tea.MouseWheelMsg:
+		if scroller, ok := modal.(modalScroller); ok {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				scroller.Scroll(-modalWheelLines)
+			case tea.MouseWheelDown:
+				scroller.Scroll(modalWheelLines)
+			}
 		}
+		return cmd, true
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "pgup", "pgdown":
+			if scroller, ok := modal.(modalScroller); ok {
+				delta := max(m.modalContent.Dy()-1, 1)
+				if msg.String() == "pgup" {
+					delta = -delta
+				}
+				scroller.Scroll(delta)
+			}
+			return cmd, true
+		}
+		// Global allowlist: quit only. It saves drafts and closes the app, but
+		// never edits the composer. Every other declined key, including esc and
+		// ctrl+c, stays swallowed; a dialog that wants to close handles it
+		// itself (or returns its own Close event).
+		if action, ok := m.keys.Action(msg.String()); ok && action == keymap.Quit {
+			if next, handled := m.onAction(action); handled && next != nil {
+				return tea.Batch(cmd, next), true
+			}
+		}
+		return cmd, true
 	}
-	return cmd, true
+	return cmd, false
 }
 
 // onOverlayEvent is the single dispatch point for dialog events. Feature

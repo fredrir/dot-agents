@@ -41,7 +41,7 @@ func open(t *testing.T) *session.Session {
 
 func TestSetModeUpdatesRootAndTeam(t *testing.T) {
 	s := open(t)
-	require.Equal(t, agent.ModeNormal, s.Agent.Mode())
+	require.Equal(t, agent.ModeSmart, s.Agent.Mode())
 	require.Equal(t, "normal", s.Mode())
 
 	require.NoError(t, s.SetMode("plan"))

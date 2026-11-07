@@ -2,6 +2,7 @@ package export
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	xansi "github.com/charmbracelet/x/ansi"
 )
@@ -11,6 +12,12 @@ import (
 // written by the Markdown or HTML exporters can therefore contain a live
 // OSC/CSI/ESC sequence.
 func clean(s string) string {
+	if plainText(s) {
+		// Nothing to strip: return the caller's string without copying. This
+		// is the common path for tool output and is what keeps a large text
+		// export allocation-light.
+		return s
+	}
 	s = xansi.Strip(s)
 	var b strings.Builder
 	b.Grow(len(s))
@@ -35,6 +42,28 @@ func clean(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// plainText reports whether s is valid UTF-8 without escape sequences, C0/C1
+// controls or DEL, i.e. clean would return it unchanged. Newlines and tabs are
+// allowed.
+func plainText(s string) bool {
+	nonASCII := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		switch {
+		case b == '\n' || b == '\t':
+		case b < 0x20 || b == 0x7f:
+			return false
+		case b >= 0x80:
+			// C1 controls are encoded as C2 80..9F in UTF-8.
+			if b == 0xC2 && i+1 < len(s) && s[i+1] >= 0x80 && s[i+1] <= 0x9F {
+				return false
+			}
+			nonASCII = true
+		}
+	}
+	return !nonASCII || utf8.ValidString(s)
 }
 
 // skipEscape consumes the body of an escape sequence starting at i and returns

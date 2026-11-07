@@ -58,7 +58,7 @@ func (t bash) Run(ctx context.Context, raw json.RawMessage) Result {
 	output := &capture{}
 	cmd := exec.Command("/bin/bash", "-c", args.Command)
 	cmd.Dir = t.ws.Cwd
-	cmd.Env = append(cmd.Environ(), "NO_COLOR=1")
+	cmd.Env = toolEnvironment()
 	cmd.Stdout, cmd.Stderr = output, output
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = pipeGrace
@@ -87,6 +87,23 @@ func (t bash) Run(ctx context.Context, raw json.RawMessage) Result {
 }
 
 type interruption struct{ text, summary string }
+
+// toolEnvironment keeps the user's normal shell environment but removes every
+// DOT_AGENTS_* entry. Those variables carry the kernel socket, member identity,
+// lease epoch and root token; a tool subprocess must not be able to attach as
+// root or impersonate another agent.
+func toolEnvironment() []string {
+	environ := os.Environ()
+	env := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "DOT_AGENTS_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, "NO_COLOR=1")
+}
 
 func (t bash) result(output *capture, code int, stop interruption) Result {
 	var parts []string

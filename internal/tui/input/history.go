@@ -20,7 +20,7 @@ func (m *Model) SetHistory(items []string) {
 		}
 		m.history = append(m.history, item)
 	}
-	m.recall, m.draft = -1, ""
+	m.resetBrowsing()
 }
 
 // SearchHistory returns matching entries newest first. Matching is a
@@ -55,7 +55,7 @@ func (m *Model) RecallHistory(index int) bool {
 		return false
 	}
 	before := m.snapshot()
-	if m.recall == -1 {
+	if !m.historyBrowsing() {
 		m.draft = m.area.Value()
 	}
 	m.recall = len(m.history) - 1 - index
@@ -64,4 +64,25 @@ func (m *Model) RecallHistory(index int) bool {
 	m.recordEdit(before, kindRecall)
 	m.comp = completionState{}
 	return true
+}
+
+// historyBrowsing reports whether a history entry is displayed. A saved draft
+// is meaningful only in this state; recall is deliberately not cleared by
+// typing so edits to a recalled entry keep it.
+func (m *Model) historyBrowsing() bool { return m.recall >= 0 }
+
+// resetBrowsing leaves history navigation and forgets the saved pre-history
+// draft. Callers use it when the composer is replaced or submitted.
+func (m *Model) resetBrowsing() {
+	m.recall, m.draft = -1, ""
+}
+
+// keepBrowsing clears recall state only when the composer is not browsing
+// history. Edits made to a recalled entry keep the saved draft (and the
+// history position) so Down can still restore the draft instead of losing it.
+func (m *Model) keepBrowsing() {
+	if m.historyBrowsing() {
+		return
+	}
+	m.recall, m.draft = -1, ""
 }

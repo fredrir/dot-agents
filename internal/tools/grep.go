@@ -108,6 +108,7 @@ func ripgrep(ctx context.Context, rg, dir, target string, args grepArgs) ([]stri
 
 	cmd := exec.CommandContext(ctx, rg, flags...)
 	cmd.Dir = dir
+	cmd.Env = toolEnvironment()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

@@ -41,15 +41,52 @@ func ReconcileMode(ui Mode, running agent.Mode) agent.Mode {
 }
 
 func b3ModeHook(m *Model, mode Mode) tea.Cmd {
-	if m.session != nil && m.session.Agent != nil {
-		m.session.Agent.SetMode(b3AgentMode(mode))
-		m.reconcilePermissions()
-	}
+	m.applySessionMode(mode)
 	if mode == ModePlan {
 		m.recordTimeline("mode", domainRoot,
-			"mutations and delegation are blocked; read-only tools still run", "plan")
+			"mutations and delegation are blocked; read-only tools still run; a tool already running is not stopped", "plan")
 	}
 	return nil
+}
+
+// applySessionMode propagates the visible mode through the session so the
+// kernel can broadcast it to live native children. A borrowed test session
+// without a kernel falls back to the root agent only.
+func (m *Model) applySessionMode(mode Mode) {
+	if m.session == nil || m.session.Agent == nil {
+		return
+	}
+	agentMode := b3AgentMode(mode)
+	if m.session.Member != nil {
+		if err := m.session.SetMode(string(agentMode)); err == nil {
+			m.reconcilePermissions()
+			return
+		}
+	}
+	m.session.Agent.SetMode(agentMode)
+	m.reconcilePermissions()
+}
+
+// sessionMode reports the session's mode, preferring the kernel so a
+// reconnected or resumed team starts in the mode its children already have.
+func (m *Model) sessionMode() (Mode, bool) {
+	if m.session == nil || m.session.Agent == nil {
+		return ModeNormal, false
+	}
+	value := string(m.session.Agent.Mode())
+	if m.session.Member != nil {
+		value = m.session.Mode()
+	}
+	switch Mode(value) {
+	case ModeNormal:
+		return ModeNormal, true
+	case ModePlan:
+		return ModePlan, true
+	case ModeAuto:
+		return ModeAuto, true
+	default:
+		return ModeNormal, false
+	}
 }
 
 // b3EventHook is the single feature event observer. It reconciles the mode,
@@ -63,8 +100,11 @@ func b3EventHook(m *Model, event agent.Event) tea.Cmd {
 		cmds = append(cmds, b3PermissionRequested(m, event.Approval))
 	case agent.EventApprovalResolved:
 		cmds = append(cmds, b3PermissionResolved(m, event.Approval, event.Decision, event.Cancelled))
+	default:
+		// Only approval events need shell-side work; the rest are recorded by
+		// the event observer or rendered by the feed.
 	}
-	cmds = append(cmds, b3TimelineEvent(m, event))
+	b3TimelineEvent(m, event)
 	cmds = append(cmds, b3PlanBlocked(m, event))
 	return tea.Batch(cmds...)
 }
@@ -77,10 +117,10 @@ func b3ReconcileAgentMode(m *Model) {
 		return
 	}
 	want := b3AgentMode(m.Mode())
-	if m.session.Agent.Mode() == want {
+	if current, ok := m.sessionMode(); ok && b3AgentMode(current) == want {
 		return
 	}
-	m.session.Agent.SetMode(want)
+	m.applySessionMode(m.Mode())
 }
 
 // b3PlanBlocked adds a throttled toast when plan mode produces a synthetic tool

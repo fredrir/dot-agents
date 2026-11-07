@@ -2,11 +2,20 @@
 
 The Go kernel (`cmd/dot-agents`, `internal/`) owns all state, processes and concurrency; SQLite at `~/.pi/agent/dot-agents/state.db`. The root pi session's bridge spawns it and it exits with that session.
 
+## Kernel security
+
+| Item | Flow |
+| --- | --- |
+| Root token | bridge generates it, passes `DOT_AGENTS_ROOT_TOKEN` to the kernel, and sends it in the `X-Dot-Agents-Root-Token` header on the one root `Attach` |
+| Root attach | rejected when the token is missing/wrong or after a root is already attached; attach-supplied settings, bridge and launcher are ignored |
+| Member calls | authenticated by agent lease; messages, interrupts and transcripts are limited to the caller's own subtree/session |
+| Tool shell | subprocesses inherit the normal environment without any `DOT_AGENTS_*` variable |
+
 ## Standalone
 
 `dot-agents` opens the TUI with a native Go agent loop; `-c` continues the latest conversation here, `--resume <id>` a specific one. Subagents run as `dot-agents agent` processes under the in-process kernel.
 
-Settings live in `~/.config/dot-agents/settings.json` (or `$XDG_CONFIG_HOME`, `DOT_AGENTS_CONFIG`, `--config`):
+Settings live in `~/.config/dot-agents/init.lua` (Lua 5.5) or `settings.json` (or `$XDG_CONFIG_HOME`, `DOT_AGENTS_CONFIG`, `--config`). `init.lua` takes precedence when it exists; `dot-agents config init` writes a commented example and `dot-agents config check` validates it. See [docs/lua-config.md](docs/lua-config.md) for the Lua schema, sandbox and display/key precedence. JSON remains supported:
 
 ```json
 {

@@ -1,19 +1,14 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/fredrir/dot-agents/internal/configsource"
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/markdown"
 	"github.com/fredrir/dot-agents/internal/tui/prefs"
 	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
-
-// prefsFile is the display settings file inside Deps.Layout.Home.
-const prefsFile = "display.json"
 
 // prefsSavedMsg reports the outcome of an asynchronous preferences write.
 type prefsSavedMsg struct {
@@ -23,14 +18,7 @@ type prefsSavedMsg struct {
 // prefsPath is where display preferences are persisted. It lives beside the
 // app state so settings travel with the rest of the dot-agents data.
 func (m *Model) prefsPath() string {
-	if m.deps.Layout.Home != "" {
-		return filepath.Join(m.deps.Layout.Home, prefsFile)
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "dot-agents", prefsFile)
+	return configsource.DisplayPath(m.deps.Layout)
 }
 
 // prefs returns the current display preferences.

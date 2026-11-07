@@ -16,11 +16,18 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 	switch event.Kind {
 	case agent.EventRunStarted:
 		m.running, m.since, m.activity = true, time.Now(), "working"
+		cStateFor(m).turnErr = ""
 		m.recordTimeline("turn", domainRoot, "", "started")
 	case agent.EventMessage:
 		m.feed.Commit(event.Message)
 		if event.Message.Role == llm.RoleUser && event.Message.Origin == llm.OriginTyped {
-			m.dequeue(event.Message.Text())
+			text := typedText(event.Message)
+			if text == "" || (!m.dequeue(text) && attachmentTextPart(text)) {
+				m.dequeueAttachment()
+			}
+		}
+		if event.Message.Role == llm.RoleAssistant && event.Message.StopReason == llm.StopError {
+			cStateFor(m).turnErr = firstNonEmpty(event.Message.Error, "the model reported an error")
 		}
 	case agent.EventTextDelta:
 		m.activity = "writing"
@@ -40,12 +47,17 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 	case agent.EventSettled:
 		m.running = false
 		m.feed.Settle()
-		status := "done"
-		if event.Aborted {
+		status, kind, detail := "done", "turn", ""
+		state := cStateFor(m)
+		switch {
+		case event.Aborted:
 			status = "interrupted"
+		case state.turnErr != "":
+			status, kind, detail = "failed", "failed", state.turnErr
 		}
-		m.recordTimeline("turn", domainRoot, "", status)
-		if cmd := m.notifyEvent(Notification{Kind: "turn", Title: "turn " + status}); cmd != nil {
+		state.turnErr = ""
+		m.recordTimeline("turn", domainRoot, detail, status)
+		if cmd := m.notifyEvent(Notification{Kind: kind, Title: "turn " + status, Text: detail}); cmd != nil {
 			scheduled = append(scheduled, cmd)
 		}
 	case agent.EventRestored:
@@ -70,19 +82,35 @@ func (m *Model) SetHighlight(fn func(block transcript.Block, line int, text stri
 	m.highlight = fn
 }
 
-// dequeue drops a queued typed message once the agent commits it.
-func (m *Model) dequeue(text string) {
+// dequeue drops a queued typed message once the agent commits it and reports
+// whether the pending display was found.
+func (m *Model) dequeue(text string) bool {
 	for i, queued := range m.queued {
 		if queued == text {
 			m.queued = append(m.queued[:i], m.queued[i+1:]...)
-			return
+			return true
 		}
 	}
+	return false
 }
 
+// typedText is the user's own first text part. Attachment conversion appends
+// further text parts; queue and history bookkeeping must not treat file
+// contents as the submitted prompt.
 func typedText(message llm.Message) string {
 	if message.Role != llm.RoleUser || message.Origin != llm.OriginTyped {
 		return ""
 	}
-	return message.Text()
+	for _, part := range message.Parts {
+		if part.Kind == llm.PartText && strings.TrimSpace(part.Text) != "" {
+			return strings.TrimSpace(part.Text)
+		}
+	}
+	return ""
+}
+
+// attachmentTextPart reports whether the first text part is the conversion of
+// an attachment-only message rather than user typing.
+func attachmentTextPart(text string) bool {
+	return strings.HasPrefix(text, "Attached file: ") || strings.HasPrefix(text, "[binary file,")
 }

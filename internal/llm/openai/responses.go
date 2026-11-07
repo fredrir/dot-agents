@@ -170,9 +170,9 @@ func (s *responsesState) handle(event responses.ResponseStreamEventUnion) error 
 	case "response.completed", "response.incomplete":
 		s.complete(event.Response)
 	case "response.failed":
-		return errors.New(cmp.Or(event.Response.Error.Message, "response failed"))
+		return errors.New(errorText(cmp.Or(event.Response.Error.Message, "response failed")))
 	case "error":
-		return errors.New(cmp.Or(event.Message, event.Code, "stream error"))
+		return errors.New(errorText(cmp.Or(event.Message, event.Code, "stream error")))
 	}
 	return nil
 }

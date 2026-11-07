@@ -123,7 +123,7 @@ func TestB3PermissionModalAllowsModeSwitch(t *testing.T) {
 	_ = model.FeatureEvent(agent.Event{Kind: agent.EventApprovalRequested, Approval: &request})
 	require.Equal(t, 1, model.ModalDepth())
 
-	_ = b3Press(model, 'p', tea.ModCtrl)
-	require.Equal(t, app.ModePlan, model.Mode(), "ctrl+p still reaches the shell while a request is open")
+	_ = b3Press(model, 'p', tea.ModAlt)
+	require.Equal(t, app.ModePlan, model.Mode(), "alt+p still reaches the shell while a request is open")
 	require.Equal(t, 1, model.ModalDepth(), "the agent's resolved event closes the dialog in a live session")
 }

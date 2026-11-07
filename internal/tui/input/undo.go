@@ -37,6 +37,15 @@ type snapshot struct {
 
 func (s snapshot) size() int { return len(s.value) + 16 }
 
+// budgetSize is the amount an entry counts against maxUndoBytes. Oversized
+// snapshots are retained outside the budget (at most one of them).
+func (s snapshot) budgetSize() int {
+	if s.size() > maxUndoBytes {
+		return 0
+	}
+	return s.size()
+}
+
 func (m *Model) snapshot() snapshot {
 	return snapshot{value: m.area.Value(), row: m.area.Line(), col: m.area.Column()}
 }
@@ -53,6 +62,10 @@ func editKindFor(msg tea.Msg) editKind {
 	case "backspace", "ctrl+h", "delete", "ctrl+w", "alt+backspace", "ctrl+backspace",
 		"alt+delete", "alt+d", "ctrl+delete", "ctrl+u", "ctrl+k":
 		return kindDelete
+	case "alt+c", "alt+l", "alt+u", "ctrl+t":
+		// Word case changes and transposition replace text in place; they
+		// are discrete edits, not part of a typing run.
+		return kindExternal
 	}
 	// Plain printable input (shift is allowed; the others are commands).
 	if press.Text != "" && press.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper|tea.ModHyper|tea.ModMeta) == 0 {
@@ -79,17 +92,30 @@ func (m *Model) recordEdit(before snapshot, kind editKind) {
 }
 
 // pushUndo adds a step, dropping the oldest entries past the count/byte cap.
+//
+// A snapshot larger than the whole budget (a paste over 256 KiB is the
+// realistic case) is still kept as the newest step but does not count against
+// the byte budget, and older oversized steps are dropped. Without this, typing
+// after a huge paste would have no undo step (it would be skipped), so Undo
+// would jump straight back to the empty pre-paste value and the paste could
+// never be recovered.
 func (m *Model) pushUndo(s snapshot) {
-	size := s.size()
-	if size > maxUndoBytes {
-		// A single edit larger than the entire budget is not retained. Earlier
-		// steps stay available; a huge paste is the only realistic case.
-		return
+	size := s.budgetSize()
+	if s.size() > maxUndoBytes {
+		kept := m.undo[:0]
+		for _, old := range m.undo {
+			if old.size() > maxUndoBytes {
+				m.undoBytes -= old.budgetSize()
+				continue
+			}
+			kept = append(kept, old)
+		}
+		m.undo = kept
 	}
 	m.undo = append(m.undo, s)
 	m.undoBytes += size
 	for len(m.undo) > 1 && (len(m.undo) > maxUndoEntries || m.undoBytes > maxUndoBytes) {
-		m.undoBytes -= m.undo[0].size()
+		m.undoBytes -= m.undo[0].budgetSize()
 		m.undo = m.undo[1:]
 	}
 }
@@ -102,7 +128,7 @@ func (m *Model) Undo() bool {
 	last := len(m.undo) - 1
 	s := m.undo[last]
 	m.undo = m.undo[:last]
-	m.undoBytes -= s.size()
+	m.undoBytes -= s.budgetSize()
 	m.redo = append(m.redo, m.snapshot())
 	m.applySnapshot(s)
 	return true
@@ -131,7 +157,7 @@ func (m *Model) applySnapshot(s snapshot) {
 	m.syncPrompt()
 	m.setCursor(s.row, s.col)
 	m.area.ClearSelection()
-	m.recall, m.draft = -1, ""
+	m.keepBrowsing()
 	m.comp = completionState{}
 	m.lastKind = editNone
 }
@@ -142,9 +168,16 @@ func (m *Model) resetUndo() {
 	m.lastKind = editNone
 }
 
-// setCursor restores a logical (row, col) position. The textarea has no public
-// setter, so we briefly widen it to one visual row per logical line and use
-// its PositionAt-based selection API to reach the row, then set the column.
+// setCursor restores a logical (row, col) position. The textarea has no
+// public logical cursor setter, so the row is reached with its own CursorUp /
+// CursorDown movement and the column with SetCursorColumn.
+//
+// Earlier code briefly widened the textarea to 1<<20 cells and used
+// PositionAt-based selection to jump rows. That made textarea.wrap call
+// uniseg.StringWidth on a growing word for every rune of an unbroken line,
+// which is quadratic: undoing a 300 KiB single-line paste took minutes. The
+// movement loop is linear in visual rows and, crucially, is skipped entirely
+// when the target row is already current (the common same-line undo case).
 func (m *Model) setCursor(row, col int) {
 	lines := strings.Split(m.area.Value(), "\n")
 	if len(lines) == 0 {
@@ -153,15 +186,13 @@ func (m *Model) setCursor(row, col int) {
 	row = clamp(row, 0, len(lines)-1)
 	col = clamp(col, 0, utf8.RuneCountInString(lines[row]))
 
-	m.area.MoveToBegin()
-	maxWidth := m.area.MaxWidth
-	m.area.MaxWidth = 0
-	m.area.SetWidth(1 << 20)
-	m.area.BeginSelection(0, row)
-	m.area.EndSelection()
+	for m.area.Line() < row {
+		m.area.CursorDown()
+	}
+	for m.area.Line() > row {
+		m.area.CursorUp()
+	}
 	m.area.SetCursorColumn(col)
-	m.area.MaxWidth = maxWidth
-	m.SetWidth(m.width)
 	m.area.SetHeight(m.area.Height())
 }
 

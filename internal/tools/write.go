@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -26,7 +28,7 @@ func (write) Label(raw json.RawMessage) string {
 	return label(raw, func(args writeArgs) string { return args.Path })
 }
 
-func (t write) Run(_ context.Context, raw json.RawMessage) Result {
+func (t write) Run(ctx context.Context, raw json.RawMessage) Result {
 	args, err := decode[writeArgs](raw)
 	if err != nil {
 		return Failure("%v", err)
@@ -34,9 +36,18 @@ func (t write) Run(_ context.Context, raw json.RawMessage) Result {
 	if args.Path == "" {
 		return Failure("path required")
 	}
+	if err := ctx.Err(); err != nil {
+		return Failure("write cancelled: %v", err)
+	}
 	path := t.ws.resolve(args.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return pathFailure(err, "directory", filepath.Dir(args.Path))
+	}
+	// A missing path is a new file, but an existing path must be regular.
+	// Devices and FIFOs would otherwise be handed to atomicfile, which only
+	// reports a generic error after creating the temporary file.
+	if _, err := regularFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return pathFailure(err, "file", args.Path)
 	}
 	if err := atomicfile.WriteFile(path, []byte(args.Content)); err != nil {
 		return pathFailure(err, "file", args.Path)

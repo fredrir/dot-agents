@@ -106,6 +106,9 @@ func (m *Model) drawWelcome(scr ui.Screen, area ui.Rect) {
 // activityLine shows what is happening now. The footer stays stable.
 func (m *Model) activityLine(width int) string {
 	t := m.theme
+	if hint := m.completionHint(width); hint != "" {
+		return hint
+	}
 	frame := m.spinnerFrame()
 	left := ""
 	switch view, ok := m.childAgent(); {
@@ -159,6 +162,9 @@ func (m *Model) topRule(width int) string {
 	right := t.Muted.Render(string(m.Mode()))
 	if len(m.queued) > 0 {
 		right += t.Faint.Render(" · " + plural(len(m.queued), "message") + " queued")
+	}
+	if hint := m.completionFallback(width); hint != "" {
+		right = hint
 	}
 	return m.ruleLine(width, left, right)
 }
@@ -375,7 +381,7 @@ func (m *Model) contextWindow() int64 {
 // welcomeStatus describes the empty screen from catalog, session and roster.
 func (m *Model) welcomeStatus() welcome.Status {
 	status := welcome.Status{
-		Cwd: m.deps.Cwd, ConfigPath: m.configPath(), Agent: domainRoot,
+		Cwd: m.cwd(), ConfigPath: m.configPath(), Agent: domainRoot,
 		Version: m.version(), Session: m.teamID, Working: m.opening,
 	}
 	file := m.file()

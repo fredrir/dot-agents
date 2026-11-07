@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
+	"strings"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -19,7 +21,12 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const maxOpenConns = 8
+const (
+	maxOpenConns = 8
+	// databaseMode keeps the state database and its WAL sidecars readable only
+	// by the user. The database holds transcripts, prompts and tool output.
+	databaseMode = 0o600
+)
 
 type Store struct {
 	db *sql.DB
@@ -27,6 +34,10 @@ type Store struct {
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
+	created, err := prepareDatabase(path)
+	if err != nil {
+		return nil, err
+	}
 	query := url.Values{}
 	for _, pragma := range []string{"busy_timeout(10000)", "journal_mode(wal)", "foreign_keys(1)", "synchronous(normal)"} {
 		query.Add("_pragma", pragma)
@@ -40,7 +51,58 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := migrate(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	if err := secureDatabase(path, created); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	return &Store{db: db, q: storedb.New(db)}, nil
+}
+
+// prepareDatabase creates a missing database with 0600 from the start. An
+// existing database is tightened before SQLite opens it, so there is no window
+// in which WAL mode or migrations write with the old mode.
+func prepareDatabase(path string) (bool, error) {
+	if virtualPath(path) {
+		return false, nil
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, databaseMode)
+	switch {
+	case err == nil:
+		if err := file.Close(); err != nil {
+			return false, fmt.Errorf("create %s: %w", path, err)
+		}
+		return true, nil
+	case errors.Is(err, fs.ErrExist):
+		// Best effort: an unusual filesystem may reject chmod, but the
+		// database should still open read/write.
+		_ = os.Chmod(path, databaseMode)
+		return false, nil
+	default:
+		return false, fmt.Errorf("create %s: %w", path, err)
+	}
+}
+
+// secureDatabase tightens the database and any SQLite sidecars after
+// migrations. Sidecar chmod is best effort: SQLite may remove them at any
+// point. A failure on a newly created database is fatal because startup should
+// not silently leave a private file readable by other users.
+func secureDatabase(path string, created bool) error {
+	if virtualPath(path) {
+		return nil
+	}
+	var errs []error
+	if err := os.Chmod(path, databaseMode); err != nil && created {
+		errs = append(errs, fmt.Errorf("secure %s: %w", path, err))
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Chmod(path+suffix, databaseMode)
+	}
+	return errors.Join(errs...)
+}
+
+// virtualPath reports SQLite's in-memory and URI forms, which have no file to
+// create or chmod.
+func virtualPath(path string) bool {
+	return path == "" || strings.HasPrefix(path, ":") || strings.HasPrefix(path, "file:")
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

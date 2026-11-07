@@ -1,11 +1,8 @@
 package input
 
 import (
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,9 +10,6 @@ import (
 
 const (
 	completionLimit = 8
-	// completionScanLimit bounds how many directory entries are inspected for
-	// one completion request. Huge directories never block typing.
-	completionScanLimit = 512
 )
 
 // Completion is one file-path completion candidate.
@@ -39,8 +33,17 @@ type completionState struct {
 	appliedEnd int
 }
 
-// SetCwd sets the base directory used for relative path completion.
-func (m *Model) SetCwd(dir string) { m.cwd = dir }
+// SetCwd sets the base directory used for relative path completion and drops
+// cached listings, so setting the same directory again forces a fresh read.
+func (m *Model) SetCwd(dir string) {
+	if dir != m.cwd {
+		m.comp = completionState{}
+	}
+	m.cwd = dir
+	if m.compCache != nil {
+		m.compCache.clear()
+	}
+}
 
 // Cwd reports the completion base directory.
 func (m *Model) Cwd() string { return m.cwd }
@@ -56,7 +59,7 @@ func (m *Model) Completions() []Completion {
 	if !ok {
 		return nil
 	}
-	return matches
+	return copyCompletions(matches)
 }
 
 // CompletionOpen reports whether path completion is active. It opens while
@@ -196,6 +199,11 @@ func (m *Model) refreshCompletion() {
 
 // computeCompletion parses the token before the cursor. ok reports whether the
 // token is path-like, even when the directory has no matches or cannot be read.
+//
+// Nothing here touches the filesystem when the token and cwd are unchanged:
+// the last query is memoized, and directory listings are served from a
+// bounded TTL cache. Only a token that needs a new directory or an expired
+// entry reads from disk, and only symlinks matching the prefix are stat'ed.
 func (m *Model) computeCompletion() (start int, token string, matches []Completion, ok bool) {
 	runes := []rune(m.area.Value())
 	offset := clamp(m.cursorOffset(), 0, len(runes))
@@ -208,6 +216,18 @@ func (m *Model) computeCompletion() (start int, token string, matches []Completi
 		return 0, "", nil, false
 	}
 
+	cwd := m.workingDir()
+	cache := m.completionCache()
+	if cached, pathLike, hit := cache.memoize(cwd, token); hit {
+		return start, token, cached, pathLike
+	}
+	scanned, pathLike := m.scanCompletion(cwd, token)
+	cache.remember(cwd, token, scanned, pathLike)
+	return start, token, scanned, pathLike
+}
+
+// scanCompletion resolves the token's directory and ranks the matching entries.
+func (m *Model) scanCompletion(cwd, token string) ([]Completion, bool) {
 	raw := token
 	at := strings.HasPrefix(raw, "@")
 	if at {
@@ -218,18 +238,13 @@ func (m *Model) computeCompletion() (start int, token string, matches []Completi
 		dirPart, base = raw[:index+1], raw[index+1:]
 	}
 
-	cwd := m.cwd
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
 	scanDir := cwd
 	switch {
 	case dirPart == "":
-		scanDir = cwd
 	case strings.HasPrefix(dirPart, "~/"):
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return start, token, nil, true
+		home := m.homeDir()
+		if home == "" {
+			return nil, true
 		}
 		scanDir = filepath.Join(home, dirPart[2:])
 	case filepath.IsAbs(dirPart):
@@ -238,77 +253,109 @@ func (m *Model) computeCompletion() (start int, token string, matches []Completi
 		scanDir = filepath.Join(cwd, dirPart)
 	}
 
-	entries, err := readDirLimited(scanDir, completionScanLimit)
+	entries, err := m.completionCache().entries(filepath.Clean(scanDir))
 	if err != nil {
-		return start, token, nil, true
+		return nil, true
 	}
 	showHidden := strings.HasPrefix(base, ".")
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == ".git" || name == "node_modules" {
-			continue
-		}
+	ranked := make([]rankedCompletion, 0, completionLimit)
+	for index := range entries {
+		entry := &entries[index]
+		name := entry.name
 		if strings.HasPrefix(name, ".") && !showHidden {
 			continue
 		}
 		if !strings.HasPrefix(name, base) {
 			continue
 		}
-		isDir := entry.IsDir()
-		if !isDir && entry.Type()&os.ModeSymlink != 0 {
-			if info, statErr := os.Stat(filepath.Join(scanDir, name)); statErr == nil {
-				isDir = info.IsDir()
-			}
-		}
-		path := dirPart + name
-		display := name
-		if isDir {
+		isDir := entry.dir(scanDir)
+		ranked = insertCompletion(ranked, name, isDir)
+	}
+	if len(ranked) == 0 {
+		return nil, true
+	}
+	matches := make([]Completion, len(ranked))
+	for i, item := range ranked {
+		path := dirPart + strings.TrimSuffix(item.display, "/")
+		if item.isDir {
 			path += "/"
-			display += "/"
 		}
 		if at {
 			path = "@" + path
 		}
-		matches = append(matches, Completion{Path: path, Name: display, IsDir: isDir})
+		matches[i] = Completion{Path: path, Name: item.display, IsDir: item.isDir}
 	}
-
-	sort.SliceStable(matches, func(i, j int) bool {
-		li, lj := strings.ToLower(matches[i].Name), strings.ToLower(matches[j].Name)
-		if li != lj {
-			return li < lj
-		}
-		return matches[i].Name < matches[j].Name
-	})
-	if len(matches) > completionLimit {
-		matches = matches[:completionLimit]
-	}
-	return start, token, matches, true
+	return matches, true
 }
 
-// readDirLimited reads at most limit entries without materializing all of a
-// huge directory.
-func readDirLimited(dir string, limit int) ([]os.DirEntry, error) {
-	file, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
+// rankedCompletion carries the sort key of a candidate while the best eight
+// are collected, so no full listing is sorted and no path string is built per
+// entry.
+type rankedCompletion struct {
+	lower   string
+	display string
+	isDir   bool
+}
 
-	entries := make([]os.DirEntry, 0, min(limit, 128))
-	for len(entries) < limit {
-		batch, readErr := file.ReadDir(min(128, limit-len(entries)))
-		entries = append(entries, batch...)
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) || len(entries) > 0 {
-				break
-			}
-			return nil, readErr
-		}
-		if len(batch) == 0 {
+// insertCompletion keeps ranked ordered case-insensitively by display name and
+// bounded to completionLimit entries.
+func insertCompletion(ranked []rankedCompletion, name string, isDir bool) []rankedCompletion {
+	display := name
+	if isDir {
+		display += "/"
+	}
+	lower := strings.ToLower(display)
+	index := len(ranked)
+	for i := range ranked {
+		if lower < ranked[i].lower || (lower == ranked[i].lower && display < ranked[i].display) {
+			index = i
 			break
 		}
 	}
-	return entries, nil
+	if index >= completionLimit {
+		return ranked
+	}
+	if len(ranked) < completionLimit {
+		ranked = append(ranked, rankedCompletion{})
+	}
+	copy(ranked[index+1:], ranked[index:])
+	ranked[index] = rankedCompletion{lower: lower, display: display, isDir: isDir}
+	return ranked
+}
+
+// workingDir returns the completion base directory, resolving and caching the
+// process cwd for models that were not created by New.
+func (m *Model) workingDir() string {
+	if m.cwd == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return ""
+		}
+		m.cwd = cwd
+	}
+	return m.cwd
+}
+
+// homeDir resolves the home directory on first use and caches it. A failure is
+// not cached, so a later attempt can still succeed.
+func (m *Model) homeDir() string {
+	if !m.homeSet {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		m.home, m.homeSet = home, true
+	}
+	return m.home
+}
+
+// completionCache returns the model's directory cache, creating it for models
+// that were not built by New.
+func (m *Model) completionCache() *dirCache {
+	if m.compCache == nil {
+		m.compCache = newDirCache()
+	}
+	return m.compCache
 }
 
 func copyCompletions(items []Completion) []Completion {

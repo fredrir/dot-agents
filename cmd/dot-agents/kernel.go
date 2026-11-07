@@ -24,8 +24,34 @@ type kernelCmd struct {
 	Cwd  string `required:"" help:"Root working directory."`
 }
 
+func kernelStartConfig() (token string, settingsJSON []byte, bridgeEntry string, launcher kernel.Launcher, err error) {
+	token = os.Getenv(kernel.EnvRootToken)
+	if token == "" {
+		return "", nil, "", kernel.Launcher{}, fmt.Errorf("%s is required to start the kernel", kernel.EnvRootToken)
+	}
+	settingsJSON = []byte(os.Getenv(kernel.EnvSettingsJSON))
+	bridgeEntry = os.Getenv(kernel.EnvBridgeEntry)
+	if raw := os.Getenv(kernel.EnvLauncherJSON); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &launcher); err != nil {
+			return "", nil, "", kernel.Launcher{}, fmt.Errorf("parse %s: %w", kernel.EnvLauncherJSON, err)
+		}
+	}
+	// Children inherit the kernel's environment. Clear root-only configuration
+	// before any child process starts so a subagent cannot read the token.
+	for _, key := range []string{kernel.EnvRootToken, kernel.EnvSettingsJSON, kernel.EnvBridgeEntry, kernel.EnvLauncherJSON} {
+		if err := os.Unsetenv(key); err != nil {
+			return "", nil, "", kernel.Launcher{}, fmt.Errorf("clear %s: %w", key, err)
+		}
+	}
+	return token, settingsJSON, bridgeEntry, launcher, nil
+}
+
 func (c *kernelCmd) Run(e env) (err error) {
 	if err := paths.Ensure(e.layout.Home, e.layout.Logs()); err != nil {
+		return err
+	}
+	rootToken, settingsJSON, bridgeEntry, launcher, err := kernelStartConfig()
+	if err != nil {
 		return err
 	}
 	logFile, err := os.OpenFile(filepath.Join(e.layout.Logs(), "kernel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -44,6 +70,7 @@ func (c *kernelCmd) Run(e env) (err error) {
 	socket := e.layout.Socket(c.Team)
 	k := kernel.New(kernel.Options{
 		Team: c.Team, Cwd: c.Cwd, Socket: socket, Store: db, Layout: e.layout, Logger: logger,
+		RootToken: rootToken, SettingsJSON: settingsJSON, BridgeEntry: bridgeEntry, Launcher: launcher,
 		NewRuntime: func(l kernel.Launcher) runtime.Runtime {
 			return pirpc.Runtime{Launcher: pirpc.Launcher{Command: l.Command, Args: l.Args}}
 		},

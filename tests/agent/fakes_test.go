@@ -227,7 +227,7 @@ func launch(t *testing.T, root bool, kernelTools []agent.KernelTool, history []l
 	a, err := agent.New(context.Background(), agent.Options{
 		Host: r.host, Models: catalog{r.provider}, Session: "session", Cwd: t.TempDir(), Root: root,
 		Attachment: agent.Attachment{Name: "lead", Identity: "You are the root agent.", Tools: kernelTools},
-		Tools:      []tools.Tool{echo{}}, Thinking: "high", Observer: r.events.observe,
+		Tools:      []tools.Tool{echo{}}, Thinking: "high", Observer: r.events.observe, Mode: agent.ModeAuto,
 	})
 	require.NoError(t, err)
 	r.agent = a

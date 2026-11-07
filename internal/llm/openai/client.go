@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/tidwall/gjson"
 
 	"github.com/fredrir/dot-agents/internal/llm"
+	"github.com/fredrir/dot-agents/internal/textsafe"
 )
 
 type Compat struct {
@@ -31,7 +33,15 @@ type Config struct {
 	Compat  Compat
 }
 
-const maxRetries = 3
+const (
+	maxRetries = 3
+	// maxErrorBodyBytes bounds how much of a provider's error response is read.
+	// The body is untrusted and can be arbitrarily large.
+	maxErrorBodyBytes = 4 << 20
+	// maxErrorTextBytes bounds the error message carried in an llm.Message and
+	// shown in the TUI, so a provider cannot fill the transcript or the state DB.
+	maxErrorTextBytes = 8 << 10
+)
 
 var (
 	errTruncated = errors.New("stream ended early")
@@ -99,12 +109,17 @@ func drain[T any](b *llm.Builder, stream *ssestream.Stream[T], handle func(T) er
 	if streamErr, ok := errors.AsType[*ssestream.StreamError](stream.Err()); ok {
 		return errors.New(failure(streamErr.Event.Data))
 	}
-	return stream.Err()
+	err := stream.Err()
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	// The SDK can include untrusted response text in transport errors.
+	return errors.New(errorText(err.Error()))
 }
 
 func httpFailure(res *http.Response) error {
 	status := strings.TrimSpace(fmt.Sprintf("%d %s", res.StatusCode, http.StatusText(res.StatusCode)))
-	data, _ := io.ReadAll(res.Body)
+	data, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBodyBytes))
 	if message := failure(data); message != "" {
 		return fmt.Errorf("%s: %s", status, message)
 	}
@@ -114,10 +129,28 @@ func httpFailure(res *http.Response) error {
 func failure(data []byte) string {
 	for _, path := range []string{"error.message", "error", "message", "detail"} {
 		if value := gjson.GetBytes(data, path); value.Type == gjson.String && value.Str != "" {
-			return value.Str
+			return errorText(value.Str)
 		}
 	}
-	return strings.TrimSpace(string(data))
+	return errorText(strings.TrimSpace(string(data)))
+}
+
+// errorText clips untrusted provider text to maxErrorTextBytes before it is
+// cleaned, then strips terminal escapes, collapses whitespace and clips again
+// so sanitizing cannot grow the message past the bound.
+func errorText(s string) string {
+	if len(s) > maxErrorTextBytes {
+		s = s[:maxErrorTextBytes]
+	}
+	s = textsafe.OneLine(s)
+	if len(s) <= maxErrorTextBytes {
+		return s
+	}
+	cut := maxErrorTextBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func usage(input, cached, written, output int64) *llm.Usage {

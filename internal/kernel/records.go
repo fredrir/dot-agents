@@ -200,20 +200,36 @@ func (k *Kernel) SendUserMessage(ctx context.Context, caller Caller, address, te
 	if err := k.checkLease(ctx, caller); err != nil {
 		return err
 	}
+	callerRow, err := k.agent(ctx, caller.AgentID)
+	if err != nil {
+		return err
+	}
 	target, err := k.agentByAddress(ctx, address)
 	if err != nil {
 		return err
 	}
-	return k.enqueue(ctx, target.ID, "", kindUser, []string{text})
+	// The root may message anyone. A child may steer only its own descendants;
+	// in particular it must never inject a user-role message into the root.
+	if callerRow.ID != k.rootID && (target.ID == callerRow.ID || !domain.IsAncestorPath(callerRow.Path, target.Path)) {
+		return domain.Errorf(domain.CodeUnauthorized, "agent %q is not in your subtree", address)
+	}
+	return k.enqueue(ctx, target.ID, callerRow.ID, kindUser, []string{text})
 }
 
 func (k *Kernel) Interrupt(ctx context.Context, caller Caller, address string) error {
 	if err := k.checkLease(ctx, caller); err != nil {
 		return err
 	}
+	callerRow, err := k.agent(ctx, caller.AgentID)
+	if err != nil {
+		return err
+	}
 	target, err := k.agentByAddress(ctx, address)
 	if err != nil {
 		return err
+	}
+	if !domain.IsAncestorPath(callerRow.Path, target.Path) {
+		return domain.Errorf(domain.CodeUnauthorized, "agent %q was not created under you", address)
 	}
 	k.abort(ctx, target.ID)
 	return nil

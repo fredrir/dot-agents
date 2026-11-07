@@ -46,7 +46,10 @@ type Model struct {
 	promptState *promptState
 	width       int
 	history     []string
-	recall      int
+	// recall is the index into history currently displayed, or -1 when the
+	// composer holds the draft. Typing no longer resets it, so recall >= 0 is
+	// also the "browsing history" state that lets Down restore draft.
+	recall int
 	// draft holds the composer contents saved while browsing history.
 	draft string
 
@@ -58,8 +61,11 @@ type Model struct {
 	lastEdit  time.Time
 
 	// Completion.
-	comp completionState
-	cwd  string
+	comp      completionState
+	cwd       string
+	compCache *dirCache
+	home      string
+	homeSet   bool
 
 	// Attachments.
 	attachments []Attachment
@@ -95,7 +101,7 @@ func New(t *theme.Theme) Model {
 	area.KeyMap.LinePrevious = key.NewBinding(key.WithKeys("up"))
 	area.KeyMap.LineNext = key.NewBinding(key.WithKeys("down"))
 	state := &promptState{}
-	m := Model{area: area, promptState: state, recall: -1, width: 40}
+	m := Model{area: area, promptState: state, recall: -1, width: 40, compCache: newDirCache()}
 	m.cwd, _ = os.Getwd()
 	m.SetTheme(t)
 	m.area.Focus()
@@ -135,9 +141,17 @@ func (m *Model) SetTheme(t *theme.Theme) {
 }
 
 // SetWidth sets the total composer width, including the prompt gutter.
+// Setting the same width again is a no-op: the textarea reflows its whole
+// buffer on every SetWidth call, which is expensive for large multiline
+// drafts.
 func (m *Model) SetWidth(width int) {
-	m.width = max(width, 1)
-	m.area.SetWidth(max(m.width, promptWidth+1))
+	next := max(width, 1)
+	areaWidth := max(next, promptWidth+1)
+	if next == m.width && m.area.Width() == areaWidth {
+		return
+	}
+	m.width = next
+	m.area.SetWidth(areaWidth)
 }
 
 // Width reports the configured composer width.
@@ -160,17 +174,17 @@ func (m *Model) SetValue(text string) {
 	m.setAreaValue(text)
 	m.area.MoveToEnd()
 	m.resetUndo()
-	m.recall = -1
-	m.draft = ""
+	m.resetBrowsing()
 	m.comp = completionState{}
 }
 
 // Reset clears the composer. It deliberately leaves any draft file on disk:
 // only ClearDraft removes persisted drafts.
 func (m *Model) Reset() {
+	m.DiscardEditor()
 	m.area.Reset()
-	m.syncPrompt()
-	m.recall, m.draft = -1, ""
+	m.syncPromptValue("")
+	m.resetBrowsing()
 	m.attachments = nil
 	m.editing, m.editBackup = false, ""
 	m.resetUndo()
@@ -185,7 +199,7 @@ func (m *Model) Remember(text string) {
 		return
 	}
 	m.history = append(m.history, text)
-	m.recall, m.draft = -1, ""
+	m.resetBrowsing()
 }
 
 // Update handles keys and paste. Enter is never inserted by the composer: the
@@ -199,22 +213,76 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if cmd, handled := m.key(msg); handled {
 			return cmd
 		}
+		return m.updateKey(msg)
 	}
-
-	before := m.snapshot()
-	beforeValue := m.area.Value()
+	// Non-key messages cannot change the text; forward them without copying
+	// the (potentially megabyte-sized) value for an undo snapshot.
 	var cmd tea.Cmd
 	m.area, cmd = m.area.Update(msg)
-	m.syncPrompt()
-	if m.area.Value() != beforeValue {
-		m.recordEdit(before, editKindFor(msg))
-	} else if _, ok := msg.(tea.KeyPressMsg); ok {
+	return cmd
+}
+
+// updateKey forwards a key to the textarea. Snapshotting the full value is
+// only necessary for keys that can insert or delete text; cursor-only keys
+// skip that O(value) work entirely.
+func (m *Model) updateKey(press tea.KeyPressMsg) tea.Cmd {
+	editable := keyMayEdit(press)
+	before := snapshot{}
+	if editable {
+		before = m.snapshot()
+	} else {
+		before.row, before.col = m.area.Line(), m.area.Column()
+	}
+
+	var cmd tea.Cmd
+	m.area, cmd = m.area.Update(press)
+
+	changed := false
+	if editable {
+		if value := m.area.Value(); value != before.value {
+			m.recordEdit(before, editKindFor(press))
+			m.syncPromptValue(value)
+			changed = true
+		} else {
+			m.lastKind = editNone
+		}
+	} else {
 		m.lastKind = editNone
 	}
-	if press, ok := msg.(tea.KeyPressMsg); ok {
-		m.afterKey(press)
+
+	// Skip completion work when the key neither changed the value nor moved
+	// the cursor: the token cannot have changed. A cursor key that did not
+	// move (right at end of line) can still open completion for a path token,
+	// so those keys refresh while completion is closed.
+	moved := m.area.Line() != before.row || m.area.Column() != before.col
+	if changed || moved || (!m.comp.open && keyMayMoveCursor(press)) {
+		m.refreshCompletion()
 	}
 	return cmd
+}
+
+// keyMayMoveCursor reports whether press is bound to a cursor movement. Such
+// keys are matched before the textarea applies them, so a boundary no-op can
+// still leave a path token that completion should open on.
+func keyMayMoveCursor(press tea.KeyPressMsg) bool {
+	switch press.Keystroke() {
+	case "left", "right", "up", "down", "home", "end", "pgup", "pgdown",
+		"ctrl+a", "ctrl+b", "ctrl+e", "ctrl+f", "ctrl+n", "ctrl+p",
+		"alt+left", "alt+right", "alt+b", "alt+f", "alt+<", "alt+>",
+		"ctrl+left", "ctrl+right", "ctrl+home", "ctrl+end",
+		"shift+left", "shift+right", "shift+up", "shift+down":
+		return true
+	}
+	return false
+}
+
+// keyMayEdit reports whether the textarea may change its value for press.
+// It over-approximates rather than risk missing an undo step.
+func keyMayEdit(press tea.KeyPressMsg) bool {
+	if press.Text != "" {
+		return true
+	}
+	return editKindFor(press) != editNone
 }
 
 // key handles composer-level keys. It returns handled=false when the textarea
@@ -261,14 +329,6 @@ func (m *Model) key(press tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// afterKey refreshes transient state once a key has reached the textarea.
-func (m *Model) afterKey(press tea.KeyPressMsg) {
-	if press.Text != "" {
-		m.recall = -1
-	}
-	m.refreshCompletion()
-}
-
 // atLastVisualLine reports whether the cursor sits on the final visual row of
 // the final logical line.
 func (m *Model) atLastVisualLine() bool {
@@ -276,19 +336,26 @@ func (m *Model) atLastVisualLine() bool {
 	return m.area.Line() == m.area.LineCount()-1 && info.RowOffset+1 >= max(info.Height, 1)
 }
 
-// browse walks history; step 1 goes back in time.
+// browse walks history; step 1 goes back in time, -1 returns towards the
+// draft. The pre-history draft is saved once when browsing starts and survives
+// edits to recalled entries, so Down can always bring it back.
 func (m *Model) browse(step int) bool {
+	if !m.historyBrowsing() {
+		if step < 0 || len(m.history) == 0 {
+			return false
+		}
+		m.draft = m.area.Value()
+		m.recall = -1
+	}
 	next := m.recall + step
-	if next < -1 || next >= len(m.history) || (m.recall == -1 && step < 0) {
+	if next < -1 || next >= len(m.history) {
 		return false
 	}
 	before := m.snapshot()
-	if m.recall == -1 {
-		m.draft = m.area.Value()
-	}
 	m.recall = next
 	if next == -1 {
 		m.setAreaValue(m.draft)
+		m.resetBrowsing()
 	} else {
 		m.setAreaValue(m.history[len(m.history)-1-next])
 	}
@@ -298,7 +365,9 @@ func (m *Model) browse(step int) bool {
 	return true
 }
 
-// Mode reports whether the value is a direct shell command.
+// Mode reports whether the value is a direct shell command. It agrees with
+// the app's submit path: leading whitespace before '!' is allowed and "!!" is
+// ordinary prompt text (history expansion stays with the model).
 func (m *Model) Mode() Mode {
 	if m.promptState != nil {
 		if m.promptState.shell {
@@ -306,27 +375,40 @@ func (m *Model) Mode() Mode {
 		}
 		return ModePrompt
 	}
-	if strings.HasPrefix(m.area.Value(), "!") {
+	if _, ok := shellCommandValue(m.area.Value()); ok {
 		return ModeShell
 	}
 	return ModePrompt
 }
 
-// ShellCommand returns the value with the leading '!' stripped.
+// ShellCommand returns the command part of a shell-mode value, or "" when the
+// value is not direct shell input. Detection and trimming mirror the app's
+// shellCommand: surrounding whitespace is trimmed, the single leading '!' is
+// removed and inner newlines are preserved.
 func (m *Model) ShellCommand() string {
-	value := m.area.Value()
-	if !strings.HasPrefix(value, "!") {
-		return ""
+	command, _ := shellCommandValue(m.area.Value())
+	return command
+}
+
+// shellCommandValue implements the shared shell-prefix rule. It must stay in
+// step with app.shellCommand.
+func shellCommandValue(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(trimmed, "!") || strings.HasPrefix(trimmed, "!!") {
+		return "", false
 	}
-	return strings.TrimSpace(strings.TrimPrefix(value, "!"))
+	return strings.TrimPrefix(trimmed, "!"), true
 }
 
 // syncPrompt keeps the shared prompt callback in step with the current value.
-func (m *Model) syncPrompt() {
+func (m *Model) syncPrompt() { m.syncPromptValue(m.area.Value()) }
+
+// syncPromptValue is syncPrompt for callers that already have the value.
+func (m *Model) syncPromptValue(value string) {
 	if m.promptState == nil {
 		m.promptState = &promptState{}
 	}
-	m.promptState.shell = strings.HasPrefix(m.area.Value(), "!")
+	_, m.promptState.shell = shellCommandValue(value)
 }
 
 // View renders the header (if any) above the textarea.
@@ -374,6 +456,7 @@ func fit(line string, width int) string {
 // setAreaValue replaces the textarea contents without touching undo/history
 // state. Callers decide whether the change is undoable.
 func (m *Model) setAreaValue(text string) {
-	m.area.SetValue(normalizePaste(text))
-	m.syncPrompt()
+	text = normalizePaste(text)
+	m.area.SetValue(text)
+	m.syncPromptValue(text)
 }

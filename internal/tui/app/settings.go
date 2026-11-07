@@ -76,7 +76,6 @@ type settingsPanel struct {
 
 	keysMode  bool
 	keyRow    int
-	keyTop    int
 	keyListY  int
 	keyListH  int
 	keyOffset int
@@ -334,6 +333,8 @@ func (s *settingsPanel) adjust(delta int) overlay.Event {
 	case settingsRowCompact, settingsRowReducedMotion, settingsRowThinking, settingsRowTools, settingsRowNotifications:
 		return s.toggle(s.row)
 	case settingsRowModel, settingsRowKeybindings:
+	case settingsRowCount:
+		// Sentinel; move/click clamp to the last real row.
 	}
 	return overlay.Event{}
 }
@@ -360,6 +361,8 @@ func (s *settingsPanel) activate() overlay.Event {
 	case settingsRowTheme, settingsRowCompact, settingsRowReducedMotion,
 		settingsRowThinking, settingsRowTools, settingsRowNotifications:
 		return s.adjust(1)
+	case settingsRowCount:
+		// Sentinel; activate is only reached for a real row.
 	}
 	return overlay.Event{}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/agent"
 	v1 "github.com/fredrir/dot-agents/internal/gen/dotagents/v1"
 	"github.com/fredrir/dot-agents/internal/gen/dotagents/v1/dotagentsv1connect"
+	"github.com/fredrir/dot-agents/internal/kernel"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
@@ -38,9 +39,9 @@ type Route struct {
 
 type Root struct {
 	Route
-	SettingsJSON []byte
-	Command      string
-	Args         []string
+	// Token must match the kernel's root token. It travels in a request header
+	// so the attach payload never carries the secret.
+	Token string
 }
 
 type Caller struct {
@@ -49,13 +50,12 @@ type Caller struct {
 }
 
 func AttachRoot(ctx context.Context, rpc RPC, root Root) (*Member, agent.Attachment, []string, error) {
-	response, err := rpc.Attach(ctx, connect.NewRequest(&v1.AttachRequest{
+	request := connect.NewRequest(&v1.AttachRequest{
 		SessionFile: root.SessionFile, SessionId: root.SessionID, Cwd: root.Cwd, Model: root.Model, Thinking: root.Thinking,
-		Root: &v1.RootAttach{
-			SettingsJson: string(root.SettingsJSON),
-			Launcher:     &v1.Launcher{Command: root.Command, Args: root.Args},
-		},
-	}))
+		Root: &v1.RootAttach{},
+	})
+	request.Header().Set(kernel.RootTokenHeader, root.Token)
+	response, err := rpc.Attach(ctx, request)
 	if err != nil {
 		return nil, agent.Attachment{}, nil, wrap(err)
 	}

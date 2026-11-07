@@ -21,6 +21,10 @@ import (
 
 // serve runs a kernel behind a real unix socket; macOS caps socket paths, so it lives under /tmp.
 func serve(t *testing.T) *client.Member {
+	return serveWithToken(t, "client-root-token")
+}
+
+func serveWithToken(t *testing.T, token string) *client.Member {
 	t.Helper()
 	ctx := context.Background()
 	dir, err := os.MkdirTemp("/tmp", "da-client-")
@@ -32,6 +36,7 @@ func serve(t *testing.T) *client.Member {
 	socket := filepath.Join(dir, "k.sock")
 	k := kernel.New(kernel.Options{
 		Team: "team", Cwd: dir, Socket: socket, Store: db, Layout: paths.Layout{Home: dir},
+		RootToken: token, SettingsJSON: []byte(`{}`),
 		NewRuntime: func(kernel.Launcher) runtime.Runtime { return fakes.NewRuntime() },
 	})
 	require.NoError(t, k.Start(ctx))
@@ -43,7 +48,7 @@ func serve(t *testing.T) *client.Member {
 		_ = server.Close(ctx)
 	})
 	member, attachment, _, err := client.AttachRoot(ctx, client.Dial(socket), client.Root{
-		Route: client.Route{SessionFile: "team", Cwd: dir}, SettingsJSON: []byte(`{}`), Command: "true",
+		Route: client.Route{SessionFile: "team", Cwd: dir}, Token: token,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "lead", attachment.Name)

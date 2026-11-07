@@ -2,20 +2,14 @@ package kernel
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 
 	"github.com/fredrir/dot-agents/internal/bus"
-	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
 )
-
-type RootAttach struct {
-	SettingsJSON []byte
-	BridgeEntry  string
-	Launcher     Launcher
-}
 
 type AttachRequest struct {
 	Caller      Caller
@@ -24,7 +18,12 @@ type AttachRequest struct {
 	Cwd         string
 	Model       string
 	Thinking    string
-	Root        *RootAttach
+	// Root marks a root attach. Root configuration and credentials come from
+	// Kernel.Options, never from this request.
+	Root bool
+	// RootToken must match Options.RootToken for a root attach. Member and
+	// responder attaches use their lease instead.
+	RootToken string
 }
 
 type AttachResult struct {
@@ -39,7 +38,7 @@ type AttachResult struct {
 
 func (k *Kernel) Attach(ctx context.Context, request AttachRequest) (AttachResult, error) {
 	switch {
-	case request.Root != nil:
+	case request.Root:
 		return k.attachRoot(ctx, request)
 	case request.Caller.DialogID != 0:
 		return k.attachResponder(ctx, request)
@@ -49,15 +48,29 @@ func (k *Kernel) Attach(ctx context.Context, request AttachRequest) (AttachResul
 }
 
 func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachResult, error) {
-	settings, warnings := config.Parse(request.Root.SettingsJSON)
-	k.mu.Lock()
-	k.settings = settings
-	k.bridgeEntry = request.Root.BridgeEntry
-	k.rt = k.newRuntime(request.Root.Launcher)
-	if k.slots == nil {
-		k.slots = make(chan struct{}, settings.Concurrency)
+	if err := k.authorizeRootToken(request.RootToken); err != nil {
+		return AttachResult{}, err
 	}
+	k.mu.Lock()
+	if k.rootAttached {
+		k.mu.Unlock()
+		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized,
+			"a root is already attached; restart the kernel before attaching another")
+	}
+	// Reserve the single root slot without holding the lock across database
+	// work. A failed attach releases it so the process can retry.
+	k.rootAttached = true
+	warnings := append([]string(nil), k.warn...)
 	k.mu.Unlock()
+	attached := false
+	defer func() {
+		if attached {
+			return
+		}
+		k.mu.Lock()
+		k.rootAttached = false
+		k.mu.Unlock()
+	}()
 
 	var epoch int64
 	now := k.nowMS()
@@ -82,6 +95,7 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 	if err != nil {
 		return AttachResult{}, err
 	}
+	attached = true
 	k.journal(ctx, k.rootID, "attached", map[string]any{"epoch": epoch})
 	k.resumeTeam(ctx)
 	k.deliver(k.rootID, kindNotice)
@@ -96,6 +110,15 @@ func (k *Kernel) attachRoot(ctx context.Context, request AttachRequest) (AttachR
 	}, nil
 }
 
+// authorizeRootToken compares in constant time so repeated guesses reveal nothing.
+func (k *Kernel) authorizeRootToken(token string) error {
+	expected := k.rootKey
+	if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(token)) != 1 {
+		return domain.Errorf(domain.CodeUnauthorized, "root attach requires a valid root token")
+	}
+	return nil
+}
+
 func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (AttachResult, error) {
 	if err := k.checkLease(ctx, request.Caller); err != nil {
 		return AttachResult{}, err
@@ -105,7 +128,9 @@ func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (Attac
 		return AttachResult{}, err
 	}
 	if request.SessionFile != "" && request.SessionFile != row.SessionFile {
-		k.recordSession(ctx, row.ID, request.SessionFile)
+		if err := k.claimSession(ctx, request.Caller, request.SessionFile); err != nil {
+			return AttachResult{}, err
+		}
 	}
 	k.journal(ctx, row.ID, "attached", map[string]any{"epoch": request.Caller.Epoch})
 	return AttachResult{
@@ -116,6 +141,28 @@ func (k *Kernel) attachMember(ctx context.Context, request AttachRequest) (Attac
 		Identity:     k.identityOf(row),
 		SessionDir:   k.layout.Sessions(k.team),
 	}, nil
+}
+
+// claimSession lets a member record the new session file its process created.
+// It may not swap an existing file or claim the team/root session, another
+// agent's file, or a session that already has transcript rows.
+func (k *Kernel) claimSession(ctx context.Context, caller Caller, session string) error {
+	return k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
+		row, err := q.GetAgent(ctx, caller.AgentID)
+		if err != nil {
+			return fmt.Errorf("get agent: %w", err)
+		}
+		switch {
+		case row.SessionFile == session:
+			return nil
+		case row.SessionFile != "":
+			return domain.Errorf(domain.CodeUnauthorized, "your session is already recorded")
+		}
+		if err := k.authorizeTranscript(ctx, q, caller, session, true); err != nil {
+			return err
+		}
+		return q.SetAgentSession(ctx, storedb.SetAgentSessionParams{ID: row.ID, SessionFile: session, Now: k.nowMS()})
+	})
 }
 
 func (k *Kernel) ReportActivity(ctx context.Context, caller Caller, running bool) error {

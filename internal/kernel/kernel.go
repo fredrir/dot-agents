@@ -2,7 +2,9 @@ package kernel
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -25,7 +27,21 @@ const (
 	busCapacity     = 512
 	shutdownTimeout = 10 * time.Second
 	rootDescription = "root agent"
+
+	// RootTokenHeader carries the kernel's root attach token on the Attach RPC.
+	// It is a request header so the wire protobuf does not expose the secret.
+	RootTokenHeader = "X-Dot-Agents-Root-Token"
+	rootTokenBytes  = 32
 )
+
+// GenerateRootToken returns a fresh token that proves the caller may attach as root.
+func GenerateRootToken() (string, error) {
+	raw := make([]byte, rootTokenBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("root token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
 
 // Execution modes for the whole team. They match agent.Mode's wire values.
 const (
@@ -54,13 +70,22 @@ type Options struct {
 	Team string
 	// Cwd is the launch directory for a new conversation. When Team already
 	// exists, Start uses the project stored with it instead.
-	Cwd        string
-	Socket     string
-	Store      *store.Store
-	Layout     paths.Layout
-	NewRuntime func(Launcher) runtime.Runtime
-	Logger     *slog.Logger
-	Now        func() time.Time
+	Cwd    string
+	Socket string
+	Store  *store.Store
+	Layout paths.Layout
+	// RootToken authenticates the one root Attach. Empty rejects every root
+	// attach; processes that start the kernel must generate and share one.
+	RootToken string
+	// SettingsJSON is the trusted subagents configuration, supplied by the
+	// process that starts the kernel. Attach requests can never replace it.
+	SettingsJSON []byte
+	// BridgeEntry and Launcher configure children before any root attaches.
+	BridgeEntry string
+	Launcher    Launcher
+	NewRuntime  func(Launcher) runtime.Runtime
+	Logger      *slog.Logger
+	Now         func() time.Time
 	// Mode is the team's initial execution mode; empty means normal.
 	Mode string
 }
@@ -72,33 +97,35 @@ type Caller struct {
 }
 
 type Kernel struct {
-	team       string
-	cwd        string
-	socket     string
-	store      *store.Store
-	layout     paths.Layout
-	newRuntime func(Launcher) runtime.Runtime
-	log        *slog.Logger
-	now        func() time.Time
-	bus        *bus.Bus[Event]
-	spill      *spill.Spiller
+	team    string
+	cwd     string
+	socket  string
+	store   *store.Store
+	layout  paths.Layout
+	log     *slog.Logger
+	now     func() time.Time
+	bus     *bus.Bus[Event]
+	spill   *spill.Spiller
+	rootKey string
+	warn    []string
 
 	epoch  int64
 	rootID string
 
-	mu          sync.Mutex
-	settings    config.Settings
-	rt          runtime.Runtime
-	bridgeEntry string
-	mode        string
-	slots       chan struct{}
-	live        map[string]*child
-	scheduled   map[string]bool
-	signals     map[string]chan struct{}
-	responders  map[int64]*responder
-	dialogTimer map[int64]*time.Timer
-	rootRunning bool
-	closed      bool
+	mu           sync.Mutex
+	settings     config.Settings
+	rt           runtime.Runtime
+	bridgeEntry  string
+	mode         string
+	rootAttached bool
+	slots        chan struct{}
+	live         map[string]*child
+	scheduled    map[string]bool
+	signals      map[string]chan struct{}
+	responders   map[int64]*responder
+	dialogTimer  map[int64]*time.Timer
+	rootRunning  bool
+	closed       bool
 
 	lifetime context.Context
 	cancel   context.CancelFunc
@@ -118,6 +145,11 @@ func New(opts Options) *Kernel {
 	if !valid {
 		logger.Warn("invalid team mode, using normal", "mode", opts.Mode)
 	}
+	settings, warnings := config.Parse(opts.SettingsJSON)
+	var rt runtime.Runtime
+	if opts.NewRuntime != nil {
+		rt = opts.NewRuntime(opts.Launcher)
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	return &Kernel{
 		team:        opts.Team,
@@ -125,13 +157,17 @@ func New(opts Options) *Kernel {
 		socket:      opts.Socket,
 		store:       opts.Store,
 		layout:      opts.Layout,
-		newRuntime:  opts.NewRuntime,
 		log:         logger,
 		now:         now,
 		bus:         bus.New[Event](busCapacity),
 		spill:       spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
-		settings:    config.Defaults(),
+		rootKey:     opts.RootToken,
+		warn:        warnings,
+		settings:    settings,
+		rt:          rt,
+		bridgeEntry: opts.BridgeEntry,
 		mode:        mode,
+		slots:       make(chan struct{}, settings.Concurrency),
 		live:        map[string]*child{},
 		scheduled:   map[string]bool{},
 		signals:     map[string]chan struct{}{},

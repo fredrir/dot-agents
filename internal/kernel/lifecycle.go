@@ -19,6 +19,16 @@ const (
 	EnvSocket = "DOT_AGENTS_SOCKET"
 	EnvAgent  = "DOT_AGENTS_AGENT_ID"
 	EnvEpoch  = "DOT_AGENTS_LEASE_EPOCH"
+
+	// EnvRootToken authenticates the bridge's one root attach. The kernel reads
+	// it at startup and clears it before launching children.
+	EnvRootToken = "DOT_AGENTS_ROOT_TOKEN"
+	// EnvSettingsJSON, EnvBridgeEntry and EnvLauncherJSON carry trusted start
+	// configuration from the process that launches the kernel. They are not
+	// secrets; the root attach request can never replace them.
+	EnvSettingsJSON = "DOT_AGENTS_SETTINGS_JSON"
+	EnvBridgeEntry  = "DOT_AGENTS_BRIDGE_ENTRY"
+	EnvLauncherJSON = "DOT_AGENTS_LAUNCHER"
 )
 
 type child struct {

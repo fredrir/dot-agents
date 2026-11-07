@@ -113,7 +113,7 @@ func TestB3RewindModalDisabledAndEmpty(t *testing.T) {
 func TestB3RewindActionWithoutSession(t *testing.T) {
 	model := b3NewModel(t, app.Deps{})
 	b3Size(t, model, 100, 24)
-	cmd := b3Press(model, 'r', tea.ModCtrl|tea.ModShift)
+	cmd := b3Press(model, 'w', tea.ModAlt)
 	require.NotNil(t, cmd)
 	require.Equal(t, 0, model.ModalDepth())
 	message := cmd()

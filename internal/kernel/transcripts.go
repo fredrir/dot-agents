@@ -80,7 +80,7 @@ func (k *Kernel) AppendTranscript(ctx context.Context, caller Caller, session st
 	metadata := k.metadataOfTranscript(session, headers)
 	var last int64
 	err := k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
-		if err := k.ownSession(ctx, q, session); err != nil {
+		if err := k.authorizeTranscript(ctx, q, caller, session, true); err != nil {
 			return err
 		}
 		seq, err := q.LastTranscriptSeq(ctx, session)
@@ -290,18 +290,67 @@ func truncateAtWord(text string, limit int) string {
 }
 
 func (k *Kernel) ReadTranscript(ctx context.Context, caller Caller, session string, after int64) ([]TranscriptEntry, error) {
-	if err := k.checkLease(ctx, caller); err != nil {
-		return nil, err
+	var entries []TranscriptEntry
+	err := k.leasedTx(ctx, caller, func(q *storedb.Queries) error {
+		if err := k.authorizeTranscript(ctx, q, caller, session, false); err != nil {
+			return err
+		}
+		rows, err := q.ReadTranscript(ctx, storedb.ReadTranscriptParams{SessionID: session, TeamID: k.team, AfterSeq: after})
+		if err != nil {
+			return fmt.Errorf("read transcript: %w", err)
+		}
+		entries = make([]TranscriptEntry, 0, len(rows))
+		for _, row := range rows {
+			entries = append(entries, TranscriptEntry{Seq: row.Seq, Message: json.RawMessage(row.Body)})
+		}
+		return nil
+	})
+	return entries, err
+}
+
+// authorizeTranscript binds each session to an owner. The root may see every
+// session in its team. A child may use only the session recorded on its own
+// agent row, plus brand-new unowned sessions created by an empty fork snapshot.
+// Appending to another agent's session, above all the root's, is rejected.
+func (k *Kernel) authorizeTranscript(ctx context.Context, q *storedb.Queries, caller Caller, session string, write bool) error {
+	if err := k.ownSession(ctx, q, session); err != nil {
+		return err
 	}
-	rows, err := k.store.Q().ReadTranscript(ctx, storedb.ReadTranscriptParams{SessionID: session, TeamID: k.team, AfterSeq: after})
+	if caller.AgentID == k.rootID {
+		return nil
+	}
+	callerRow, err := q.GetAgent(ctx, caller.AgentID)
 	if err != nil {
-		return nil, fmt.Errorf("read transcript: %w", err)
+		return fmt.Errorf("get agent: %w", err)
 	}
-	entries := make([]TranscriptEntry, 0, len(rows))
+	if session == k.team {
+		return domain.Errorf(domain.CodeUnauthorized, "only the root may use the team session")
+	}
+	if callerRow.SessionFile != "" && session == callerRow.SessionFile {
+		return nil
+	}
+	if !write {
+		return domain.Errorf(domain.CodeUnauthorized, "session %s belongs to another agent", session)
+	}
+	// subagent_fork writes its snapshot into a new, not-yet-owned session. It
+	// becomes owned when delegate inserts the child row pointing at it.
+	rows, err := q.ListAgents(ctx, k.team)
+	if err != nil {
+		return fmt.Errorf("list agents: %w", err)
+	}
 	for _, row := range rows {
-		entries = append(entries, TranscriptEntry{Seq: row.Seq, Message: json.RawMessage(row.Body)})
+		if row.SessionFile != "" && row.SessionFile == session {
+			return domain.Errorf(domain.CodeUnauthorized, "session %s belongs to another agent", session)
+		}
 	}
-	return entries, nil
+	last, err := q.LastTranscriptSeq(ctx, session)
+	if err != nil {
+		return fmt.Errorf("transcript seq: %w", err)
+	}
+	if last > 0 {
+		return domain.Errorf(domain.CodeUnauthorized, "session %s already belongs to another agent", session)
+	}
+	return nil
 }
 
 func (k *Kernel) ownSession(ctx context.Context, q *storedb.Queries, session string) error {

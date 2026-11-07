@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,10 @@ import (
 )
 
 const keyCommandTimeout = 30 * time.Second
+
+// maskedKey is a fixed-width stand-in for a literal API key. It deliberately
+// does not scale with the secret: the number of dots must not leak the length.
+const maskedKey = "••••••••"
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -88,6 +93,7 @@ type Model struct {
 
 	keyInitial string
 	keyPreset  string
+	revealKey  bool
 
 	err string
 
@@ -101,6 +107,7 @@ type Model struct {
 	cancel context.CancelFunc
 
 	cursorX, cursorY int
+	cursorHidden     bool
 }
 
 type field struct {
@@ -233,6 +240,12 @@ func (m *Model) key(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 		return m.back()
 	case "ctrl+s":
 		return m.save()
+	case "ctrl+r":
+		if m.page == pageKey {
+			m.revealKey = !m.revealKey
+			m.err = ""
+			return overlay.Event{}, nil, true
+		}
 	case "shift+tab":
 		return m.back()
 	case "tab":
@@ -260,7 +273,14 @@ func (m *Model) key(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Event{}, m.startProbe(), true
 		}
 	case pageReview:
-		if msg.String() == "x" || msg.String() == " " || msg.String() == "space" {
+		switch msg.String() {
+		case "r":
+			// Retry validation from review; the retry hint is shown when it failed.
+			if m.validation != validationRunning {
+				return overlay.Event{}, m.startProbe(), true
+			}
+			return overlay.Event{}, nil, true
+		case "x", " ", "space":
 			m.saveWithoutValidation = !m.saveWithoutValidation
 			m.err = ""
 			return overlay.Event{}, nil, true
@@ -573,11 +593,19 @@ func (m *Model) Render(env overlay.Env) []string {
 	}
 	width := max(env.Width, 1)
 	m.cursorX, m.cursorY = 0, 0
-	var lines []string
-	add := func(line string) { lines = append(lines, line) }
+	m.cursorHidden = false
+	var body, tail []string
+	toggleLine, errorStart := -1, -1
+	add := func(line string) { body = append(body, line) }
+	addTail := func(line string) { tail = append(tail, line) }
 	addWrapped := func(style lipgloss.Style, text string) {
 		for _, line := range wrap(text, width) {
 			add(style.Render(line))
+		}
+	}
+	addTailWrapped := func(style lipgloss.Style, text string) {
+		for _, line := range wrap(text, width) {
+			addTail(style.Render(line))
 		}
 	}
 	addField := func(label, hint string, f *field, shown string) {
@@ -590,12 +618,12 @@ func (m *Model) Render(env overlay.Env) []string {
 		}
 		if len(f.runes) == 0 && hint != "" {
 			add(prefix + t.Faint.Render(clip(hint, max(avail, 1))))
-			m.cursorX, m.cursorY = lipgloss.Width(prefix), len(lines)-1
+			m.cursorX, m.cursorY = lipgloss.Width(prefix), len(body)-1
 			return
 		}
 		window, caret := fieldWindow(shown, f.cursor, max(avail, 1))
 		add(prefix + t.Text.Render(window))
-		m.cursorX, m.cursorY = lipgloss.Width(prefix)+caret, len(lines)-1
+		m.cursorX, m.cursorY = lipgloss.Width(prefix)+caret, len(body)-1
 	}
 	reviewRow := func(label, value string) {
 		prefix := label + ": "
@@ -651,7 +679,7 @@ func (m *Model) Render(env overlay.Env) []string {
 	case pageKey:
 		addWrapped(t.Muted, "The API key is stored in the config. It can be a literal value, a $ENV_VAR reference or a !command. Leave it empty for a local server without auth.")
 		add("")
-		addField("API key", "empty (no key)", &m.apiKey, m.maskKey(m.apiKeySpec()))
+		addField("API key", "empty (no key)", &m.apiKey, m.shownKey(m.apiKeySpec()))
 		add("")
 		addWrapped(t.Faint, m.keyKind())
 	case pageModels:
@@ -667,39 +695,39 @@ func (m *Model) Render(env overlay.Env) []string {
 		add("")
 		switch m.validation {
 		case validationRunning:
-			add(t.Accent.Render(spinnerFrames[env.Frame%len(spinnerFrames)] + " contacting " + m.orPlaceholder(m.baseURLText(), "the endpoint")))
+			addTail(t.Accent.Render(spinnerFrames[env.Frame%len(spinnerFrames)] + " contacting " + m.orPlaceholder(m.baseURLText(), "the endpoint")))
 		case validationDone:
-			add(t.Success.Render("✓ connected") + t.Faint.Render(fmt.Sprintf(" · %d model%s listed", len(m.probeIDs), plural(len(m.probeIDs)))))
+			addTail(t.Success.Render("✓ connected") + t.Faint.Render(fmt.Sprintf(" · %d model%s listed", len(m.probeIDs), plural(len(m.probeIDs)))))
 			if len(m.probeIDs) > 0 {
-				add("")
-				add(t.Muted.Render("available:"))
+				addTail("")
+				addTail(t.Muted.Render("available:"))
 				shown := m.probeIDs
 				more := ""
 				if len(shown) > 12 {
 					more = fmt.Sprintf(", … and %d more", len(shown)-12)
 					shown = shown[:12]
 				}
-				addWrapped(t.Text, strings.Join(shown, ", ")+more)
+				addTailWrapped(t.Text, strings.Join(shown, ", ")+more)
 			}
 			if missing := m.missingModels(); len(missing) > 0 {
-				add("")
-				add(t.Warning.Render("not listed: ") + t.Warning.Render(strings.Join(missing, ", ")))
-				addWrapped(t.Faint, "Some providers omit models from the list. Saving is allowed; test a prompt after saving.")
+				addTail("")
+				addTail(t.Warning.Render("not listed: ") + t.Warning.Render(strings.Join(missing, ", ")))
+				addTailWrapped(t.Faint, "Some providers omit models from the list. Saving is allowed; test a prompt after saving.")
 			}
 		case validationFailed:
-			add(t.Error.Render("✗ could not validate"))
+			addTail(t.Error.Render("✗ could not validate"))
 			if m.probeErr != nil {
-				add("")
-				addWrapped(t.Error, m.probeErr.Error())
+				addTail("")
+				addTailWrapped(t.Error, m.probeErr.Error())
 			}
-			add("")
-			addWrapped(t.Muted, "Press r to retry. You can continue and save without validating from the review page.")
+			addTail("")
+			addTailWrapped(t.Muted, "Press r to retry. You can continue and save without validating from the review page.")
 		default:
-			add(t.Faint.Render("Not validated yet."))
-			addWrapped(t.Faint, "Press r to contact the provider.")
+			addTail(t.Faint.Render("Not validated yet."))
+			addTailWrapped(t.Faint, "Press r to contact the provider.")
 		}
-		add("")
-		addWrapped(t.Faint, "esc goes back; enter continues to review.")
+		addTail("")
+		addTailWrapped(t.Faint, "esc goes back; enter continues to review.")
 	case pageReview:
 		addWrapped(t.Muted, "Saving writes these settings to:")
 		addWrapped(t.Accent, m.path)
@@ -710,33 +738,68 @@ func (m *Model) Render(env overlay.Env) []string {
 		reviewRow("API key", m.keyDescription())
 		reviewRow("Models", m.orPlaceholder(strings.Join(m.modelIDs(), ", "), "(missing)"))
 		reviewRow("Default", m.defaultRef())
-		add("")
+		addTail("")
 		switch m.validation {
 		case validationRunning:
-			add(t.Warning.Render("Validation: running…"))
+			addTail(t.Warning.Render("Validation: running…"))
 		case validationDone:
-			add(t.Success.Render("Validation: passed") + t.Faint.Render(fmt.Sprintf(" · %d models listed", len(m.probeIDs))))
+			addTail(t.Success.Render("Validation: passed") + t.Faint.Render(fmt.Sprintf(" · %d models listed", len(m.probeIDs))))
 		case validationFailed:
-			add(t.Error.Render("Validation: failed"))
+			addTail(t.Error.Render("Validation: failed"))
 			if m.probeErr != nil {
-				addWrapped(t.Error, m.probeErr.Error())
+				addTailWrapped(t.Error, m.probeErr.Error())
 			}
 		default:
-			add(t.Warning.Render("Validation: not run"))
+			addTail(t.Warning.Render("Validation: not run"))
 		}
-		add("")
+		addTail("")
 		toggle := "[ ]"
 		if m.saveWithoutValidation {
 			toggle = "[x]"
 		}
-		add(t.Warning.Render(toggle+" save without validating") + t.Faint.Render("  (x toggles)"))
+		addTail(t.Warning.Render(toggle+" save without validating") + t.Faint.Render("  (x toggles)"))
+		toggleLine = len(tail) - 1
 		if m.saveWithoutValidation {
-			addWrapped(t.Warning, "Saving without validation may write a key or endpoint that does not work.")
+			addTailWrapped(t.Warning, "Saving without validation may write a key or endpoint that does not work.")
 		}
 	}
 	if m.err != "" {
-		add("")
-		addWrapped(t.Error, "✗ "+m.err)
+		addTail("")
+		errorStart = len(tail)
+		addTailWrapped(t.Error, "✗ "+m.err)
+	}
+
+	// Status, the validation error and the skip-validation toggle are the
+	// reason the user pressed save; reserve them before optional review lines.
+	// If the reserved block alone is taller than the box, fitReservedTail keeps
+	// the toggle, the error and a cue rather than the leading status prose.
+	visibleBody := len(body)
+	trimmed := false
+	if env.Height > 0 && len(body)+len(tail) > env.Height {
+		height := env.Height
+		switch {
+		case len(tail) >= height:
+			hidden := len(body) + len(tail) - max(height-1, 0)
+			cue := t.Faint.Render(fmt.Sprintf("… %d more", hidden))
+			tail = fitReservedTail(tail, height, toggleLine, errorStart, cue)
+			body, visibleBody, trimmed = nil, 0, true
+		default:
+			budget := height - len(tail)
+			if len(body) > budget {
+				trimmed = true
+				visibleBody = max(budget-1, 0)
+				if budget > 0 {
+					more := len(body) - visibleBody
+					body = append(body[:visibleBody], t.Faint.Render(fmt.Sprintf("… %d more", more)))
+				} else {
+					body = nil
+				}
+			}
+		}
+	}
+	lines := append(body, tail...)
+	if trimmed && m.cursorY >= visibleBody {
+		m.cursorHidden = true
 	}
 
 	out := make([]string, 0, len(lines))
@@ -749,29 +812,141 @@ func (m *Model) Render(env overlay.Env) []string {
 	return out
 }
 
+// fitReservedTail keeps the review toggle and the leading error line visible
+// when the reserved block alone is taller than the box. A cue is included from
+// three rows up; only a two-row box sacrifices the cue instead of the toggle.
+func fitReservedTail(tail []string, height, toggleLine, errorStart int, cue string) []string {
+	if height <= 0 || len(tail) == 0 {
+		return nil
+	}
+	if height == 1 {
+		return tail[len(tail)-1:]
+	}
+	withCue := height >= 3
+	limit := height
+	if withCue {
+		limit--
+	}
+	keep := make([]int, 0, limit)
+	switch {
+	case toggleLine >= 0:
+		keep = append(keep, toggleLine)
+		for i := errorStart; i >= 0 && i < len(tail) && len(keep) < limit; i++ {
+			if i != toggleLine {
+				keep = append(keep, i)
+			}
+		}
+	case errorStart >= 0:
+		for i := errorStart; i < len(tail) && len(keep) < limit; i++ {
+			keep = append(keep, i)
+		}
+	default:
+		for i := max(len(tail)-limit, 0); i < len(tail); i++ {
+			keep = append(keep, i)
+		}
+	}
+	if len(keep) < limit {
+		for i := keep[0] - 1; i >= 0 && len(keep) < limit; i-- {
+			keep = append([]int{i}, keep...)
+		}
+	}
+	out := make([]string, 0, height)
+	if withCue {
+		out = append(out, cue)
+	}
+	for _, i := range keep {
+		out = append(out, tail[i])
+	}
+	return out
+}
+
 func (m *Model) Footer(env overlay.Env) string {
 	t := env.Theme
 	if t == nil {
 		t = theme.New(true)
 	}
-	var hints string
+	var hints []footerHint
 	switch m.page {
 	case pageIntro:
-		hints = "enter start · esc close"
+		hints = []footerHint{{"enter start", 95}, {"esc close", 100}}
 	case pageAPI:
-		hints = "↑/↓ choose · enter next · shift+tab back · esc back"
+		hints = []footerHint{{"↑/↓ choose", 80}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
 	case pageValidate:
-		hints = "r retry · enter next · shift+tab back · esc back"
+		hints = []footerHint{{"r retry", 80}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
 	case pageReview:
-		hints = "ctrl+s save · enter save · x skip validation · shift+tab back · esc back"
+		hints = []footerHint{{"ctrl+s save", 60}, {"enter save", 95}}
+		switch m.validation {
+		case validationFailed:
+			hints = append(hints, footerHint{"r retry", 80})
+		case validationIdle:
+			hints = append(hints, footerHint{"r validate", 80})
+		}
+		hints = append(hints,
+			footerHint{"x skip validation", 50}, footerHint{"shift+tab back", 10}, footerHint{"esc back", 100})
+	case pageKey:
+		reveal := "ctrl+r reveal"
+		if m.revealKey {
+			reveal = "ctrl+r hide"
+		}
+		hints = []footerHint{{"type to edit", 60}, {"enter next", 95}, {"esc back", 100}, {reveal, 70}, {"shift+tab back", 10}}
 	default:
-		hints = "type to edit · enter next · shift+tab back · esc back"
+		hints = []footerHint{{"type to edit", 60}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
 	}
-	return clip(t.Faint.Render(hints), max(env.Width, 1))
+	return t.Faint.Render(fitHints(hints, max(env.Width, 1)))
+}
+
+// footerHint is one key hint. Higher priority hints survive narrow widths; the
+// displayed order stays the order of the slice.
+type footerHint struct {
+	text     string
+	priority int
+}
+
+// fitHints selects hints by priority until they fit width and joins the chosen
+// ones in display order. Esc/back hints get the highest priority so narrow
+// footers never end in a clipped "esc back". When nothing fits, the highest
+// priority hint degrades to "esc".
+func fitHints(hints []footerHint, width int) string {
+	if width <= 0 || len(hints) == 0 {
+		return ""
+	}
+	order := make([]int, len(hints))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		return hints[order[a]].priority > hints[order[b]].priority
+	})
+	keep := make([]bool, len(hints))
+	used := 0
+	for _, index := range order {
+		cost := xansi.StringWidth(hints[index].text)
+		if used > 0 {
+			cost += 3 // " · "
+		}
+		if used+cost <= width {
+			keep[index] = true
+			used += cost
+		}
+	}
+	if used == 0 {
+		best := hints[order[0]].text
+		if strings.HasPrefix(best, "esc ") {
+			best = "esc"
+		}
+		return clip(best, width)
+	}
+	parts := make([]string, 0, len(hints))
+	for i, hint := range hints {
+		if keep[i] {
+			parts = append(parts, hint.text)
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
-	if m.field() == nil {
+	if m.field() == nil || m.cursorHidden {
 		return overlay.Cursor{}, false
 	}
 	width := max(env.Width, 1)
@@ -842,7 +1017,16 @@ func (m *Model) maskKey(spec string) string {
 		// References are not secrets; showing them lets the user verify what will be stored.
 		return spec
 	}
-	return strings.Repeat("•", len([]rune(spec)))
+	return maskedKey
+}
+
+// shownKey is the value displayed in the API key field. A literal key is
+// masked by default; ctrl+r reveals it on the key page only.
+func (m *Model) shownKey(spec string) string {
+	if m.revealKey {
+		return spec
+	}
+	return m.maskKey(spec)
 }
 
 func (m *Model) keyDescription() string {
@@ -870,7 +1054,10 @@ func (m *Model) keyKind() string {
 	case strings.HasPrefix(spec, "!"):
 		return "Run the command at run time; the config stores the command, not its output."
 	default:
-		return "A literal key is stored in the config file. The value is masked here and never written to the screen."
+		if m.revealKey {
+			return "A literal key is revealed on this page; press ctrl+r to hide it. Review always masks it."
+		}
+		return "A literal key is stored in the config file. It is masked here; press ctrl+r to reveal it."
 	}
 }
 

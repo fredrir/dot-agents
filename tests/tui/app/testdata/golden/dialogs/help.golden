@@ -1,0 +1,30 @@
+              ╭─ help ───────────────────────────────────────────────────────────────╮
+              │ dot-agents help                                                      │
+              │ keys, commands and modes · esc closes                                │
+              │                                                                      │
+              │ Keybindings                                                          │
+        dot-ag│   Composer                                                           │
+              │   enter         send message                                         │
+        model │   shift+enter   newline                                              │
+        provid│   esc           cancel / back                                        │
+        thinki│   ctrl+c        clear / quit                                         │
+        agent │   /             slash commands                                       │
+        catalo│   ctrl+r        prompt history                                       │
+        cwd   │   tab           complete path                                        │
+        config│   !             shell command                                        │
+              │   alt+a         attach file                                          │
+        Contro│   alt+v         external editor                                      │
+           ent│   ctrl+q        edit queued message                                  │
+           ctr│   alt+r         retry failure                                        │
+              │                                                                      │
+        Type a│   Navigation                                                         │
+              │   ctrl+f        search transcript                                    │
+              │   n             next match                                           │
+              │   N             previous match                                       │
+              │   ctrl+up       scroll up                                            │
+              ╰─ ↑↓ scroll · pgup/pgdn · esc close ──────────────────────────────────╯
+  ⠋ opening session
+  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+  ›
+  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
+  GPT  high                                                                              notify on

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/aymanbagabas/go-udiff"
@@ -12,6 +11,10 @@ import (
 	"github.com/fredrir/dot-agents/internal/atomicfile"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
+
+// maxEditFileBytes bounds the whole-file read and diff. Larger files are
+// rejected instead of risking an out-of-memory failure.
+const maxEditFileBytes = 16 << 20
 
 type edit struct{ ws Workspace }
 
@@ -32,7 +35,7 @@ func (edit) Label(raw json.RawMessage) string {
 	return label(raw, func(args editArgs) string { return args.Path })
 }
 
-func (t edit) Run(_ context.Context, raw json.RawMessage) Result {
+func (t edit) Run(ctx context.Context, raw json.RawMessage) Result {
 	args, err := decode[editArgs](raw)
 	if err != nil {
 		return Failure("%v", err)
@@ -45,10 +48,16 @@ func (t edit) Run(_ context.Context, raw json.RawMessage) Result {
 	case args.OldString == args.NewString:
 		return Failure("old_string and new_string are identical")
 	}
+	if err := ctx.Err(); err != nil {
+		return Failure("edit cancelled: %v", err)
+	}
 	path := t.ws.resolve(args.Path)
-	data, err := os.ReadFile(path)
+	data, err := readRegularFile(path, maxEditFileBytes)
 	if err != nil {
 		return pathFailure(err, "file", args.Path)
+	}
+	if err := ctx.Err(); err != nil {
+		return Failure("edit cancelled: %v", err)
 	}
 	before := string(data)
 	count := strings.Count(before, args.OldString)

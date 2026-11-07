@@ -86,6 +86,11 @@ func ctrlS(t *testing.T, m *onboarding.Model) []overlay.Event {
 	return send(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 }
 
+func ctrlR(t *testing.T, m *onboarding.Model) []overlay.Event {
+	t.Helper()
+	return send(t, m, tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+}
+
 func assertWidth(t *testing.T, m *onboarding.Model, width int) {
 	t.Helper()
 	for _, line := range render(m, width) {
@@ -343,19 +348,66 @@ func TestBackNavigationAndEscapeOnIntro(t *testing.T) {
 	require.Equal(t, "close", events[0].Kind)
 }
 
-func TestKeyFieldScrollsToKeepTheCursorVisible(t *testing.T) {
+func TestLiteralKeyMaskIsFixedWidthAndCanBeRevealed(t *testing.T) {
 	m := onboarding.New(onboarding.Options{Path: filepath.Join(t.TempDir(), "settings.json")})
-	fillToKey(t, m, strings.Repeat("k", 120))
+	key := strings.Repeat("k", 120)
+	fillToKey(t, m, key)
 	assertWidth(t, m, 40)
 
 	lines := render(m, 40)
+	text := strings.Join(lines, "\n")
+	require.Equal(t, 8, strings.Count(text, "•"), "the mask must not reveal the key length")
+	require.NotContains(t, text, key)
+	require.Contains(t, m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}), "ctrl+r reveal")
+
 	cursor, ok := m.Cursor(overlay.Env{Width: 40, Theme: theme.New(true)})
 	require.True(t, ok)
 	require.Less(t, cursor.X, 40)
 	require.GreaterOrEqual(t, cursor.Y, 0)
 	require.Less(t, cursor.Y, len(lines))
-	require.Contains(t, strings.Join(lines, "\n"), "…", "the field is horizontally scrolled")
-	require.NotContains(t, strings.Join(lines, "\n"), strings.Repeat("k", 120))
+
+	ctrlR(t, m)
+	revealed := view(m, 40)
+	require.NotContains(t, revealed, strings.Repeat("•", 8), "ctrl+r reveals the literal key")
+	require.Contains(t, revealed, "kkkk")
+	require.Contains(t, m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}), "ctrl+r hide")
+	assertWidth(t, m, 40)
+
+	ctrlR(t, m)
+	require.Equal(t, 8, strings.Count(view(m, 40), "•"), "ctrl+r hides the key again")
+	require.NotContains(t, view(m, 40), key)
+}
+
+func TestReviewRetriesFailedValidation(t *testing.T) {
+	calls := 0
+	m := onboarding.New(onboarding.Options{
+		Path: filepath.Join(t.TempDir(), "settings.json"),
+		Probe: func(context.Context, config.Provider, string) ([]string, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("401 Unauthorized: bad key")
+			}
+			return []string{"model-a"}, nil
+		},
+	})
+
+	fill(t, m, "https://example.test/v1", "bad-key", "model-a")
+	enter(t, m) // failed validation -> review
+	require.Contains(t, view(m, 80), "Validation: failed")
+
+	footer := m.Footer(overlay.Env{Width: 80, Theme: theme.New(true)})
+	require.Contains(t, footer, "r retry")
+	require.Contains(t, footer, "esc back")
+
+	// The footer keeps esc back at narrow widths instead of clipping its tail.
+	narrow := m.Footer(overlay.Env{Width: 20, Theme: theme.New(true)})
+	require.Contains(t, narrow, "esc back")
+	require.LessOrEqual(t, lipgloss.Width(narrow), 20)
+
+	press(t, m, 'r')
+	require.Equal(t, 2, calls)
+	require.Contains(t, view(m, 80), "Validation: passed")
+	require.NotContains(t, m.Footer(overlay.Env{Width: 80, Theme: theme.New(true)}), "r retry")
 }
 
 func TestSmallWidthKeepsRenderedLinesInsideTheBox(t *testing.T) {

@@ -40,11 +40,15 @@ type Deps struct {
 	Cwd        string
 	ConfigDir  string
 	ConfigPath string
-	Executable string
-	Logger     *slog.Logger
-	Team       string
-	Model      string
-	Thinking   string
+	// ConfigFormat is "json" or "lua", for setup guidance and diagnostics.
+	ConfigFormat string
+	// ConfigWarnings are non-fatal configuration warnings shown as issues.
+	ConfigWarnings []string
+	Executable     string
+	Logger         *slog.Logger
+	Team           string
+	Model          string
+	Thinking       string
 	// Version is shown on the welcome screen; empty means "dev".
 	Version string
 	// Prefs overrides the persisted display preferences, for tests and embedders.
@@ -75,12 +79,13 @@ type Model struct {
 	deps Deps
 	ctx  context.Context
 
-	session *session.Session
-	teamID  string
-	gen     int
-	events  *pump[agent.Event]
-	team    *pump[client.TeamUpdate]
-	stop    context.CancelFunc
+	session    *session.Session
+	sessionCwd string
+	teamID     string
+	gen        int
+	events     *pump[agent.Event]
+	team       *pump[client.TeamUpdate]
+	stop       context.CancelFunc
 
 	theme *theme.Theme
 	md    *markdown.Renderer
@@ -141,6 +146,7 @@ type (
 		team     string
 		model    string
 		thinking string
+		cwd      string
 		session  *session.Session
 		err      error
 	}
@@ -176,8 +182,13 @@ func New(ctx context.Context, deps Deps) *Model {
 	m.opening = deps.Model != "" || (deps.Catalog != nil && len(deps.Catalog.Refs()) > 0)
 	m.loadDisplay()
 	m.input.Reset()
+	m.loadPromptHistory()
+	m.setupInput()
 	if deps.ConfigErr != nil {
 		m.addIssue(IssueError, "configuration could not be loaded", deps.ConfigErr.Error(), true, nil)
+	}
+	for _, warning := range deps.ConfigWarnings {
+		m.addIssue(IssueWarn, "configuration warning", warning, true, nil)
 	}
 	return m
 }
@@ -192,9 +203,11 @@ func (m *Model) open(team, model, thinking string) tea.Cmd {
 		m.opening = false
 		return nil
 	}
+	m.saveDraft()
 	m.detach()
 	old := m.session
 	m.session, m.opening, m.child = nil, true, nil
+	m.sessionCwd = ""
 	m.recipient, m.teamID = domainRoot, team
 	m.gen++
 	gen, events := m.gen, newPump[agent.Event]()
@@ -206,13 +219,28 @@ func (m *Model) open(team, model, thinking string) tea.Cmd {
 			old.Close(closing)
 			cancel()
 		}
+		cwd := conversationCwd(ctx, deps.Store, team, deps.Cwd)
 		opened, err := session.Open(ctx, session.Options{
-			Team: team, Cwd: deps.Cwd, Model: model, Thinking: thinking, ConfigDir: deps.ConfigDir,
+			Team: team, Cwd: cwd, Model: model, Thinking: thinking, ConfigDir: deps.ConfigDir,
 			Executable: deps.Executable, Layout: deps.Layout, Store: deps.Store, Catalog: deps.Catalog,
 			Logger: deps.Logger, Observer: events.push,
 		})
-		return sessionMsg{gen: gen, team: team, model: model, thinking: thinking, session: opened, err: err}
+		return sessionMsg{gen: gen, team: team, model: model, thinking: thinking, cwd: cwd, session: opened, err: err}
 	}
+}
+
+// conversationCwd returns the stored project of an existing conversation, so a
+// resumed session runs in the directory it belongs to even when the app was
+// launched elsewhere. New conversations keep the launch directory.
+func conversationCwd(ctx context.Context, db *store.Store, team, fallback string) string {
+	if team == "" || db == nil {
+		return fallback
+	}
+	row, err := db.Q().GetTeam(ctx, team)
+	if err != nil || row.Cwd == "" {
+		return fallback
+	}
+	return row.Cwd
 }
 
 func (m *Model) detach() {
@@ -231,6 +259,10 @@ func (m *Model) detach() {
 func (m *Model) attach(s *session.Session) tea.Cmd {
 	m.saveDraft()
 	m.session, m.opening, m.running, m.teamID = s, false, false, s.Team
+	if mode, ok := m.sessionMode(); ok {
+		m.mode = mode
+	}
+	m.input.SetCwd(m.cwd())
 	m.queued = nil
 	m.feed.Reset(s.Agent.Messages())
 	m.view.Reset()
@@ -239,9 +271,10 @@ func (m *Model) attach(s *session.Session) tea.Cmd {
 	m.child = nil
 	m.recipient = domainRoot
 	m.input.Reset()
+	m.loadPromptHistory()
 	for _, message := range s.Agent.Messages() {
 		if text := typedText(message); text != "" {
-			m.input.Remember(text)
+			m.hydrateHistory(text)
 		}
 	}
 	m.restoreDraft(domainRoot)
@@ -318,6 +351,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionsMsg:
 		return m, m.openPicker(pickResume, "resume", msg.items, "")
 	case toastMsg:
+		if msg.until.IsZero() {
+			msg.until = time.Now().Add(toastFor)
+		}
 		m.toast = toast(msg)
 		return m, m.animate()
 	case prefsSavedMsg:
@@ -334,7 +370,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
 	case tea.PasteMsg:
-		return m, m.input.Update(msg)
+		return m, m.inputUpdate(msg)
 	case tea.MouseWheelMsg:
 		m.onWheel(msg)
 		return m, nil
@@ -372,6 +408,7 @@ func (m *Model) onSession(msg sessionMsg) tea.Cmd {
 		m.recordTimeline("session", domainRoot, msg.err.Error(), "failed")
 		return m.animate()
 	}
+	m.sessionCwd = msg.cwd
 	return m.attach(msg.session)
 }
 
@@ -393,9 +430,15 @@ func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	return tea.Batch(notify, m.animate())
 }
 
+// newToast builds a toast with a visible lifetime. Constructing a toastMsg
+// directly without until made toastActive false, so the message never showed.
+func newToast(text string, level toastLevel) toastMsg {
+	return toastMsg{text: text, level: level, until: time.Now().Add(toastFor)}
+}
+
 // notify shows a transient toast in the activity line.
 func (m *Model) notify(text string, level toastLevel) tea.Cmd {
-	return func() tea.Msg { return toastMsg{text: text, level: level, until: time.Now().Add(toastFor)} }
+	return func() tea.Msg { return newToast(text, level) }
 }
 
 // animate keeps a single frame ticker alive while anything on screen moves.
@@ -436,9 +479,9 @@ func (m *Model) quit() tea.Cmd {
 	m.saveDraft()
 	m.quitting = true
 	m.detach()
-	s := m.session
+	s, owns := m.session, m.ownsSession()
 	return func() tea.Msg {
-		if s != nil {
+		if s != nil && owns {
 			closing, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), closeTimeout)
 			s.Close(closing)
 			cancel()
@@ -449,8 +492,9 @@ func (m *Model) quit() tea.Cmd {
 
 // Shutdown closes a session left open when the program ends without quitting through the UI.
 func (m *Model) Shutdown(ctx context.Context) {
+	m.saveDraft()
 	m.detach()
-	if m.session != nil && !m.quitting {
+	if m.session != nil && !m.quitting && m.ownsSession() {
 		closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		m.session.Close(closing)
 		cancel()
@@ -462,8 +506,13 @@ func (m *Model) Shutdown(ctx context.Context) {
 func (m *Model) store() *store.Store       { return m.deps.Store }
 func (m *Model) catalog() *models.Catalog  { return m.deps.Catalog }
 func (m *Model) layoutPaths() paths.Layout { return m.deps.Layout }
-func (m *Model) cwd() string               { return m.deps.Cwd }
-func (m *Model) currentTeam() string       { return m.teamID }
+func (m *Model) cwd() string {
+	if m.sessionCwd != "" {
+		return m.sessionCwd
+	}
+	return m.deps.Cwd
+}
+func (m *Model) currentTeam() string { return m.teamID }
 
 // ConfigDir returns the directory holding settings.json and provider keys.
 func (m *Model) ConfigDir() string { return m.deps.ConfigDir }

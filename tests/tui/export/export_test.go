@@ -84,7 +84,7 @@ func TestMarkdown(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, want := range []string{
-		"# Review & merge <now>",
+		"# Review &amp; merge &lt;now&gt;",
 		"> **You**",
 		"Please review <script>alert(1)</script> & tell me",
 		"## Findings",
@@ -141,6 +141,12 @@ func TestText(t *testing.T) {
 		"connection reset by peer",
 		"turn 2",
 		"cwd: /tmp/project",
+		// Source-level shape: raw Markdown, role/thinking labels and one plain
+		// header for each tool (no viewport bar, preview or expand hint).
+		"## Findings",
+		"You\nPlease review",
+		"Thinking (2s)",
+		"bash  go test ./... — exit 1 — failed",
 	} {
 		require.Contains(t, out, want)
 	}
@@ -148,6 +154,9 @@ func TestText(t *testing.T) {
 	require.True(t, strings.HasSuffix(out, "\n"))
 	require.NotContains(t, out, "\x1b")
 	require.Equal(t, out, xansi.Strip(out), "plain text contains no ANSI escapes")
+	require.NotContains(t, out, "▍", "no user bar glyph")
+	require.NotContains(t, out, "ctrl+x")
+	require.NotContains(t, out, "click to expand")
 }
 
 func TestTextIncludesCompleteToolOutput(t *testing.T) {
@@ -160,8 +169,12 @@ func TestTextIncludesCompleteToolOutput(t *testing.T) {
 	}
 	out, err := export.String(blocks, testContext(), testOptions(export.Text))
 	require.NoError(t, err)
-	require.Contains(t, out, "output line 00")
+	for _, line := range lines {
+		require.Equal(t, 1, strings.Count(out, line), "line %q must appear exactly once", line)
+	}
 	require.Contains(t, out, "output line 79", "text export is not truncated at the viewport preview size")
+	require.NotContains(t, out, "ctrl+x")
+	require.NotContains(t, out, "click to expand")
 }
 
 func TestIncludeFlags(t *testing.T) {

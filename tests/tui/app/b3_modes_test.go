@@ -16,7 +16,7 @@ func TestB3ModeActionsAndCommands(t *testing.T) {
 	model := b3NewModel(t, app.Deps{})
 	b3Size(t, model, 100, 24)
 
-	_ = b3Press(model, 'p', tea.ModCtrl)
+	_ = b3Press(model, 'p', tea.ModAlt)
 	require.Equal(t, app.ModePlan, model.Mode())
 	require.Contains(t, b3TimelineText(model), "mutations and delegation are blocked")
 

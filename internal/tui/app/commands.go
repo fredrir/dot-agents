@@ -269,7 +269,7 @@ func (m *Model) onPick(event overlay.Event) tea.Cmd {
 		agent := m.session.Agent
 		return func() tea.Msg {
 			if err := agent.SetModel(event.Value); err != nil {
-				return toastMsg{text: err.Error(), level: toastError, until: time.Now().Add(toastFor)}
+				return newToast(err.Error(), toastError)
 			}
 			return nil
 		}
@@ -380,7 +380,7 @@ func (m *Model) listConversations() tea.Cmd {
 	return func() tea.Msg {
 		rows, err := q.ListConversations(m.ctx, conversationLimit)
 		if err != nil {
-			return toastMsg{text: err.Error(), level: toastError, until: time.Now().Add(toastFor)}
+			return newToast(err.Error(), toastError)
 		}
 		items := make([]palette.Item, 0, len(rows))
 		for _, row := range rows {
@@ -394,7 +394,7 @@ func (m *Model) listConversations() tea.Cmd {
 			items = append(items, palette.Item{Title: opener(row.Opener), Hint: hint, Value: row.ID})
 		}
 		if len(items) == 0 {
-			return toastMsg{text: "no other conversations", until: time.Now().Add(toastFor)}
+			return newToast("no other conversations", toastInfo)
 		}
 		return sessionsMsg{items: items}
 	}

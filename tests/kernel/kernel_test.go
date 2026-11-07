@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	team     = "team-1"
-	settings = `{"concurrency": 4, "maxDepth": 1}`
-	waitFor  = 5 * time.Second
-	tick     = 10 * time.Millisecond
+	team      = "team-1"
+	settings  = `{"concurrency": 4, "maxDepth": 1}`
+	rootToken = "test-root-token"
+	waitFor   = 5 * time.Second
+	tick      = 10 * time.Millisecond
 )
 
 type harness struct {
@@ -51,13 +52,14 @@ func (h *harness) boot() {
 	h.fake = fakes.NewRuntime()
 	h.kernel = kernel.New(kernel.Options{
 		Team: team, Cwd: h.dir, Socket: filepath.Join(h.dir, "k.sock"), Store: h.db,
-		Layout:     paths.Layout{Home: h.dir},
+		Layout:    paths.Layout{Home: h.dir},
+		RootToken: rootToken, SettingsJSON: []byte(settings), BridgeEntry: "/bridge/index.ts",
 		NewRuntime: func(kernel.Launcher) runtime.Runtime { return h.fake },
 	})
 	require.NoError(h.t, h.kernel.Start(context.Background()))
 	attached, err := h.kernel.Attach(context.Background(), kernel.AttachRequest{
 		Cwd: h.dir, Model: "ntnu/model", Thinking: "max",
-		Root: &kernel.RootAttach{SettingsJSON: []byte(settings), BridgeEntry: "/bridge/index.ts"},
+		Root: true, RootToken: rootToken,
 	})
 	require.NoError(h.t, err)
 	require.Empty(h.t, attached.Warnings)
@@ -131,9 +133,9 @@ func TestSpawnSendsIdentityPromptAndInheritsRoute(t *testing.T) {
 
 func TestSpawnInheritsTeamMode(t *testing.T) {
 	h := newHarness(t)
-	require.NoError(t, h.kernel.SetMode(kernel.ModePlan))
+	require.NoError(t, h.kernel.SetMode(kernel.ModeAuto))
 	process := h.spawn("scout")
-	require.Equal(t, kernel.ModePlan, process.Spec.Mode, "a child starts in the team's current mode")
+	require.Equal(t, kernel.ModeAuto, process.Spec.Mode, "a child starts in the team's current mode")
 }
 
 func TestModeChangeReachesLiveChildren(t *testing.T) {
@@ -297,7 +299,8 @@ func TestResumeUsesStoredTeamCwd(t *testing.T) {
 	fake := fakes.NewRuntime()
 	resumed := kernel.New(kernel.Options{
 		Team: team, Cwd: launch, Socket: filepath.Join(launch, "k2.sock"), Store: h.db,
-		Layout:     paths.Layout{Home: original},
+		Layout:    paths.Layout{Home: original},
+		RootToken: rootToken, SettingsJSON: []byte(settings), BridgeEntry: "/bridge/index.ts",
 		NewRuntime: func(kernel.Launcher) runtime.Runtime { return fake },
 	})
 	require.NoError(t, resumed.Start(context.Background()))
@@ -305,7 +308,7 @@ func TestResumeUsesStoredTeamCwd(t *testing.T) {
 
 	attached, err := resumed.Attach(context.Background(), kernel.AttachRequest{
 		Cwd: launch, Model: "ntnu/model", Thinking: "max",
-		Root: &kernel.RootAttach{SettingsJSON: []byte(settings), BridgeEntry: "/bridge/index.ts"},
+		Root: true, RootToken: rootToken,
 	})
 	require.NoError(t, err)
 

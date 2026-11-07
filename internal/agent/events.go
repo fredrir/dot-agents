@@ -20,7 +20,8 @@ const (
 	// handler or cancellation answers it.
 	EventApprovalRequested
 	// EventApprovalResolved reports the answer in Event.Decision; Event.Cancelled
-	// is set when the turn was aborted before anyone answered.
+	// is set when the turn was aborted before anyone answered and Event.TimedOut
+	// when Options.ApprovalTimeout expired.
 	EventApprovalResolved
 )
 
@@ -37,6 +38,7 @@ type Event struct {
 	Approval  *ApprovalRequest
 	Decision  Decision
 	Cancelled bool
+	TimedOut  bool
 }
 
 type Status struct {

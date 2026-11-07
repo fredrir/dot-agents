@@ -33,6 +33,15 @@ func newPermissionModal(request agent.ApprovalRequest, pending int) *permissionM
 	return &permissionModal{request: request, pending: max(pending, 1)}
 }
 
+func init() {
+	registerOverlay("permission-mode", func(m *Model, event overlay.Event) tea.Cmd {
+		if event.Action == "cycle" {
+			return m.cycleMode()
+		}
+		return m.SetMode(Mode(event.Value))
+	})
+}
+
 func (p *permissionModal) Kind() overlay.Kind { return overlay.Center }
 func (p *permissionModal) Title() string      { return "Permission needed" }
 
@@ -46,9 +55,12 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return p.answer("always"), nil, true
 		case "n", "N", "d", "D", "esc":
 			return p.answer("deny"), nil, true
-		case "ctrl+m", "ctrl+p":
-			// Let the shell switch modes: auto and plan settle pending requests.
-			return overlay.Event{}, nil, false
+		case "ctrl+m", "alt+m":
+			// The shell switches modes through an explicit event; a focused
+			// dialog never leaks a declined key into the app key handler.
+			return overlay.Event{Kind: "permission-mode", Action: "cycle"}, nil, true
+		case "ctrl+p", "alt+p":
+			return overlay.Event{Kind: "permission-mode", Value: string(ModePlan)}, nil, true
 		case "j", "down":
 			p.scroll++
 			return overlay.Event{}, nil, true
@@ -64,10 +76,29 @@ func (p *permissionModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 		}
 		// A focused permission dialog must never leak typing to the composer.
 		return overlay.Event{}, nil, true
-	case tea.PasteMsg, tea.MouseWheelMsg, tea.MouseClickMsg:
+	case tea.PasteMsg:
+		return overlay.Event{}, nil, true
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			p.scroll = max(p.scroll-modalWheelLines, 0)
+		case tea.MouseWheelDown:
+			p.scroll += modalWheelLines
+		default:
+		}
+		return overlay.Event{}, nil, true
+	case tea.MouseClickMsg:
+		// The approval body has no selectable rows; keep the click inside the
+		// dialog so it cannot reach the transcript behind it.
 		return overlay.Event{}, nil, true
 	}
 	return overlay.Event{}, nil, false
+}
+
+// Scroll moves the preview by delta lines; the shell forwards wheel and
+// pgup/pgdn here when the dialog declines them.
+func (p *permissionModal) Scroll(delta int) {
+	p.scroll = max(p.scroll+delta, 0)
 }
 
 func (p *permissionModal) answer(action string) overlay.Event {
@@ -283,6 +314,8 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 		classStyle = t.Agent
 	case agent.ToolClassReadOnly:
 		classStyle = t.Success
+	case agent.ToolClassOther:
+		// Other tools keep the neutral muted style.
 	}
 	label := b3OneLine(p.request.Label)
 	if label == "" {

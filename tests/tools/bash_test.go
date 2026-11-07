@@ -94,6 +94,25 @@ func TestBashBackgroundProcessDoesNotBlock(t *testing.T) {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 }
 
+func TestBashStripsKernelCredentialsFromEnvironment(t *testing.T) {
+	t.Setenv("DOT_AGENTS_SOCKET", "/tmp/secret.sock")
+	t.Setenv("DOT_AGENTS_AGENT_ID", "agent-secret")
+	t.Setenv("DOT_AGENTS_LEASE_EPOCH", "42")
+	t.Setenv("DOT_AGENTS_DIALOG_ID", "7")
+	t.Setenv("DOT_AGENTS_ROOT_TOKEN", "root-secret")
+	t.Setenv("DOT_AGENTS_OTHER", "also-secret")
+	t.Setenv("KEEP_ME", "visible")
+
+	result := run(t, tools.Workspace{Cwd: t.TempDir()}, "bash", map[string]any{
+		"command": "env | grep '^DOT_AGENTS_' || true; printf 'keep=%s\\n' \"$KEEP_ME\"; test -n \"$PATH\" && echo path-ok",
+	})
+	require.False(t, result.IsError, result.Text)
+	require.NotContains(t, result.Text, "DOT_AGENTS_")
+	require.NotContains(t, result.Text, "root-secret")
+	require.Contains(t, result.Text, "keep=visible")
+	require.Contains(t, result.Text, "path-ok")
+}
+
 func TestBashSpillsLongOutput(t *testing.T) {
 	spillDir := t.TempDir()
 	result := run(t, tools.Workspace{Cwd: t.TempDir(), Spill: spillDir}, "bash", map[string]any{"command": "seq 1 5000"})

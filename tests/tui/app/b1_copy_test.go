@@ -46,7 +46,7 @@ func TestB1CopySelectedBlock(t *testing.T) {
 	model.View()
 
 	model.Viewport().Select(user)
-	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModShift})
+	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModAlt})
 	require.NotNil(t, cmd)
 	text, ok := b1Clipboard(t, cmd)
 	require.True(t, ok, "copy returns a clipboard command")
@@ -67,7 +67,7 @@ func TestB1CopyFallsBackToLastAssistantProse(t *testing.T) {
 	model.AppendBlock(&transcript.Prose{Text: "newest answer"})
 	model.View()
 
-	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModShift})
+	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModAlt})
 	require.NotNil(t, cmd)
 	text, ok := b1Clipboard(t, cmd)
 	require.True(t, ok)
@@ -79,7 +79,7 @@ func TestB1CopyFallsBackToLastAssistantProse(t *testing.T) {
 func TestB1CopyNothingToasts(t *testing.T) {
 	model := b1NewModel(t, app.Deps{})
 	b1Size(t, model, 100, 24)
-	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModShift})
+	cmd := b1Press(model, tea.KeyPressMsg{Code: 'c', Mod: tea.ModAlt})
 	require.NotNil(t, cmd)
 	b1Drain(model, cmd)
 	require.Contains(t, b1View(model), "nothing to copy")

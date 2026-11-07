@@ -47,6 +47,18 @@ func Ensure(dirs ...string) error {
 		if err := os.MkdirAll(dir, dirMode); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", dir, err)
+		}
+		if info.Mode().Perm() == dirMode {
+			continue
+		}
+		// MkdirAll leaves an existing directory's mode alone. Tighten it so
+		// state, sessions and logs are never group/world readable.
+		if err := os.Chmod(dir, dirMode); err != nil {
+			return fmt.Errorf("secure %s: %w", dir, err)
+		}
 	}
 	return nil
 }

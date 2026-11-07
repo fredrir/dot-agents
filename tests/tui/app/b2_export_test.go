@@ -15,7 +15,7 @@ import (
 
 func b2OpenExport(t *testing.T, model *app.Model) {
 	t.Helper()
-	_, _ = model.Update(b2KeyPress("ctrl+shift+e"))
+	_, _ = model.Update(b2KeyPress("alt+e"))
 	require.Equal(t, "Export transcript", model.Snapshot().ModalTitle)
 }
 

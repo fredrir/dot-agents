@@ -13,6 +13,7 @@ import (
 
 	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/models"
+	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/tui/app"
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
@@ -24,6 +25,9 @@ func b1NewModel(t *testing.T, deps app.Deps) *app.Model {
 	}
 	if deps.Catalog == nil {
 		deps.Catalog = models.New(config.File{}, nil)
+	}
+	if deps.Layout.Home == "" {
+		deps.Layout = paths.Layout{Home: t.TempDir()}
 	}
 	model := app.New(t.Context(), deps)
 	t.Cleanup(func() { model.Shutdown(t.Context()) })

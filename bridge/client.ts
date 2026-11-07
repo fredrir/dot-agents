@@ -9,6 +9,9 @@ import { KernelService } from "./gen/dotagents/v1/kernel_pb.ts";
 
 export type KernelClient = Client<typeof KernelService>;
 
+// The kernel accepts exactly one root attach, authenticated by this header.
+export const ROOT_TOKEN_HEADER = "X-Dot-Agents-Root-Token";
+
 export interface Caller {
   agentId: string;
   leaseEpoch: bigint;

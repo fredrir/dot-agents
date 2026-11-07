@@ -1,10 +1,23 @@
+import { randomBytes } from "node:crypto";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { Launcher } from "./launcher.ts";
 
 const START_TIMEOUT_MS = 15_000;
 const STOP_TIMEOUT_MS = 20_000;
 const STDERR_TAIL_CHARS = 2000;
+
+const ENV_ROOT_TOKEN = "DOT_AGENTS_ROOT_TOKEN";
+const ENV_SETTINGS_JSON = "DOT_AGENTS_SETTINGS_JSON";
+const ENV_BRIDGE_ENTRY = "DOT_AGENTS_BRIDGE_ENTRY";
+const ENV_LAUNCHER = "DOT_AGENTS_LAUNCHER";
+
+export interface KernelConfig {
+  settingsJson: string;
+  bridgeEntry: string;
+  launcher: Launcher;
+}
 
 export function resolveKernelBinary(
   configured: string | undefined,
@@ -19,15 +32,25 @@ export class KernelProcess {
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     readonly socket: string,
+    readonly rootToken: string,
   ) {}
 
   static start(
     binary: string,
     team: string,
     cwd: string,
+    config: KernelConfig,
   ): Promise<KernelProcess> {
+    const rootToken = randomBytes(32).toString("base64url");
     const child = spawn(binary, ["kernel", "--team", team, "--cwd", cwd], {
       stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        [ENV_ROOT_TOKEN]: rootToken,
+        [ENV_SETTINGS_JSON]: config.settingsJson,
+        [ENV_BRIDGE_ENTRY]: config.bridgeEntry,
+        [ENV_LAUNCHER]: JSON.stringify(config.launcher),
+      },
     });
     return new Promise((resolve, reject) => {
       let stdout = "";
@@ -51,7 +74,7 @@ export class KernelProcess {
         }
         child.stderr.removeAllListeners("data");
         child.stderr.resume();
-        resolve(new KernelProcess(child, socket));
+        resolve(new KernelProcess(child, socket, rootToken));
       };
       const onExit = (code: number | null) =>
         settle(new Error(`kernel exited (${code ?? "signal"})`));

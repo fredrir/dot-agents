@@ -15,12 +15,19 @@ func (m *Model) paste(content string) {
 		m.area.DeleteSelection()
 	}
 	m.area.InsertString(text)
+	value := m.area.Value()
+	if value == before.value {
+		// A control-only paste (escape sequences, NULs) is filtered by the
+		// textarea. It is not an edit: keep redo intact and do not add an
+		// undo step that would restore the same text.
+		return
+	}
 	m.area.SetHeight(m.area.Height())
-	m.syncPrompt()
+	m.syncPromptValue(value)
 	m.pushUndo(before)
 	m.redo = nil
 	m.lastKind = editNone
-	m.recall, m.draft = -1, ""
+	m.keepBrowsing()
 	m.refreshCompletion()
 }
 

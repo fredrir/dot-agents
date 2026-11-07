@@ -2,11 +2,13 @@
 //
 // Three formats are supported: Markdown, plain text and a standalone HTML
 // document. Markdown and HTML use the blocks' source text (never the ANSI
-// rendered form) so the result is useful outside the terminal. Plain text uses
-// the same renderer as the viewport and strips ANSI escapes.
+// rendered form) so the result is useful outside the terminal. Plain text is
+// built from the same source fields, wrapped to Options.Width, and omits the
+// viewport's interactive affordances (user bar, tool previews, expand hints).
 package export
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -63,8 +65,8 @@ func ParseFormat(s string) (Format, error) {
 // Format is the format written by Write and String; its zero value is
 // Markdown. Cwd and Now are optional header metadata (Now defaults to
 // time.Now). Title defaults to "Transcript". Width only affects plain-text
-// rendering and the rendered fallback for unknown blocks, and defaults to the
-// context width or 80.
+// rendering and the rendered fallback for unknown blocks; plain-text lines are
+// wrapped to it. It defaults to the context width or 80.
 type Options struct {
 	Title           string
 	Width           int
@@ -214,8 +216,9 @@ func trimBlankLines(lines []string) []string {
 // joiner accumulates sections separated by exactly one blank line and always
 // ends with a single newline.
 type joiner struct {
-	b   strings.Builder
-	any bool
+	b     strings.Builder
+	any   bool
+	ended bool
 }
 
 func (j *joiner) add(section string) {
@@ -223,18 +226,39 @@ func (j *joiner) add(section string) {
 	if strings.TrimSpace(section) == "" {
 		return
 	}
+	j.separator()
+	j.b.WriteString(section)
+}
+
+// addBytes is add for callers that keep their section in a reusable byte
+// buffer; it avoids turning the section into a string first.
+func (j *joiner) addBytes(section []byte) {
+	section = bytes.Trim(section, "\n")
+	if len(bytes.TrimSpace(section)) == 0 {
+		return
+	}
+	j.separator()
+	j.b.Write(section)
+}
+
+func (j *joiner) separator() {
 	if j.any {
 		j.b.WriteString("\n\n")
 	}
-	j.b.WriteString(section)
 	j.any = true
 }
 
+// String writes the trailing newline into the builder and returns its contents
+// without copying. It is the last call made on a joiner.
 func (j *joiner) String() string {
 	if !j.any {
 		return ""
 	}
-	return j.b.String() + "\n"
+	if !j.ended {
+		j.b.WriteByte('\n')
+		j.ended = true
+	}
+	return j.b.String()
 }
 
 func duration(d time.Duration) string {

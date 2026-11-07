@@ -13,6 +13,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/receipt"
 	"github.com/fredrir/dot-agents/internal/store"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
+	"github.com/fredrir/dot-agents/internal/textsafe"
 )
 
 type teamFlag struct {
@@ -79,7 +80,7 @@ func (c *lsCmd) Run(e env) (err error) {
 		}
 		out.line("TEAM\tUPDATED\tCWD")
 		for _, team := range teams {
-			out.line("%s\t%s\t%s", team.ID, stamp(team.UpdatedAt), team.Cwd)
+			out.line("%s\t%s\t%s", cell(team.ID), stamp(team.UpdatedAt), cell(team.Cwd))
 		}
 		return out.flush()
 	}
@@ -91,12 +92,12 @@ func (c *lsCmd) Run(e env) (err error) {
 	if err != nil {
 		return err
 	}
-	out.line("team %s  %s\n", team.ID, team.Cwd)
+	out.line("team %s  %s\n", cell(team.ID), cell(team.Cwd))
 	out.line("AGENT\tSTATUS\tTURNS\tTOOLS\tIN\tOUT\tCACHE\tCONTEXT\tDESCRIPTION")
 	for _, agent := range agents {
 		out.line("%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%s",
-			domain.Address(agent.Path), agent.Status, agent.Turns, agent.ToolCalls, agent.InputTokens,
-			agent.OutputTokens, agent.CacheRead, agent.ContextTokens, agent.Description)
+			cell(domain.Address(agent.Path)), cell(agent.Status), agent.Turns, agent.ToolCalls, agent.InputTokens,
+			agent.OutputTokens, agent.CacheRead, agent.ContextTokens, cell(agent.Description))
 	}
 	return out.flush()
 }
@@ -154,7 +155,7 @@ func (c *contextCmd) Run(e env) (err error) {
 		if err := os.WriteFile(c.Export, encoded, 0o600); err != nil {
 			return fmt.Errorf("export: %w", err)
 		}
-		fmt.Println(c.Export)
+		fmt.Println(cell(c.Export))
 		return nil
 	}
 	if c.JSON {
@@ -178,13 +179,9 @@ func (c *contextCmd) load(ctx context.Context, q *storedb.Queries) (receiptRepor
 	if err != nil {
 		return receiptReport{}, fmt.Errorf("no receipt yet for %s", c.Agent)
 	}
-	var breakdown receipt.Breakdown
-	var files []receipt.ContextFile
-	var skills []string
-	for column, into := range map[string]any{row.Breakdown: &breakdown, row.ContextFiles: &files, row.Skills: &skills} {
-		if err := json.Unmarshal([]byte(column), into); err != nil {
-			return receiptReport{}, fmt.Errorf("decode receipt: %w", err)
-		}
+	breakdown, files, skills, err := decodeReceipt(row)
+	if err != nil {
+		return receiptReport{}, err
 	}
 	report := receiptReport{
 		Agent: domain.Address(agent.Path), Team: team.ID, CapturedAt: stamp(row.CapturedAt), Requests: row.RequestCount,
@@ -197,36 +194,55 @@ func (c *contextCmd) load(ctx context.Context, q *storedb.Queries) (receiptRepor
 	return report, nil
 }
 
+// decodeReceipt decodes each receipt column on its own. Keying a map by the
+// JSON payload would collapse identical columns (for example two empty arrays)
+// and leave one field undecoded; map iteration must not decide what is valid.
+func decodeReceipt(row storedb.Receipt) (receipt.Breakdown, []receipt.ContextFile, []string, error) {
+	var breakdown receipt.Breakdown
+	if err := json.Unmarshal([]byte(row.Breakdown), &breakdown); err != nil {
+		return receipt.Breakdown{}, nil, nil, fmt.Errorf("decode receipt breakdown: %w", err)
+	}
+	var files []receipt.ContextFile
+	if err := json.Unmarshal([]byte(row.ContextFiles), &files); err != nil {
+		return receipt.Breakdown{}, nil, nil, fmt.Errorf("decode receipt context files: %w", err)
+	}
+	var skills []string
+	if err := json.Unmarshal([]byte(row.Skills), &skills); err != nil {
+		return receipt.Breakdown{}, nil, nil, fmt.Errorf("decode receipt skills: %w", err)
+	}
+	return breakdown, files, skills, nil
+}
+
 func (c *contextCmd) print(report receiptReport) error {
 	out := newTable(os.Stdout)
-	out.line("agent %s  team %s  captured %s  requests %d", report.Agent, report.Team, report.CapturedAt, report.Requests)
+	out.line("agent %s  team %s  captured %s  requests %d", cell(report.Agent), cell(report.Team), cell(report.CapturedAt), report.Requests)
 	if report.InputTokens > 0 {
 		out.line("input tokens %d (provider-reported, %d from cache)", report.InputTokens, report.CacheRead)
 	} else {
 		out.line("input tokens not reported yet")
 	}
-	out.line("payload %s (%d bytes)\n", report.PayloadPath, report.PayloadBytes)
+	out.line("payload %s (%d bytes)\n", cell(report.PayloadPath), report.PayloadBytes)
 	out.line("CATEGORY\tCHARS\tTOKENS (EST.)")
 	for _, row := range report.Categories {
-		out.line("%s\t%d\t%d", row.Name, row.Chars, row.EstimatedTokens)
+		out.line("%s\t%d\t%d", cell(row.Name), row.Chars, row.EstimatedTokens)
 	}
 	if len(report.ContextFiles) > 0 {
 		out.line("\nCONTEXT FILE\tCHARS\t")
 		for _, file := range report.ContextFiles {
-			out.line("%s\t%d\t", file.Path, file.Chars)
+			out.line("%s\t%d\t", cell(file.Path), file.Chars)
 		}
 	}
 	if err := out.flush(); err != nil {
 		return err
 	}
 	if len(report.Skills) > 0 {
-		fmt.Printf("\nskills: %s\n", strings.Join(report.Skills, ", "))
+		fmt.Printf("\nskills: %s\n", cells(report.Skills))
 	}
-	fmt.Printf("\ntools: %s\n", strings.Join(report.Tools, ", "))
+	fmt.Printf("\ntools: %s\n", cells(report.Tools))
 	if !c.Full {
 		return nil
 	}
-	fmt.Printf("\n--- system prompt ---\n%s\n", report.System)
+	fmt.Printf("\n--- system prompt ---\n%s\n", textsafe.Display(report.System))
 	payload, err := os.ReadFile(report.PayloadPath)
 	if err != nil {
 		return fmt.Errorf("read payload: %w", err)
@@ -241,6 +257,6 @@ func (c *contextCmd) print(report receiptReport) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\n--- tool schemas ---\n%s\n", indented)
+	fmt.Printf("\n--- tool schemas ---\n%s\n", textsafe.Display(string(indented)))
 	return nil
 }

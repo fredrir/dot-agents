@@ -18,6 +18,7 @@ import (
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
 	"github.com/fredrir/dot-agents/internal/tui/palette"
+	"github.com/fredrir/dot-agents/internal/tui/transcript"
 )
 
 type exportRow int
@@ -37,6 +38,15 @@ func init() {
 	registerOverlay("export-write", func(m *Model, event overlay.Event) tea.Cmd {
 		return m.onExportWrite(event)
 	})
+	registerMessage(func(m *Model, msg exportWrittenMsg) tea.Cmd { return m.onExportWritten(msg) })
+}
+
+// exportWrittenMsg reports an export rendered and written off the UI thread.
+type exportWrittenMsg struct {
+	event  overlay.Event
+	dialog *exportDialog
+	path   string
+	err    error
 }
 
 // b2ExportRequest is the payload of the "export-write" overlay event.
@@ -206,6 +216,8 @@ func (d *exportDialog) toggle() {
 	case exportRowTools:
 		d.includeTools = !d.includeTools
 	case exportRowPath:
+	case exportRowCount:
+		// Sentinel; move/click clamp to the last real row.
 	}
 }
 
@@ -349,28 +361,48 @@ func (m *Model) onExportWrite(event overlay.Event) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	path, err := m.writeTranscriptExport(request)
+	// Snapshot everything the export needs before leaving Update; rendering and
+	// the file write then happen in a Cmd rather than blocking the UI.
+	width := request.Width
+	if width <= 0 {
+		width = 80
+	}
+	title, blocks, cwd := b2ExportTitle(m), append([]transcript.Block(nil), m.blocks()...), m.cwd()
+	ctx := m.renderContext(width)
+	ctx.Highlight = nil
 	dialog := m.exportDialogInStack()
-	if err != nil {
+	return func() tea.Msg {
+		path, err := writeTranscriptExport(request, title, blocks, ctx, cwd)
+		return exportWrittenMsg{event: event, dialog: dialog, path: path, err: err}
+	}
+}
+
+func (m *Model) onExportWritten(msg exportWrittenMsg) tea.Cmd {
+	dialog := msg.dialog
+	if m.exportDialogInStack() != dialog {
+		dialog = nil
+	}
+	if msg.err != nil {
 		if dialog != nil {
-			dialog.err = err.Error()
+			dialog.err = msg.err.Error()
 			dialog.status = ""
 		}
-		m.addIssue(IssueError, "transcript could not be exported", err.Error(), true, func() tea.Cmd {
+		event := msg.event
+		m.addIssue(IssueError, "transcript could not be exported", msg.err.Error(), true, func() tea.Cmd {
 			return m.onExportWrite(event)
 		})
-		return m.notify("export failed: "+oneLine(err.Error()), toastError)
+		return m.notify("export failed: "+oneLine(msg.err.Error()), toastError)
 	}
 	if dialog != nil {
 		dialog.err = ""
-		dialog.status = "wrote " + path
+		dialog.status = "wrote " + msg.path
 	}
-	return m.notify("exported to "+path, toastInfo)
+	return m.notify("exported to "+msg.path, toastInfo)
 }
 
-// writeTranscriptExport renders the current feed and writes it atomically
-// enough for a report: directories 0700, file 0600.
-func (m *Model) writeTranscriptExport(request b2ExportRequest) (string, error) {
+// writeTranscriptExport renders a pre-captured transcript snapshot and writes
+// it atomically: directories 0700, file 0600.
+func writeTranscriptExport(request b2ExportRequest, title string, blocks []transcript.Block, ctx transcript.Context, cwd string) (string, error) {
 	destination := strings.TrimSpace(request.Dir)
 	if destination == "" {
 		return "", fmt.Errorf("choose a destination directory")
@@ -380,20 +412,19 @@ func (m *Model) writeTranscriptExport(request b2ExportRequest) (string, error) {
 			destination = filepath.Join(home, strings.TrimPrefix(destination, "~"))
 		}
 	}
-	title := b2ExportTitle(m)
 	path, err := b2ExportFilePath(destination, title, request.Format)
 	if err != nil {
 		return "", err
 	}
-	width := request.Width
+	width := ctx.Width
 	if width <= 0 {
 		width = 80
 	}
 	var buffer bytes.Buffer
-	if err := export.Write(&buffer, m.blocks(), m.renderContext(width), export.Options{
+	if err := export.Write(&buffer, blocks, ctx, export.Options{
 		Title: title, Width: width,
 		IncludeThinking: request.IncludeThinking, IncludeTools: request.IncludeTools,
-		Theme: m.theme, Format: request.Format, Cwd: m.cwd(),
+		Theme: ctx.Theme, Format: request.Format, Cwd: cwd,
 	}); err != nil {
 		return "", err
 	}

@@ -1,0 +1,30 @@
+  ╭─ bash go test ./... ─────────────────────────────────────────────────────────────────────────╮
+  │ # ▸ ok   ./internal/tui/app                                                                  │
+  │ # │ FAIL ./internal/tui/find                                                                 │
+  │ # │ --- FAIL: TestSearch (<dur>)                                                             │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  │                                                                                              │
+  ╰─ bash go test ./... #–#/# ? keys · / search · y copy · esc close ────────────────────────────╯
+  ⠋ opening session
+  ─ → lead  opening ───────────────────────────────────────────────────────────────────── normal ─
+  ›
+  ─ / commands · ? help · ctrl+g agents · ctrl+f search ───────────────────────────────── normal ─
+  GPT  high                                                                              notify on

@@ -23,6 +23,7 @@ func (a *Agent) turn(parent context.Context) error {
 	defer cancel()
 	a.mu.Lock()
 	a.running, a.cancel = true, cancel
+	a.resetDenialsLocked()
 	a.mu.Unlock()
 	a.observe(Event{Kind: EventRunStarted})
 	a.report(parent, a.host.ReportActivity(context.WithoutCancel(parent), true))
@@ -80,6 +81,12 @@ func (a *Agent) steps(ctx context.Context) (bool, error) {
 			a.observe(Event{Kind: EventToolEnded, Part: call, Message: result})
 			if err := a.commit(ctx, result); err != nil {
 				return false, err
+			}
+			if a.turnPaused() {
+				if err := a.pauseRemaining(ctx, calls[i+1:]); err != nil {
+					return false, err
+				}
+				return false, nil
 			}
 		}
 		if stopped(ctx) {
@@ -172,6 +179,24 @@ func (a *Agent) abortCalls(ctx context.Context, calls []llm.Part) error {
 	results := make([]llm.Message, 0, len(calls))
 	for _, call := range calls {
 		results = append(results, llm.ToolResult(call, abortedResult, "aborted", true))
+	}
+	return a.commit(ctx, results...)
+}
+
+// pauseRemaining closes out the rest of a reply after the denial brake fired,
+// so every tool call still has a result and the turn can end without the model
+// receiving an orphan call. Read-only calls stop too: the user asked the agent
+// to wait for direction.
+func (a *Agent) pauseRemaining(ctx context.Context, calls []llm.Part) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	results := make([]llm.Message, 0, len(calls))
+	for _, call := range calls {
+		blocked := pausedBlocked(call)
+		result := llm.ToolResult(call, blocked.Text, blocked.Summary, blocked.IsError)
+		results = append(results, result)
+		a.observe(Event{Kind: EventToolEnded, Part: call, Message: result})
 	}
 	return a.commit(ctx, results...)
 }

@@ -93,7 +93,7 @@ func (c *pinsCmd) Run(e env) (err error) {
 	out := newTable(os.Stdout)
 	out.line("ID\tAUTHOR\tCREATED\tTEXT")
 	for _, pin := range pins {
-		out.line("%d\t%s\t%s\t%s", pin.ID, pin.Author, stamp(pin.CreatedAt), pin.Body)
+		out.line("%d\t%s\t%s\t%s", pin.ID, cell(pin.Author), stamp(pin.CreatedAt), cell(pin.Body))
 	}
 	return out.flush()
 }

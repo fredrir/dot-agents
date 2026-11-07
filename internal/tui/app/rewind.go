@@ -163,7 +163,7 @@ func b3CheckpointPreview(target RewindTarget) string {
 }
 
 // OpenRewind shows the picker with an injected apply function. It is the test
-// seam; the ctrl+shift+r action uses openRewindPicker.
+// seam; the alt+w action uses openRewindPicker.
 func (m *Model) OpenRewind(targets []RewindTarget, apply RewindApplyFunc) tea.Cmd {
 	return m.pushModal(&rewindModal{targets: targets, apply: apply})
 }
@@ -185,10 +185,11 @@ func (m *Model) openRewindPicker() tea.Cmd {
 }
 
 type rewindModal struct {
-	targets  []RewindTarget
-	selected int
-	apply    RewindApplyFunc
-	scroll   int
+	targets    []RewindTarget
+	selected   int
+	apply      RewindApplyFunc
+	scroll     int
+	listHeight int
 }
 
 var _ overlay.Modal = (*rewindModal)(nil)
@@ -228,10 +229,40 @@ func (r *rewindModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 			return overlay.Close(), nil, true
 		}
 		return overlay.Event{}, nil, true
-	case tea.PasteMsg, tea.MouseWheelMsg, tea.MouseClickMsg:
+	case tea.PasteMsg:
+		return overlay.Event{}, nil, true
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			r.move(-1)
+		case tea.MouseWheelDown:
+			r.move(1)
+		default:
+		}
+		return overlay.Event{}, nil, true
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			r.click(msg.Y)
+		}
 		return overlay.Event{}, nil, true
 	}
 	return overlay.Event{}, nil, false
+}
+
+// Scroll moves the selected row; the shell forwards wheel and pgup/pgdn here
+// when the dialog declines them.
+func (r *rewindModal) Scroll(delta int) { r.move(delta) }
+
+// click selects the list row under the translated content Y coordinate.
+func (r *rewindModal) click(y int) {
+	row := y - 1 // the first content line is the header
+	if row < 0 || row >= r.listHeight {
+		return
+	}
+	index := r.scroll + row
+	if index >= 0 && index < len(r.targets) {
+		r.selected = index
+	}
 }
 
 func (r *rewindModal) move(delta int) {
@@ -263,6 +294,7 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 		t = theme.New(true)
 	}
 	if len(r.targets) == 0 {
+		r.listHeight = 0
 		lines := []string{
 			b3Fit(t.Text.Bold(true).Render("Nothing to rewind"), width),
 			"",
@@ -294,6 +326,7 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 
 	reserved := 5
 	listHeight := max(height-reserved, 1)
+	r.listHeight = listHeight
 	if r.selected < r.scroll {
 		r.scroll = r.selected
 	}

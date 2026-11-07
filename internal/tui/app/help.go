@@ -154,6 +154,10 @@ func (h *b1HelpModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	return overlay.Event{}, nil, false
 }
 
+// Scroll moves the help viewport; the shell forwards wheel and pgup/pgdn here
+// when the dialog declines them.
+func (h *b1HelpModal) Scroll(delta int) { h.scroll(delta) }
+
 func (h *b1HelpModal) scroll(delta int) {
 	h.top = max(h.top+delta, 0)
 }
@@ -233,8 +237,8 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 		hintOr(m, keymap.Search, "ctrl+f") + " searches rendered transcript lines; enter keeps matches, n/N step and esc clears.",
 		hintOr(m, keymap.History, "ctrl+r") + " searches prompt history; enter inserts into the composer without sending.",
 		hintOr(m, keymap.Output, "ctrl+x") + " opens the selected or newest tool output, with its own search and copy.",
-		hintOr(m, keymap.Rewind, "ctrl+shift+r") + " reopens a checkpoint; " + hintOr(m, keymap.Sessions, "ctrl+s") + " browses past sessions.",
-		hintOr(m, keymap.Export, "ctrl+shift+e") + " exports the current transcript; " + hintOr(m, keymap.Preferences, "ctrl+,") + " edits display settings and keybindings.",
+		hintOr(m, keymap.Rewind, "alt+w") + " reopens a checkpoint; " + hintOr(m, keymap.Sessions, "alt+s") + " browses past sessions.",
+		hintOr(m, keymap.Export, "alt+e") + " exports the current transcript; " + hintOr(m, keymap.Preferences, "ctrl+,") + " edits display settings and keybindings.",
 		"shift+drag selects text in most terminals.",
 	}
 	for _, tip := range tips {

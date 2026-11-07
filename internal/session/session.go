@@ -63,9 +63,15 @@ func Open(ctx context.Context, opts Options) (*Session, error) {
 		return nil, err
 	}
 	socket := opts.Layout.Socket(team)
+	rootToken, err := kernel.GenerateRootToken()
+	if err != nil {
+		return nil, err
+	}
 	k := kernel.New(kernel.Options{
 		Team: team, Cwd: opts.Cwd, Socket: socket, Store: opts.Store, Layout: opts.Layout,
-		Logger: opts.Logger.With("team", team),
+		Logger:    opts.Logger.With("team", team),
+		RootToken: rootToken, SettingsJSON: opts.Catalog.File().Subagents,
+		Launcher: kernel.Launcher{Command: opts.Executable, Args: []string{AgentCommand}},
 		NewRuntime: func(l kernel.Launcher) runtime.Runtime {
 			return native.Runtime{Command: l.Command, Args: l.Args, Init: childInit(opts.Catalog)}
 		},
@@ -81,21 +87,19 @@ func Open(ctx context.Context, opts Options) (*Session, error) {
 	}
 	s.server = server
 	go func() { _ = server.Serve() }()
-	if err := s.attach(ctx, opts, socket); err != nil {
+	if err := s.attach(ctx, opts, socket, rootToken); err != nil {
 		s.Close(context.WithoutCancel(ctx))
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Session) attach(ctx context.Context, opts Options, socket string) error {
+func (s *Session) attach(ctx context.Context, opts Options, socket, rootToken string) error {
 	member, attachment, warnings, err := client.AttachRoot(ctx, client.Dial(socket), client.Root{
 		Route: client.Route{
 			SessionFile: s.Team, SessionID: s.Team, Cwd: opts.Cwd, Model: opts.Model, Thinking: opts.Thinking,
 		},
-		SettingsJSON: opts.Catalog.File().Subagents,
-		Command:      opts.Executable,
-		Args:         []string{AgentCommand},
+		Token: rootToken,
 	})
 	if err != nil {
 		return err

@@ -7,11 +7,14 @@ package app
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/fredrir/dot-agents/internal/config"
+	"github.com/fredrir/dot-agents/internal/luaconfig"
 	"github.com/fredrir/dot-agents/internal/models"
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/onboarding"
@@ -167,6 +170,9 @@ func (m *Model) onOnboardingSave(event overlay.Event) tea.Cmd {
 	if strings.TrimSpace(path) == "" {
 		return m.onboardingSaveFailed(nil, "no configuration path is available")
 	}
+	if m.configIsLua(path) {
+		return m.luaConfigSaveRefused(path)
+	}
 	if err := config.Save(path, file); err != nil {
 		return m.onboardingSaveFailed(err, err.Error())
 	}
@@ -180,6 +186,28 @@ func (m *Model) onOnboardingSave(event overlay.Event) tea.Cmd {
 	m.deps.ConfigErr = nil
 	team := m.currentTeam()
 	return tea.Batch(m.notify("model configured", toastInfo), m.open(team, "", ""))
+}
+
+// configIsLua reports whether the wizard must not write JSON to path. The
+// source format covers explicit extensionless Lua files; the content sniff
+// covers files created after startup.
+func (m *Model) configIsLua(path string) bool {
+	return strings.EqualFold(m.deps.ConfigFormat, "lua") || luaconfig.IsLua(path)
+}
+
+// luaConfigSaveRefused keeps the wizard open and explains how to edit Lua by
+// hand. The setup wizard builds a config.File, which cannot preserve the
+// functions, locals and comments of a Lua chunk, so writing JSON over init.lua
+// would destroy the user's configuration.
+func (m *Model) luaConfigSaveRefused(path string) tea.Cmd {
+	text := "configuration is Lua 5.5; edit " + path
+	detail := "$EDITOR " + path + " — the setup wizard only writes settings.json"
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		text = "configuration is Lua 5.5; create " + path
+		detail = "run dot-agents config init, then edit " + path
+	}
+	m.addIssue(IssueError, text, detail, true, nil)
+	return m.notify("Lua configuration: edit "+path, toastWarn)
 }
 
 func (m *Model) onboardingSaveFailed(err error, detail string) tea.Cmd {

@@ -173,26 +173,16 @@ func (m *Model) returnToLead() tea.Cmd {
 	return m.switchRecipient(domainRoot, true)
 }
 
-// saveDraft stores the composer value for the current recipient.
+// saveDraft stores the composer value for the current recipient, writing the
+// per-recipient draft file as well as the in-memory copy.
 func (m *Model) saveDraft() {
-	if m.drafts == nil {
-		m.drafts = map[string]string{}
-	}
-	value := m.input.Value()
-	if value == "" {
-		delete(m.drafts, m.Recipient())
-		return
-	}
-	m.drafts[m.Recipient()] = value
+	m.persistDraft(m.Recipient(), m.input.Value())
 }
 
-// restoreDraft loads the draft for name, replacing the composer contents.
+// restoreDraft loads the draft for name from disk (falling back to memory),
+// replacing the composer contents.
 func (m *Model) restoreDraft(name string) {
-	if draft := m.drafts[normalRecipient(name)]; draft != "" {
-		m.input.SetValue(draft)
-		return
-	}
-	m.input.Reset()
+	m.loadRecipientDraft(name)
 }
 
 // Drafts returns a copy of every recipient draft.
@@ -249,17 +239,11 @@ func (m *Model) unqueue(texts []string) {
 	m.feed.Unqueue(texts)
 }
 
-// queueEdit pulls the newest queued message back into the composer, preserving
-// the order of the rest. Phase C can swap this for agent.Queued/UpdateQueued.
+// queueEdit pulls the newest queued typed message back into the composer for
+// editing. Phase C replaces the old in-memory-only implementation with one
+// that also removes the message from the live agent queue.
 func (m *Model) queueEdit() tea.Cmd {
-	if len(m.queued) == 0 {
-		return m.notify("no queued messages", toastInfo)
-	}
-	text := m.queued[len(m.queued)-1]
-	m.queued = m.queued[:len(m.queued)-1]
-	m.feed.Unqueue([]string{text})
-	m.restoreComposer(text)
-	return nil
+	return m.beginQueueEdit()
 }
 
 // Queue returns a copy of the queued typed messages.
