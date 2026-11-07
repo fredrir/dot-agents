@@ -69,7 +69,9 @@ func (m *Model) Remember(text string) { m.input.Remember(text) }
 // Viewport exposes the visible transcript viewport (root or child view).
 func (m *Model) Viewport() *transcript.Viewport { return m.viewport() }
 
-// WelcomeStatus returns the facts the welcome screen would render.
+// WelcomeStatus returns the empty-screen facts. The welcome itself draws only
+// the version, model, thinking, cwd, configured and working fields; the rest
+// feed the first-run setup and issue banner.
 func (m *Model) WelcomeStatus() welcome.Status { return m.welcomeStatus() }
 
 // LastLayout returns the geometry of the last rendered frame.
