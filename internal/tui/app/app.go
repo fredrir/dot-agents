@@ -424,6 +424,7 @@ func (m *Model) quit() tea.Cmd {
 	if m.quitting {
 		return nil
 	}
+	m.saveDraft()
 	m.quitting = true
 	m.detach()
 	s := m.session

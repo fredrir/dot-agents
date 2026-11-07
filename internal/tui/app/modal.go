@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -241,7 +242,8 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 		case tea.PasteMsg:
 			return cmd, true
 		case tea.KeyPressMsg:
-			if msg.Text != "" || msg.Code == tea.KeyEnter || msg.Code == tea.KeyTab {
+			printable := msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && unicode.IsPrint(msg.Code)
+			if msg.Text != "" || printable || msg.Code == tea.KeyEnter || msg.Code == tea.KeyTab {
 				return cmd, true
 			}
 		}

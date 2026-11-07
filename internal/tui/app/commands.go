@@ -44,7 +44,7 @@ var builtInCommands = []palette.Item{
 	{Title: "/compact", Value: "compact"},
 	{Title: "/queue", Value: "queue"},
 	{Title: "/retry", Value: "retry"},
-	{Title: "/dismiss", Value: "dismiss"},
+	{Title: "/dismiss", Hint: "ctrl+shift+x", Value: "dismiss"},
 	{Title: "/toggle-thinking", Value: "toggle-thinking"},
 	{Title: "/toggle-tools", Value: "toggle-tools"},
 	{Title: "/quit", Value: "quit"},

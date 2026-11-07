@@ -166,6 +166,9 @@ func (m *Model) escape() tea.Cmd {
 // clear empties the composer, interrupts the recipient, closes a dialog, or
 // quits, in that order.
 func (m *Model) clear() tea.Cmd {
+	if m.modal() != nil {
+		return m.popModal()
+	}
 	if m.input.Value() != "" {
 		m.input.Reset()
 		m.saveDraft()
@@ -173,9 +176,6 @@ func (m *Model) clear() tea.Cmd {
 	}
 	if m.recipientWorking() {
 		return m.interruptRecipient()
-	}
-	if m.modal() != nil {
-		return m.popModal()
 	}
 	m.saveDraft()
 	return m.quit()

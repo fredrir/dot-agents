@@ -163,6 +163,7 @@ func (w *wire) relay(event agent.Event) {
 		}
 	case agent.EventSettled:
 		_ = w.send(native.Event{Type: native.EventSettled, Aborted: event.Aborted})
-	case agent.EventTextDelta, agent.EventThinkingDelta, agent.EventToolCallDelta, agent.EventRestored, agent.EventLost:
+	case agent.EventTextDelta, agent.EventThinkingDelta, agent.EventToolCallDelta, agent.EventRestored,
+		agent.EventLost, agent.EventApprovalRequested, agent.EventApprovalResolved:
 	}
 }
