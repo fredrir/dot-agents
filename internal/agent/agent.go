@@ -28,6 +28,8 @@ type Options struct {
 	ConfigDir  string
 	Tools      []tools.Tool
 	Root       bool
+	Mode       Mode
+	Approvals  Approvals
 	Observer   func(Event)
 	Logger     *slog.Logger
 }
@@ -37,6 +39,7 @@ type Agent struct {
 	session  string
 	root     bool
 	identity string
+	cwd      string
 	observe  func(Event)
 	log      *slog.Logger
 	models   Models
@@ -44,18 +47,26 @@ type Agent struct {
 	prompt   Prompt
 	receipts chan []byte
 
-	mu       sync.Mutex
-	messages []llm.Message
-	queue    []llm.Message
-	model    llm.Model
-	thinking string
-	usage    llm.Usage
-	running  bool
-	cancel   context.CancelFunc
-	typed    chan struct{}
-	kick     chan struct{}
-	fatal    error
-	stop     context.CancelFunc
+	mu            sync.Mutex
+	messages      []llm.Message
+	queue         []llm.Message
+	model         llm.Model
+	thinking      string
+	mode          Mode
+	approvals     Approvals
+	pending       map[string]*pendingApproval
+	pendingOrder  []string
+	always        map[alwaysKey]bool
+	checkpoints   []checkpoint
+	snapshotCount int
+	snapshotBytes int
+	usage         llm.Usage
+	running       bool
+	cancel        context.CancelFunc
+	typed         chan struct{}
+	kick          chan struct{}
+	fatal         error
+	stop          context.CancelFunc
 }
 
 func New(ctx context.Context, opts Options) (*Agent, error) {
@@ -80,11 +91,14 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	}
 	a := &Agent{
 		host: opts.Host, session: opts.Session, root: opts.Root, identity: opts.Attachment.Identity,
+		cwd:     opts.Cwd,
 		observe: observe, log: logger, models: opts.Models,
 		toolbox:  newToolbox(opts.Tools, opts.Attachment.Tools),
 		prompt:   BuildPrompt(opts.Cwd, opts.ConfigDir, opts.Attachment.SystemPrompt),
 		receipts: make(chan []byte, 1),
 		messages: history, model: model, thinking: normalizeThinking(opts.Thinking),
+		mode: normalizeMode(opts.Mode), approvals: opts.Approvals,
+		pending: map[string]*pendingApproval{}, always: map[alwaysKey]bool{},
 		typed: make(chan struct{}), kick: make(chan struct{}, 1),
 	}
 	a.usage = lastUsage(history)
@@ -193,7 +207,7 @@ func (a *Agent) SetThinking(level string) error {
 func (a *Agent) Status() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return Status{Running: a.running, Model: a.model, Thinking: a.thinking, Usage: a.usage, Queued: len(a.queue)}
+	return Status{Running: a.running, Model: a.model, Thinking: a.thinking, Usage: a.usage, Queued: len(a.queue), Mode: a.mode}
 }
 
 func (a *Agent) Messages() []llm.Message {

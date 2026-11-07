@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -46,6 +47,7 @@ type Session struct {
 
 	kernel *kernel.Kernel
 	server *api.Server
+	store  *store.Store
 	cancel context.CancelFunc
 	done   chan struct{}
 	err    error
@@ -71,7 +73,7 @@ func Open(ctx context.Context, opts Options) (*Session, error) {
 	if err := k.Start(ctx); err != nil {
 		return nil, err
 	}
-	s := &Session{Team: team, kernel: k, done: make(chan struct{})}
+	s := &Session{Team: team, kernel: k, store: opts.Store, done: make(chan struct{})}
 	server, err := api.Listen(socket, api.NewHandler(k, func() {}))
 	if err != nil {
 		k.Shutdown(context.WithoutCancel(ctx))
@@ -99,7 +101,7 @@ func (s *Session) attach(ctx context.Context, opts Options, socket string) error
 		return err
 	}
 	root, err := agent.New(ctx, agent.Options{
-		Host: member, Attachment: attachment, Models: opts.Catalog, Model: opts.Model, Thinking: opts.Thinking,
+		Host: transcriptHost{Member: member, store: opts.Store}, Attachment: attachment, Models: opts.Catalog, Model: opts.Model, Thinking: opts.Thinking,
 		Session: s.Team, Cwd: opts.Cwd, ConfigDir: opts.ConfigDir, Root: true, Observer: opts.Observer,
 		Tools:  tools.Core(tools.Workspace{Cwd: opts.Cwd, Spill: opts.Layout.Spill(s.Team)}),
 		Logger: opts.Logger,
@@ -136,6 +138,51 @@ func (s *Session) Close(ctx context.Context) {
 			_ = s.server.Close(ctx)
 		}
 	})
+}
+
+// transcriptHost gives the root agent's kernel host the optional transcript
+// truncation hook, so Agent.Rewind also deletes persisted rows. Root transcripts
+// start at seq 1 and stay contiguous, which is exactly the afterSeq that
+// Agent.Rewind derives from the checkpoint's message index.
+type transcriptHost struct {
+	*client.Member
+	store *store.Store
+}
+
+func (h transcriptHost) TruncateTranscript(ctx context.Context, session string, afterSeq int64) error {
+	if h.store == nil {
+		return errors.New("transcript store is not available")
+	}
+	return h.store.TruncateTranscript(ctx, session, afterSeq)
+}
+
+// Rewind undoes root-agent checkpoints after index and truncates the root
+// session's persisted transcript to match. The agent host above normally
+// already persists the truncation; this helper is the fallback for hosts that
+// cannot truncate, computing the seq from the live store.
+func (s *Session) Rewind(ctx context.Context, index int) (agent.RewindResult, error) {
+	total := len(s.Agent.Messages())
+	result, err := s.Agent.RewindContext(ctx, index)
+	if err != nil {
+		return result, err
+	}
+	if result.Checkpoints == 0 || result.TranscriptTruncated || s.store == nil {
+		return result, nil
+	}
+	last, err := s.store.Q().LastTranscriptSeq(ctx, s.Team)
+	if err != nil {
+		return result, fmt.Errorf("transcript seq: %w", err)
+	}
+	afterSeq := last - int64(total-result.Messages)
+	if afterSeq < 0 {
+		afterSeq = 0
+	}
+	if err := s.store.TruncateTranscript(ctx, s.Team, afterSeq); err != nil {
+		return result, err
+	}
+	result.TranscriptTruncated = true
+	result.TranscriptSeq = afterSeq
+	return result, nil
 }
 
 func childInit(catalog *models.Catalog) func(context.Context, runtime.Spec) (json.RawMessage, error) {

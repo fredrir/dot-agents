@@ -78,12 +78,19 @@ func jsonString(value any) string {
 
 func (a *Agent) execute(ctx context.Context, call llm.Part) (llm.Message, error) {
 	if tool, ok := a.toolbox.local[call.Name]; ok {
+		if result, gated := a.gate(ctx, call); gated {
+			return llm.ToolResult(call, result.Text, result.Summary, result.IsError), nil
+		}
+		a.snapshot(call)
 		result := tool.Run(ctx, json.RawMessage(call.Arguments))
 		return llm.ToolResult(call, result.Text, result.Summary, result.IsError), nil
 	}
 	kernelTool, ok := a.toolbox.kernel[call.Name]
 	if !ok {
 		return llm.ToolResult(call, "unknown tool "+call.Name, "unknown tool", true), nil
+	}
+	if result, gated := a.gate(ctx, call); gated {
+		return llm.ToolResult(call, result.Text, result.Summary, result.IsError), nil
 	}
 	result, err := a.callKernel(ctx, call, kernelTool)
 	if err != nil {

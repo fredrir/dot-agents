@@ -15,18 +15,28 @@ const (
 	EventSettled
 	EventRestored
 	EventLost
+	// EventApprovalRequested asks the UI to open a permission dialog for
+	// Event.Approval. The agent blocks until Decide, Resolve, an Approvals
+	// handler or cancellation answers it.
+	EventApprovalRequested
+	// EventApprovalResolved reports the answer in Event.Decision; Event.Cancelled
+	// is set when the turn was aborted before anyone answered.
+	EventApprovalResolved
 )
 
 // Event reports agent progress. EventMessage carries every message committed to the transcript.
 type Event struct {
-	Kind    EventKind
-	Message llm.Message
-	Index   int
-	Delta   string
-	Part    llm.Part
-	Aborted bool
-	Texts   []string
-	Err     error
+	Kind      EventKind
+	Message   llm.Message
+	Index     int
+	Delta     string
+	Part      llm.Part
+	Aborted   bool
+	Texts     []string
+	Err       error
+	Approval  *ApprovalRequest
+	Decision  Decision
+	Cancelled bool
 }
 
 type Status struct {
@@ -35,4 +45,5 @@ type Status struct {
 	Thinking string
 	Usage    llm.Usage
 	Queued   int
+	Mode     Mode
 }
