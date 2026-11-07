@@ -20,3 +20,12 @@ SELECT * FROM teams ORDER BY updated_at DESC;
 
 -- name: TouchTeam :exec
 UPDATE teams SET updated_at = @now WHERE id = @id;
+
+-- RenameTeam sets the user-visible conversation name. It deliberately leaves
+-- updated_at alone so renaming does not reorder the history.
+-- name: RenameTeam :exec
+UPDATE teams SET name = @name WHERE id = @id;
+
+-- SetTeamSummary stores a short preview of the first assistant reply.
+-- name: SetTeamSummary :exec
+UPDATE teams SET summary = @summary WHERE id = @id;

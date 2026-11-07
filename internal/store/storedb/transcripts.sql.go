@@ -39,6 +39,33 @@ func (q *Queries) AppendTranscript(ctx context.Context, arg AppendTranscriptPara
 	return err
 }
 
+const countConversations = `-- name: CountConversations :one
+SELECT CAST(COUNT(*) AS INTEGER) AS total
+FROM teams
+WHERE EXISTS (SELECT 1 FROM transcripts WHERE transcripts.session_id = teams.id)
+  AND (teams.cwd = ?1 OR CAST(?1 AS TEXT) = '')
+  AND (teams.name = ?2 OR teams.name LIKE '%' || ?2 || '%'
+       OR teams.summary LIKE '%' || ?2 || '%'
+       OR EXISTS (SELECT 1 FROM transcripts AS match
+                  WHERE match.session_id = teams.id AND match.role = 'user' AND match.origin = ''
+                    AND match.body LIKE '%' || ?2 || '%')
+       OR ?2 = '')
+`
+
+type CountConversationsParams struct {
+	Cwd    string
+	Search string
+}
+
+// CountConversations counts the conversations ListConversationsPage would
+// return for the same search and cwd filters, ignoring limit and offset.
+func (q *Queries) CountConversations(ctx context.Context, arg CountConversationsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countConversations, arg.Cwd, arg.Search)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
 const lastTranscriptSeq = `-- name: LastTranscriptSeq :one
 SELECT CAST(COALESCE(MAX(seq), 0) AS INTEGER) AS seq FROM transcripts WHERE session_id = ?1
 `
@@ -48,6 +75,44 @@ func (q *Queries) LastTranscriptSeq(ctx context.Context, sessionID string) (int6
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const listConversationProjects = `-- name: ListConversationProjects :many
+SELECT teams.cwd AS cwd, CAST(COUNT(*) AS INTEGER) AS conversations
+FROM teams
+WHERE EXISTS (SELECT 1 FROM transcripts WHERE transcripts.session_id = teams.id)
+GROUP BY teams.cwd
+ORDER BY teams.cwd
+`
+
+type ListConversationProjectsRow struct {
+	Cwd           string
+	Conversations int64
+}
+
+// ListConversationProjects lists the distinct project directories that have
+// conversations, with their conversation counts, ordered by path.
+func (q *Queries) ListConversationProjects(ctx context.Context) ([]ListConversationProjectsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConversationProjectsRow{}
+	for rows.Next() {
+		var i ListConversationProjectsRow
+		if err := rows.Scan(&i.Cwd, &i.Conversations); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listConversations = `-- name: ListConversations :many
@@ -82,6 +147,89 @@ func (q *Queries) ListConversations(ctx context.Context, maxRows int64) ([]ListC
 			&i.Cwd,
 			&i.UpdatedAt,
 			&i.Opener,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConversationsPage = `-- name: ListConversationsPage :many
+SELECT teams.id, teams.cwd, teams.updated_at, teams.name, teams.summary,
+       CAST(COALESCE((SELECT body FROM transcripts AS first
+                      WHERE first.session_id = teams.id AND first.role = 'user' AND first.origin = ''
+                      ORDER BY first.seq LIMIT 1), '') AS TEXT) AS opener,
+       CAST(COALESCE((SELECT body FROM transcripts AS reply
+                      WHERE reply.session_id = teams.id AND reply.role = 'assistant' AND reply.origin = ''
+                      ORDER BY reply.seq LIMIT 1), '') AS TEXT) AS first_reply,
+       CAST((SELECT COUNT(*) FROM transcripts WHERE session_id = teams.id) AS INTEGER) AS messages
+FROM teams
+WHERE EXISTS (SELECT 1 FROM transcripts WHERE transcripts.session_id = teams.id)
+  AND (teams.cwd = ?1 OR CAST(?1 AS TEXT) = '')
+  AND (teams.name = ?2 OR teams.name LIKE '%' || ?2 || '%'
+       OR teams.summary LIKE '%' || ?2 || '%'
+       OR EXISTS (SELECT 1 FROM transcripts AS match
+                  WHERE match.session_id = teams.id AND match.role = 'user' AND match.origin = ''
+                    AND match.body LIKE '%' || ?2 || '%')
+       OR ?2 = '')
+ORDER BY teams.updated_at DESC, teams.id
+LIMIT ?4 OFFSET ?3
+`
+
+type ListConversationsPageParams struct {
+	Cwd    string
+	Search string
+	Offset int64
+	Limit  int64
+}
+
+type ListConversationsPageRow struct {
+	ID         string
+	Cwd        string
+	UpdatedAt  int64
+	Name       string
+	Summary    string
+	Opener     string
+	FirstReply string
+	Messages   int64
+}
+
+// ListConversationsPage returns one page of conversations ordered by most
+// recent activity. search matches the conversation name, the stored summary
+// and any user message body; an empty search disables it. cwd restricts the
+// page to one project; an empty cwd means every project. The opener and
+// first_reply columns hold the raw JSON bodies of the first user and assistant
+// messages; callers render their text. messages counts every transcript row.
+func (q *Queries) ListConversationsPage(ctx context.Context, arg ListConversationsPageParams) ([]ListConversationsPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationsPage,
+		arg.Cwd,
+		arg.Search,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConversationsPageRow{}
+	for rows.Next() {
+		var i ListConversationsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Cwd,
+			&i.UpdatedAt,
+			&i.Name,
+			&i.Summary,
+			&i.Opener,
+			&i.FirstReply,
+			&i.Messages,
 		); err != nil {
 			return nil, err
 		}

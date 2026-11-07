@@ -122,6 +122,8 @@ type Team struct {
 	NextTask    int64
 	CreatedAt   int64
 	UpdatedAt   int64
+	Name        string
+	Summary     string
 }
 
 type Transcript struct {

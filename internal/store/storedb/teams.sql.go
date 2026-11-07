@@ -37,7 +37,7 @@ func (q *Queries) GetKernelEpoch(ctx context.Context, id string) (int64, error) 
 }
 
 const getTeam = `-- name: GetTeam :one
-SELECT id, cwd, kernel_epoch, next_task, created_at, updated_at FROM teams WHERE id = ?1
+SELECT id, cwd, kernel_epoch, next_task, created_at, updated_at, name, summary FROM teams WHERE id = ?1
 `
 
 func (q *Queries) GetTeam(ctx context.Context, id string) (Team, error) {
@@ -50,12 +50,14 @@ func (q *Queries) GetTeam(ctx context.Context, id string) (Team, error) {
 		&i.NextTask,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Name,
+		&i.Summary,
 	)
 	return i, err
 }
 
 const listTeams = `-- name: ListTeams :many
-SELECT id, cwd, kernel_epoch, next_task, created_at, updated_at FROM teams ORDER BY updated_at DESC
+SELECT id, cwd, kernel_epoch, next_task, created_at, updated_at, name, summary FROM teams ORDER BY updated_at DESC
 `
 
 func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
@@ -74,6 +76,8 @@ func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
 			&i.NextTask,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Name,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -86,6 +90,37 @@ func (q *Queries) ListTeams(ctx context.Context) ([]Team, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const renameTeam = `-- name: RenameTeam :exec
+UPDATE teams SET name = ?1 WHERE id = ?2
+`
+
+type RenameTeamParams struct {
+	Name string
+	ID   string
+}
+
+// RenameTeam sets the user-visible conversation name. It deliberately leaves
+// updated_at alone so renaming does not reorder the history.
+func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
+	_, err := q.db.ExecContext(ctx, renameTeam, arg.Name, arg.ID)
+	return err
+}
+
+const setTeamSummary = `-- name: SetTeamSummary :exec
+UPDATE teams SET summary = ?1 WHERE id = ?2
+`
+
+type SetTeamSummaryParams struct {
+	Summary string
+	ID      string
+}
+
+// SetTeamSummary stores a short preview of the first assistant reply.
+func (q *Queries) SetTeamSummary(ctx context.Context, arg SetTeamSummaryParams) error {
+	_, err := q.db.ExecContext(ctx, setTeamSummary, arg.Summary, arg.ID)
+	return err
 }
 
 const takeTaskNumber = `-- name: TakeTaskNumber :one
