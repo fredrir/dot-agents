@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/fredrir/dot-agents/internal/tui/markdown"
@@ -13,7 +12,6 @@ import (
 )
 
 const (
-	outputLines    = 24
 	streamThrottle = 50 * time.Millisecond
 	glyphOpen      = "▾"
 	glyphClosed    = "▸"
@@ -32,6 +30,18 @@ type Context struct {
 	Tools    bool
 	Frame    int
 	Now      time.Time
+
+	// Compact selects the compact display mode: blocks drop their separating
+	// gap lines and tool previews shrink to the compact size. State (running,
+	// failed, interrupted) is never hidden by compact mode.
+	Compact bool
+	// Highlight, when set, wraps one rendered line of a block for transcript
+	// search. The viewport applies it after rendering, to the rendered line
+	// with its ANSI styling intact (callbacks strip for matching and splice
+	// styles back in). block is the block being drawn and line is the
+	// zero-based index of the line inside that block's Render result; gap
+	// separator rows are not passed. The returned string replaces the line.
+	Highlight func(block Block, line int, text string) string
 }
 
 type Block interface {
@@ -80,10 +90,23 @@ func flip(override **bool, global bool) {
 	*override = &next
 }
 
+// Attachment is a non-text piece of a user message. URL carries the actual
+// image/file reference (an https URL or a data URL); it is for the app to use
+// and is never printed in the transcript.
+type Attachment struct {
+	Name     string
+	MIMEType string
+	URL      string
+	// Size is the decoded size in bytes when known (approximate for data URLs).
+	Size    int64
+	IsImage bool
+}
+
 type User struct {
 	versioned
-	Text    string
-	Pending bool
+	Text        string
+	Pending     bool
+	Attachments []Attachment
 }
 
 func (b *User) Animated() bool { return false }
@@ -94,11 +117,47 @@ func (b *User) Render(c Context) []string {
 	if b.Pending {
 		bar, text = c.Theme.Faint, c.Theme.Muted
 	}
-	lines := wrap(strings.TrimSpace(b.Text), c.Width-2)
-	for i := range lines {
-		lines[i] = bar.Render(userBar) + text.Render(lines[i])
+	width := max(c.Width-2, 1)
+	var lines []string
+	body := strings.TrimSpace(b.Text)
+	// Keep the historical single bar line for an empty message with no
+	// attachments; an attachment-only message renders just its chips.
+	if body != "" || len(b.Attachments) == 0 {
+		for _, line := range wrap(body, width) {
+			lines = append(lines, bar.Render(userBar)+text.Render(line))
+		}
 	}
-	return lines
+	return append(lines, b.attachmentLines(c, width)...)
+}
+
+// attachmentLines renders compact, dimmed chips after the message text.
+// Image data URLs never reach the transcript: only the name is shown.
+func (b *User) attachmentLines(c Context, width int) []string {
+	bar := c.Theme.Bar
+	if b.Pending {
+		bar = c.Theme.Faint
+	}
+	var out []string
+	for _, attachment := range b.Attachments {
+		icon, name := "▤", strings.TrimSpace(attachment.Name)
+		if attachment.IsImage {
+			icon = "▧"
+			if name == "" {
+				name = "image"
+			}
+		}
+		if name == "" {
+			name = "attachment"
+		}
+		for i, line := range wrap(icon+" "+name, width) {
+			prefix := bar.Render(userBar)
+			if i > 0 {
+				prefix = bar.Render("  ")
+			}
+			out = append(out, prefix+c.Theme.Faint.Render(line))
+		}
+	}
+	return out
 }
 
 type Prose struct {
@@ -180,98 +239,6 @@ func seconds(d time.Duration) string {
 		return fmt.Sprintf("%ds", int(d.Seconds()))
 	}
 	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-}
-
-type Tool struct {
-	versioned
-	ID      string
-	Name    string
-	Label   string
-	Output  string
-	Summary string
-	Failed  bool
-	Running bool
-	Started time.Time
-	Open    *bool
-}
-
-func (b *Tool) Animated() bool   { return b.Running }
-func (b *Tool) Compact() bool    { return true }
-func (b *Tool) Toggle(c Context) { flip(&b.Open, c.Tools); b.bump() }
-
-func (b *Tool) Finish(output, summary string, failed bool) {
-	b.Output, b.Summary, b.Failed, b.Running = output, summary, failed, false
-	b.bump()
-}
-
-func (b *Tool) Render(c Context) []string {
-	t := c.Theme
-	open := expanded(b.Open, c.Tools)
-	glyph := t.Faint.Render(glyphClosed)
-	switch {
-	case b.Running:
-		glyph = t.Accent.Render(Spinner(c.Frame))
-	case b.Failed:
-		glyph = t.Error.Render(glyphClosed)
-	case open:
-		glyph = t.Faint.Render(glyphOpen)
-	}
-	right := ""
-	switch {
-	case b.Running && !b.Started.IsZero() && c.Now.Sub(b.Started) >= time.Second:
-		right = t.Faint.Render(seconds(c.Now.Sub(b.Started)))
-	case b.Failed && b.Summary != "":
-		right = t.Error.Render(b.Summary)
-	case b.Summary != "":
-		right = t.Faint.Render(b.Summary)
-	}
-	left := glyph + " " + t.Muted.Render(b.Name)
-	if room := c.Width - lipgloss.Width(left) - lipgloss.Width(right) - 4; b.Label != "" && room > 0 {
-		left += "  " + t.Faint.Render(xansi.Truncate(b.Label, room, "…"))
-	}
-	header := left
-	if right != "" {
-		header += strings.Repeat(" ", max(c.Width-lipgloss.Width(left)-lipgloss.Width(right), 1)) + right
-	}
-	if !open || strings.TrimSpace(b.Output) == "" {
-		return []string{header}
-	}
-	return append([]string{header}, b.body(c)...)
-}
-
-func (b *Tool) body(c Context) []string {
-	raw := strings.Split(strings.TrimRight(b.Output, "\n"), "\n")
-	hidden := 0
-	if len(raw) > outputLines {
-		hidden, raw = len(raw)-outputLines, raw[:outputLines]
-	}
-	var out []string
-	for _, line := range raw {
-		style := c.Theme.Faint
-		if b.Name == "edit" {
-			style = diffStyle(c.Theme, line)
-		}
-		for _, wrapped := range wrap(strings.ReplaceAll(line, "\t", "    "), c.Width-2) {
-			out = append(out, "  "+style.Render(wrapped))
-		}
-	}
-	if hidden > 0 {
-		out = append(out, "  "+c.Theme.Faint.Render(fmt.Sprintf("… %d more lines", hidden)))
-	}
-	return out
-}
-
-func diffStyle(t *theme.Theme, line string) lipgloss.Style {
-	switch {
-	case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"), strings.HasPrefix(line, "@@"):
-		return t.Faint
-	case strings.HasPrefix(line, "+"):
-		return t.Success
-	case strings.HasPrefix(line, "-"):
-		return t.Error
-	default:
-		return t.Faint
-	}
 }
 
 type Notice struct {

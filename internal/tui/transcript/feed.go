@@ -55,20 +55,78 @@ func (f *Feed) Commit(message llm.Message) {
 	}
 }
 
+// Append adds an already committed block at the end of the feed. Live
+// streamed blocks and queued input are left untouched. The app uses it for
+// blocks it builds itself, such as direct shell commands.
+func (f *Feed) Append(block Block) {
+	if block == nil {
+		return
+	}
+	f.blocks = append(f.blocks, block)
+}
+
+// AppendTool appends a finished tool block for output the app produced
+// outside the agent loop, such as a direct "!command" shell run, and returns
+// it. The tool is never running and can be toggled/opened like any other.
+func (f *Feed) AppendTool(name, label, output, summary string, failed bool) *Tool {
+	tool := &Tool{Name: name, Label: label, Output: output, Summary: summary, Failed: failed}
+	f.Append(tool)
+	return tool
+}
+
 func (f *Feed) commitUser(message llm.Message) {
 	text := message.Text()
+	attachments := attachmentsOf(message)
 	switch message.Origin {
 	case llm.OriginIdentity:
 	case llm.OriginTyped, llm.OriginUser:
 		f.unqueue(text)
-		f.blocks = append(f.blocks, &User{Text: text})
+		f.blocks = append(f.blocks, &User{Text: text, Attachments: attachments})
 	case llm.OriginTask:
-		f.blocks = append(f.blocks, &User{Text: protocol.TaskBody(text)})
+		f.blocks = append(f.blocks, &User{Text: protocol.TaskBody(text), Attachments: attachments})
 	case llm.OriginSystem:
 		f.blocks = append(f.blocks, &Notice{Text: text, Quiet: true})
 	default:
 		f.blocks = append(f.blocks, &Notice{Sender: senderOf(message), Text: text})
 	}
+}
+
+// attachmentsOf collects images and other named non-text parts of a user
+// message for display. The URL (which may be a data URL) stays out of the
+// rendered transcript. Assistant images are ignored by commitAssistant.
+func attachmentsOf(message llm.Message) []Attachment {
+	var out []Attachment
+	for _, part := range message.Parts {
+		switch part.Kind {
+		case llm.PartImage:
+			out = append(out, Attachment{
+				Name: part.Name, MIMEType: part.MIMEType, URL: part.Text,
+				Size: dataURLSize(part.Text), IsImage: true,
+			})
+		case llm.PartText, llm.PartThinking, llm.PartToolCall, llm.PartToolResult:
+		default:
+			if part.Name != "" {
+				out = append(out, Attachment{
+					Name: part.Name, MIMEType: part.MIMEType, URL: part.Text,
+					IsImage: strings.HasPrefix(strings.ToLower(part.MIMEType), "image/"),
+				})
+			}
+		}
+	}
+	return out
+}
+
+// dataURLSize approximates the decoded byte size of a base64 data URL.
+func dataURLSize(url string) int64 {
+	if !strings.HasPrefix(url, "data:") {
+		return 0
+	}
+	comma := strings.IndexByte(url, ',')
+	if comma < 0 || !strings.HasSuffix(url[:comma], ";base64") {
+		return 0
+	}
+	payload := len(url) - comma - 1
+	return int64(payload * 3 / 4)
 }
 
 func senderOf(message llm.Message) string {
@@ -99,6 +157,8 @@ func (f *Feed) commitAssistant(message llm.Message, took []time.Duration) {
 			f.tools[part.ID] = tool
 			f.blocks = append(f.blocks, tool)
 		case llm.PartToolResult:
+		case llm.PartImage:
+			// Images are input-only; an assistant image adds no transcript block.
 		}
 	}
 	switch message.StopReason {
