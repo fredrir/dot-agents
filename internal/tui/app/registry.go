@@ -152,6 +152,8 @@ func registerOverlay(kind string, fn func(*Model, overlay.Event) tea.Cmd) {
 // registerPick binds a palette picker kind to a handler. The core kinds
 // "command", "model", "thinking", "agent" and "resume" are always handled
 // first, so features should introduce new kinds.
+//
+//nolint:unused // extension point for phase B/C pickers
 func registerPick(kind string, fn func(*Model, palette.Item) tea.Cmd) {
 	switch kind {
 	case "", pickCommand, pickModel, pickThinking, pickAgent, pickResume:
@@ -190,13 +192,8 @@ func registerCommand(item palette.Item, fn func(*Model) tea.Cmd) {
 	if fn == nil {
 		panic(fmt.Sprintf("app: registerCommand: nil handler for %q", item.Value))
 	}
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	if _, exists := commandHandlers[item.Value]; exists {
-		panic(fmt.Sprintf("app: registerCommand: %q already registered", item.Value))
-	}
-	commandHandlers[item.Value] = fn
-	featureCommands = append(featureCommands, item)
+	registerCommands(item)
+	registerCommandHandler(item.Value, fn)
 }
 
 // registerCommandHandler runs an already listed command (from registerCommands)

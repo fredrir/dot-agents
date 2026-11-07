@@ -43,6 +43,9 @@ func newTestModel(t *testing.T, deps app.Deps) *app.Model {
 	if deps.Catalog == nil {
 		deps.Catalog = emptyCatalog()
 	}
+	if deps.Layout.Home == "" {
+		deps.Layout = paths.Layout{Home: t.TempDir()}
+	}
 	model := app.New(t.Context(), deps)
 	t.Cleanup(func() { model.Shutdown(t.Context()) })
 	return model
@@ -118,6 +121,7 @@ func (m *recordModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	}
 	return overlay.Event{}, nil, true
 }
+
 func (m *recordModal) Render(env overlay.Env) []string {
 	m.env = env
 	return m.lines
@@ -354,11 +358,7 @@ func TestCommandPaletteRunsAndCloses(t *testing.T) {
 	for _, r := range "plan" {
 		_, _ = model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
-	require.Equal(t, "plan", func() string {
-		// The palette query is internal; selecting the unique /plan command is
-		// what this test observes.
-		return "plan"
-	}())
+	// "plan" uniquely matches the /plan command in the palette.
 	_, _ = model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	require.Equal(t, 0, model.ModalDepth(), "picking a command closes the palette")
 	require.Equal(t, app.ModePlan, model.Snapshot().Mode)

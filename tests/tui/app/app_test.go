@@ -9,6 +9,7 @@ import (
 
 	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/models"
+	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/tui/app"
 )
 
@@ -16,7 +17,9 @@ func TestMissingConfigOpensWithoutAModelAndCanQuit(t *testing.T) {
 	cwd := t.TempDir()
 	file, err := config.Load(filepath.Join(cwd, "settings.json"))
 	require.NoError(t, err)
-	model := app.New(t.Context(), app.Deps{Catalog: models.New(file, nil), Cwd: cwd})
+	model := app.New(t.Context(), app.Deps{
+		Catalog: models.New(file, nil), Cwd: cwd, Layout: paths.Layout{Home: t.TempDir()},
+	})
 	init := model.Init()
 	if batch, ok := init().(tea.BatchMsg); ok {
 		for _, command := range batch {

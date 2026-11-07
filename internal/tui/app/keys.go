@@ -85,7 +85,8 @@ func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
 	case keymap.ToggleTools:
 		return m.toggleTools(), true
 	case keymap.Expand:
-		return m.expandAllTools(), true
+		m.expandAllTools()
+		return nil, true
 	case keymap.Agents:
 		if handler := actionHandler(action); handler != nil {
 			return handler(m), true
@@ -122,6 +123,9 @@ func (m *Model) onAction(action keymap.Action) (tea.Cmd, bool) {
 		return m.retryLatestIssue(), true
 	case keymap.Interrupt:
 		return m.interruptRecipient(), true
+	case keymap.History, keymap.Search, keymap.Output, keymap.Timeline, keymap.Rewind,
+		keymap.Sessions, keymap.Export, keymap.Preferences, keymap.Attach, keymap.Editor, keymap.Copy:
+		// Handled by registered feature actions (see stubActionLabels).
 	case keymap.SearchNext, keymap.SearchPrev:
 		// Search navigation only when a search is active and the composer is
 		// empty; otherwise n/N type into the composer.
@@ -225,7 +229,7 @@ func (m *Model) blocks() []transcript.Block {
 	return m.feed.Blocks()
 }
 
-func (m *Model) onWheel(msg tea.MouseWheelMsg) tea.Cmd {
+func (m *Model) onWheel(msg tea.MouseWheelMsg) {
 	switch msg.Button {
 	case tea.MouseWheelUp:
 		m.viewport().Scroll(-wheelLines)
@@ -233,7 +237,6 @@ func (m *Model) onWheel(msg tea.MouseWheelMsg) tea.Cmd {
 		m.viewport().Scroll(wheelLines)
 	default:
 	}
-	return nil
 }
 
 // onClick retries or dismisses a failure, or expands/collapses the thinking or

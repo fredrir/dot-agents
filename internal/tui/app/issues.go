@@ -139,16 +139,6 @@ func (m *Model) retryLatestIssue() tea.Cmd {
 	return latest.retry()
 }
 
-// retryIssue retries one issue by id.
-func (m *Model) retryIssue(id int) tea.Cmd {
-	for _, existing := range m.issues {
-		if existing.id == id && existing.retry != nil {
-			return existing.retry()
-		}
-	}
-	return nil
-}
-
 // RetryLatestIssue retries the newest retryable issue.
 func (m *Model) RetryLatestIssue() tea.Cmd { return m.retryLatestIssue() }
 

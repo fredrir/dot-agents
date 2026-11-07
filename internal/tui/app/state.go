@@ -1,13 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/fredrir/dot-agents/internal/tui/keymap"
 )
 
 // Mode is the visible execution mode. Phase C wires enforcement in the agent;
@@ -314,8 +311,4 @@ func (m *Model) interruptRecipient() tea.Cmd {
 	}
 	m.recordTimeline("interrupt", m.Recipient(), "", "")
 	return m.interrupt(m.Recipient())
-}
-
-func (m *Model) draftModeLabel() string {
-	return fmt.Sprintf("%s %s", m.keys.Hint(keymap.Mode), m.Mode())
 }

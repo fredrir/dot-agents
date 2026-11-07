@@ -73,6 +73,3 @@ func (m *Model) configPath() string {
 	}
 	return ""
 }
-
-// configDir is where credentials and provider data live.
-func (m *Model) configDir() string { return m.deps.ConfigDir }

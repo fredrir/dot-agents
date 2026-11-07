@@ -194,7 +194,7 @@ func (m *Model) borderLabel(label string, width int, style lipgloss.Style) strin
 	}
 	label = xansi.Truncate(label, width-4, "…")
 	gap := width - 4 - xansi.StringWidth(label)
-	return rule("─ ") + style.Render(label) + rule(strings.Repeat("─", max(gap, 0))+" ─")
+	return rule("─ ") + style.Render(label) + rule(" "+strings.Repeat("─", max(gap, 0))+"─")
 }
 
 // fitWidth truncates and pads text to exactly width cells.
@@ -261,7 +261,7 @@ func (m *Model) handleModal(modal overlay.Modal, msg tea.Msg) (tea.Cmd, bool) {
 func (m *Model) onOverlayEvent(event overlay.Event) tea.Cmd {
 	switch event.Kind {
 	case "close":
-		return m.popModal()
+		return m.closeModal()
 	case "pick":
 		m.popModal()
 		return m.onPick(event)

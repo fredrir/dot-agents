@@ -54,6 +54,8 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 	case agent.EventLost:
 		m.running = false
 		m.recordTimeline("session", domainRoot, "", "lost")
+	case agent.EventApprovalRequested, agent.EventApprovalResolved:
+		// Approval UI and timeline entries belong to the feature event hook.
 	}
 	if featureEventHook != nil {
 		if cmd := featureEventHook(m, event); cmd != nil {

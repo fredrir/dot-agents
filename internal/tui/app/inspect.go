@@ -63,6 +63,12 @@ func (m *Model) AppendBlock(block transcript.Block) { m.feed.Append(block) }
 // Feed exposes the root feed for test and feature block injection.
 func (m *Model) Feed() *transcript.Feed { return m.feed }
 
+// Remember adds text to the composer history, for tests and feature dialogs.
+func (m *Model) Remember(text string) { m.input.Remember(text) }
+
+// Viewport exposes the visible transcript viewport (root or child view).
+func (m *Model) Viewport() *transcript.Viewport { return m.viewport() }
+
 // WelcomeStatus returns the facts the welcome screen would render.
 func (m *Model) WelcomeStatus() welcome.Status { return m.welcomeStatus() }
 

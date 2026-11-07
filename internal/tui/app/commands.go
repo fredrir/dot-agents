@@ -337,7 +337,7 @@ func (m *Model) cycleThinking() tea.Cmd {
 }
 
 // expandAllTools opens every tool block, then lifts the global override.
-func (m *Model) expandAllTools() tea.Cmd {
+func (m *Model) expandAllTools() {
 	for _, block := range m.blocks() {
 		tool, ok := block.(*transcript.Tool)
 		if !ok || tool.Open == nil || *tool.Open {
@@ -347,7 +347,6 @@ func (m *Model) expandAllTools() tea.Cmd {
 	}
 	m.showTools = true
 	m.display.Tools = true
-	return nil
 }
 
 func (m *Model) pickAgent() tea.Cmd {

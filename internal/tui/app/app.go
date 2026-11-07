@@ -335,7 +335,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		return m, m.input.Update(msg)
 	case tea.MouseWheelMsg:
-		return m, m.onWheel(msg)
+		m.onWheel(msg)
+		return m, nil
 	case tea.MouseClickMsg:
 		return m, m.onClick(msg)
 	}
@@ -402,7 +403,9 @@ func (m *Model) moving() bool {
 	if m.display.ReducedMotion {
 		return false
 	}
-	if m.running || m.opening || m.agents.working() > 0 || m.toastActive() {
+	// Opening only animates once open() actually started a session command;
+	// models created without Init (tests, embedders) must not tick forever.
+	if m.running || (m.opening && m.gen > 0) || m.agents.working() > 0 || m.toastActive() {
 		return true
 	}
 	return m.view.Animated(m.feed.Blocks()) || (m.child != nil && m.child.view.Animated(m.child.feed.Blocks()))
@@ -446,11 +449,11 @@ func (m *Model) Shutdown(ctx context.Context) {
 
 // Accessors used by feature files and dialogs.
 
-func (m *Model) store() *store.Store           { return m.deps.Store }
-func (m *Model) catalog() *models.Catalog      { return m.deps.Catalog }
-func (m *Model) layoutPaths() paths.Layout     { return m.deps.Layout }
-func (m *Model) cwd() string                   { return m.deps.Cwd }
-func (m *Model) currentTeam() string           { return m.teamID }
-func (m *Model) logger() *slog.Logger          { return m.deps.Logger }
-func (m *Model) configDirectory() string       { return m.deps.ConfigDir }
-func (m *Model) rootSession() *session.Session { return m.session }
+func (m *Model) store() *store.Store       { return m.deps.Store }
+func (m *Model) catalog() *models.Catalog  { return m.deps.Catalog }
+func (m *Model) layoutPaths() paths.Layout { return m.deps.Layout }
+func (m *Model) cwd() string               { return m.deps.Cwd }
+func (m *Model) currentTeam() string       { return m.teamID }
+
+// ConfigDir returns the directory holding settings.json and provider keys.
+func (m *Model) ConfigDir() string { return m.deps.ConfigDir }
