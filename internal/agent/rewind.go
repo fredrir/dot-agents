@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/fredrir/dot-agents/internal/llm"
 )
 
 // TranscriptTruncator is an optional Host extension. Hosts that persist
@@ -20,7 +22,8 @@ type TranscriptTruncator interface {
 
 // RewindResult reports what one Rewind changed.
 type RewindResult struct {
-	// Index is the checkpoint the agent was rewound to; -1 means before all of them.
+	// Index is the checkpoint the agent was rewound to; -1 means before all of
+	// them or that RewindConversation was used instead.
 	Index int
 	// Checkpoints is the number of checkpoints undone.
 	Checkpoints int
@@ -53,6 +56,48 @@ func (a *Agent) Rewind(index int) (RewindResult, error) {
 	return a.RewindContext(context.Background(), index)
 }
 
+// RewindConversation truncates the in-memory conversation to its first
+// keepMessages messages without touching files or checkpoints. keepMessages is
+// clamped to 0..len(Messages()). When the Host implements TranscriptTruncator,
+// the persisted transcript is truncated to the same point.
+//
+// Truncating in the middle of a tool exchange can leave an assistant tool call
+// without its result, which providers reject. Callers should pick a boundary
+// returned by ConversationTargets (a human user turn or the end of the
+// conversation).
+func (a *Agent) RewindConversation(ctx context.Context, keepMessages int) (RewindResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running {
+		return RewindResult{}, errors.New("agent is running; abort or wait before rewinding")
+	}
+	keep := a.truncateMessagesLocked(keepMessages)
+	result := RewindResult{Index: -1, Messages: keep}
+	truncated, afterSeq, err := a.truncateTranscriptLocked(ctx, keep)
+	if err != nil {
+		return result, err
+	}
+	result.TranscriptTruncated, result.TranscriptSeq = truncated, afterSeq
+	return result, nil
+}
+
+// ConversationTargets lists message indexes that are safe boundaries for
+// RewindConversation: every human user turn (typed input or user content such as
+// attachments) plus the end of the conversation. Rewinding to target i removes
+// that user turn and everything after it; the final target is a no-op. Tool
+// calls and their results stay together at these boundaries.
+func (a *Agent) ConversationTargets() []int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	targets := make([]int, 0, 8)
+	for i, message := range a.messages {
+		if message.Role == llm.RoleUser && (message.Origin == llm.OriginTyped || message.Origin == llm.OriginUser) {
+			targets = append(targets, i)
+		}
+	}
+	return append(targets, len(a.messages))
+}
+
 // RewindContext is Rewind with a context for the optional transcript hook. It
 // holds the agent lock while restoring files and truncating the transcript so a
 // queued turn cannot start halfway through the rewind.
@@ -72,12 +117,7 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	undone := slices.Clone(a.checkpoints[index+1:])
 	a.checkpoints = a.checkpoints[:index+1]
 	a.recountSnapshotsLocked()
-	keep := undone[0].MessageIndex
-	if keep < 0 || keep > len(a.messages) {
-		keep = len(a.messages)
-	}
-	a.messages = slices.Clone(a.messages[:keep])
-	a.usage = lastUsage(a.messages)
+	keep := a.truncateMessagesLocked(undone[0].MessageIndex)
 
 	result := RewindResult{Index: index, Checkpoints: len(undone), Messages: keep}
 	var failures []error
@@ -98,16 +138,46 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 			result.Removed = appendUnique(result.Removed, cp.Path)
 		}
 	}
-	if truncator, ok := a.host.(TranscriptTruncator); ok && a.host != nil {
-		afterSeq := int64(keep)
-		if err := truncator.TruncateTranscript(ctx, a.session, afterSeq); err != nil {
-			failures = append(failures, fmt.Errorf("truncate transcript: %w", err))
-		} else {
-			result.TranscriptTruncated = true
-			result.TranscriptSeq = afterSeq
-		}
+	truncated, seq, err := a.truncateTranscriptLocked(ctx, keep)
+	switch {
+	case err != nil:
+		failures = append(failures, err)
+	case truncated:
+		result.TranscriptTruncated = true
+		result.TranscriptSeq = seq
 	}
 	return result, errors.Join(failures...)
+}
+
+// truncateMessagesLocked clamps keep, drops the messages after it and recomputes
+// usage. It must be called with a.mu held and returns the number kept.
+func (a *Agent) truncateMessagesLocked(keep int) int {
+	if keep < 0 {
+		keep = 0
+	}
+	if keep > len(a.messages) {
+		keep = len(a.messages)
+	}
+	a.messages = slices.Clone(a.messages[:keep])
+	a.usage = lastUsage(a.messages)
+	return keep
+}
+
+// truncateTranscriptLocked deletes persisted rows after the kept messages. It
+// must be called with a.mu held. Transcripts are 1-based and contiguous: the
+// first in-memory message is seq 1, so keeping N messages keeps seqs 1..N and
+// the truncation point is N. This is the one mapping Rewind and
+// RewindConversation share.
+func (a *Agent) truncateTranscriptLocked(ctx context.Context, keep int) (bool, int64, error) {
+	truncator, ok := a.host.(TranscriptTruncator)
+	if !ok || a.host == nil {
+		return false, 0, nil
+	}
+	afterSeq := int64(keep)
+	if err := truncator.TruncateTranscript(ctx, a.session, afterSeq); err != nil {
+		return false, afterSeq, fmt.Errorf("truncate transcript: %w", err)
+	}
+	return true, afterSeq, nil
 }
 
 func restoreSnapshot(snapshot *fileSnapshot) error {
