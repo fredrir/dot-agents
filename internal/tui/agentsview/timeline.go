@@ -528,7 +528,9 @@ func entryNoun(n int) string {
 	return "entries"
 }
 
-// Footer is the hint row under the timeline.
+// Footer is the hint row under the timeline. When the feed is taller than the
+// window it also shows how many lines are hidden above and below, so scrolling
+// is visible.
 func (t *Timeline) Footer(env overlay.Env) string {
 	if env.Width <= 0 {
 		return ""
@@ -545,7 +547,32 @@ func (t *Timeline) Footer(env overlay.Env) string {
 	default:
 		hints = "esc"
 	}
+	if position := t.scrollPosition(); position != "" {
+		// Keep the position visible and let the hint side truncate first.
+		return fit(spread(th.Accent.Render(position), th.Faint.Render(hints), env.Width), env.Width)
+	}
 	return fit(th.Faint.Render(hints), env.Width)
+}
+
+// scrollPosition summarizes the hidden visual lines when content exceeds the
+// window: "↑ 12 more", "↓ 34 more" or "↑12 ↓34" in the middle.
+func (t *Timeline) scrollPosition() string {
+	if t.maxOffset <= 0 {
+		return ""
+	}
+	offset := min(max(t.offset, 0), t.maxOffset)
+	above := offset
+	below := max(t.maxOffset-offset, 0)
+	switch {
+	case above > 0 && below > 0:
+		return fmt.Sprintf("↑%d ↓%d", above, below)
+	case above > 0:
+		return fmt.Sprintf("↑ %d more", above)
+	case below > 0:
+		return fmt.Sprintf("↓ %d more", below)
+	default:
+		return ""
+	}
 }
 
 // Cursor reports no caret; the timeline is not a text input.

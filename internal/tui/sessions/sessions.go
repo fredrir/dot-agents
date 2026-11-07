@@ -16,6 +16,9 @@
 //   - "filter": Value is the selected project cwd, or "" for all projects. Emitted when the
 //     project filter is cycled with left/right or ctrl+p/ctrl+n.
 //   - "page": Index is the new zero-based page. Emitted when [/], pgup/pgdn changes the page.
+//   - "sessions-retry": asks the app to reload the current query. Emitted on ctrl+r, including
+//     after a load error. When Options.Loader is set the loader command is returned too; the
+//     event is informational and the app must not reload twice.
 //   - "rename": Value is the conversation id and Data is the new name (a string, possibly "")
 //     after trimming. Emitted on enter while renaming; the renamer command is returned too.
 //   - "close": dismiss the browser (esc or q).
@@ -44,6 +47,7 @@ const (
 	EventSearch = "search"
 	EventFilter = "filter"
 	EventPage   = "page"
+	EventRetry  = "sessions-retry"
 	EventRename = "rename"
 )
 
@@ -347,7 +351,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
 	case "left", "ctrl+n":
 		return m.cycleProject(-1)
 	case "ctrl+r":
-		return overlay.Event{}, m.Load(), true
+		// Reload the current page; after a load error this is the retry affordance shown in
+		// the list. Load marks the browser busy and clears the error.
+		return overlay.Event{Kind: EventRetry}, m.Load(), true
 	}
 	return overlay.Event{}, nil, false
 }

@@ -600,6 +600,39 @@ func TestTimelineFooterAndCursor(t *testing.T) {
 	require.False(t, handled)
 }
 
+func TestTimelineFooterShowsScrollPosition(t *testing.T) {
+	base := time.Date(2026, 2, 3, 14, 5, 0, 0, time.UTC)
+	timeline := agentsview.NewTimeline()
+	entries := make([]agentsview.Entry, 0, 20)
+	for i := range 20 {
+		entries = append(entries, agentsview.Entry{
+			At: base.Add(time.Duration(i) * time.Second), Kind: agentsview.KindMessage,
+			Agent: "build", Text: fmt.Sprintf("event %02d", i), Status: "ok",
+		})
+	}
+	timeline.SetEntries(entries)
+
+	requireFits(t, timeline.Render(env(80, 8, testNow)), 80, 8)
+	footer := xansi.Strip(timeline.Footer(env(80, 8, testNow)))
+	require.Contains(t, footer, "↑")
+	require.Contains(t, footer, "more", "the footer shows how much is hidden above")
+	require.NotContains(t, footer, "↓", "following the tail hides nothing below")
+
+	_, _, _ = timeline.Handle(key("home"))
+	requireFits(t, timeline.Render(env(80, 8, testNow)), 80, 8)
+	footer = xansi.Strip(timeline.Footer(env(80, 8, testNow)))
+	require.Contains(t, footer, "↓")
+	require.Contains(t, footer, "more")
+	require.NotContains(t, footer, "↑")
+
+	_, _, _ = timeline.Handle(key("down"))
+	requireFits(t, timeline.Render(env(80, 8, testNow)), 80, 8)
+	footer = xansi.Strip(timeline.Footer(env(80, 8, testNow)))
+	require.Contains(t, footer, "↑")
+	require.Contains(t, footer, "↓")
+	require.LessOrEqual(t, lipgloss.Width(footer), 80)
+}
+
 func TestTimelineNarrowWidthsAreSafe(t *testing.T) {
 	base := time.Date(2026, 2, 3, 14, 5, 0, 0, time.UTC)
 	timeline := agentsview.NewTimeline()

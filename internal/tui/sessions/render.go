@@ -116,7 +116,20 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 	lines := make([]string, 0, g.body)
 
 	if m.err != nil {
-		for _, line := range wrap("Error: "+m.err.Error(), g.width) {
+		errorLines := wrap("Error: "+m.err.Error(), g.width)
+		// Keep retry discoverable next to the failure: same line when it fits, otherwise
+		// immediately below. ctrl+r is handled whether or not a loader is configured.
+		if len(errorLines) == 0 {
+			errorLines = []string{"Error"}
+		}
+		retry := "ctrl+r retry"
+		last := len(errorLines) - 1
+		if lipgloss.Width(errorLines[last])+3+lipgloss.Width(retry) <= g.width {
+			errorLines[last] += " · " + retry
+		} else {
+			errorLines = append(errorLines, retry)
+		}
+		for _, line := range errorLines {
 			if len(lines) >= g.body {
 				break
 			}

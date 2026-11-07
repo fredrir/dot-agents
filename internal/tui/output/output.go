@@ -330,12 +330,12 @@ func (m *Model) followSelection() {
 }
 
 func (m *Model) copyLine() tea.Cmd {
-	text := ""
-	if len(m.lines) > 0 {
-		line := min(max(m.selected, 0), len(m.lines)-1)
-		text = xansi.Strip(m.lines[line])
+	if len(m.lines) == 0 {
+		return m.notice("nothing to copy")
 	}
-	return m.copied(text, fmt.Sprintf("copied line %d", m.selected+1))
+	line := min(max(m.selected, 0), len(m.lines)-1)
+	text := xansi.Strip(m.lines[line])
+	return m.copied(text, fmt.Sprintf("copied line %d", line+1))
 }
 
 func (m *Model) copyScreen() tea.Cmd {
@@ -345,17 +345,23 @@ func (m *Model) copyScreen() tea.Cmd {
 	for i := m.top; i < end; i++ {
 		visible = append(visible, m.rows[i].plain)
 	}
-	status := fmt.Sprintf("copied %d lines", len(visible))
 	if len(visible) == 0 {
-		status = "copied empty screen"
+		return m.notice("nothing to copy")
 	}
-	return m.copied(strings.Join(visible, "\n"), status)
+	return m.copied(strings.Join(visible, "\n"), fmt.Sprintf("copied %d lines", len(visible)))
 }
 
 func (m *Model) copied(text, status string) tea.Cmd {
 	m.status = status
 	m.statusUntil = time.Now().Add(statusTimeout)
 	return tea.SetClipboard(text)
+}
+
+// notice shows a transient status without copying anything.
+func (m *Model) notice(status string) tea.Cmd {
+	m.status = status
+	m.statusUntil = time.Now().Add(statusTimeout)
+	return nil
 }
 
 // Render draws the visible window. The returned slice always has Env.Height entries.
@@ -365,6 +371,19 @@ func (m *Model) Render(env overlay.Env) []string {
 	}
 	m.prepare(env.Width, env.Height)
 	t := themeFor(env)
+	if len(m.lines) == 0 {
+		// An empty viewer shows an explicit empty state instead of a blank screen.
+		out := make([]string, env.Height)
+		message := t.Faint.Render("no output")
+		row := env.Height / 2
+		pad := max((env.Width-lipgloss.Width(message))/2, 0)
+		line := strings.Repeat(" ", pad) + message
+		if lipgloss.Width(line) > env.Width {
+			line = xansi.Truncate(line, env.Width, "…")
+		}
+		out[row] = line
+		return out
+	}
 	out := make([]string, env.Height)
 	end := min(m.top+env.Height, len(m.rows))
 	for i := m.top; i < end; i++ {
@@ -441,7 +460,8 @@ func (m *Model) content(t *theme.Theme, r row) string {
 	return text
 }
 
-// Footer shows the title, search state, a transient status and (when toggled) key hints.
+// Footer shows the title, the scroll position, search state, a transient status and (when
+// toggled) key hints.
 func (m *Model) Footer(env overlay.Env) string {
 	if m.status != "" && !m.statusUntil.IsZero() && !time.Now().Before(m.statusUntil) {
 		m.status = ""
@@ -454,6 +474,9 @@ func (m *Model) Footer(env overlay.Env) string {
 		title = "output"
 	}
 	left := t.Muted.Bold(true).Render(title)
+	if summary := m.scrollSummary(); summary != "" {
+		left += t.Faint.Render("  " + summary)
+	}
 	if m.search.open {
 		left += t.Faint.Render("  /") + t.Text.Render(m.search.text()) + t.Accent.Render("▏")
 		if m.search.text() != "" {
@@ -469,13 +492,34 @@ func (m *Model) Footer(env overlay.Env) string {
 	case m.search.open:
 		right = t.Faint.Render("enter keep · esc cancel")
 	case m.help:
-		right = t.Faint.Render("↑↓ scroll · pgup/pgdn page · g/G ends · / search · n/N next · y/Y copy · esc close")
+		right = t.Faint.Render("j/k scroll · pgup/pgdn page · g/G ends · / search · n/N next")
 	}
 	return fit(left, right, width)
 }
 
 // Cursor reports no caret: all visible rows are content.
 func (m *Model) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
+
+// scrollSummary reports the visible source-line range and the total, for example
+// "line 42/1200" or "42–80/1200". It is empty only when there is no content.
+func (m *Model) scrollSummary() string {
+	total := len(m.lines)
+	if total == 0 {
+		return "no output"
+	}
+	m.ensure()
+	if len(m.rows) == 0 {
+		return fmt.Sprintf("line 0/%d", total)
+	}
+	top := min(max(m.top, 0), len(m.rows)-1)
+	bottom := min(top+max(m.height, 1)-1, len(m.rows)-1)
+	first := m.rows[top].line + 1
+	last := m.rows[bottom].line + 1
+	if first == last {
+		return fmt.Sprintf("line %d/%d", first, total)
+	}
+	return fmt.Sprintf("%d–%d/%d", first, last, total)
+}
 
 func (m *Model) prepare(width, height int) {
 	width = max(width, 1)

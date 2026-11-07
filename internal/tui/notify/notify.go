@@ -8,9 +8,10 @@
 //
 // # Channels
 //
-// Bell writes a single BEL byte. OSC writes an OSC 9 payload ("title: body") followed by an
-// OSC 777 payload ("notify;title;body") because terminal support differs; a terminal that
-// understands both may show the notification twice. Desktop runs [Config.Command] (default
+// Bell writes a single BEL byte. OSC writes one OSC 9 payload ("title: body"), which iTerm2,
+// WezTerm, Windows Terminal and other terminals understand. Only one OSC channel is used:
+// emitting OSC 9 and OSC 777 together makes terminals that support both show the
+// notification twice. Desktop runs [Config.Command] (default
 // [DefaultCommand], "notify-send") with the title and body as its two arguments. The
 // desktop process is bounded to two seconds and runs inside the command's goroutine, so it
 // never blocks Update or rendering. Desktop defaults to false; the app turns it on from
@@ -86,7 +87,8 @@ type Config struct {
 	Enabled bool
 	// Bell writes a BEL byte to the terminal.
 	Bell bool
-	// OSC writes OSC 9 and OSC 777 desktop-notification escape sequences.
+	// OSC writes one OSC 9 desktop-notification escape sequence. Terminals that do not
+	// understand OSC 9 ignore it; no other OSC channel is written.
 	OSC bool
 	// Desktop runs Command for a native desktop notification.
 	Desktop bool
@@ -228,19 +230,14 @@ func sequence(cfg Config, title, body string) string {
 		b = append(b, '\a')
 	}
 	if cfg.OSC {
-		// OSC 9: iTerm2, WezTerm, Windows Terminal and others.
+		// OSC 9: iTerm2, WezTerm, Windows Terminal and others. A single channel avoids
+		// duplicate desktop notifications on terminals that understand several.
 		b = append(b, "\x1b]9;"...)
 		b = append(b, title...)
 		if body != "" {
 			b = append(b, ": "...)
 			b = append(b, body...)
 		}
-		b = append(b, '\a')
-		// OSC 777: rxvt-unicode, VTE-based terminals and others.
-		b = append(b, "\x1b]777;notify;"...)
-		b = append(b, title...)
-		b = append(b, ';')
-		b = append(b, body...)
 		b = append(b, '\a')
 	}
 	return string(b)

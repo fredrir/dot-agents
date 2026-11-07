@@ -88,8 +88,7 @@ func TestBellAndOSCPayload(t *testing.T) {
 		Agent: "scout",
 	}))
 
-	want := "\a\x1b]9;work finished - scout: tests pass\x07" +
-		"\x1b]777;notify;work finished - scout;tests pass\x07"
+	want := "\a\x1b]9;work finished - scout: tests pass\x07"
 	require.Equal(t, want, got)
 }
 
@@ -101,7 +100,7 @@ func TestTerminalChannelsAreIndependent(t *testing.T) {
 
 	oscOnly := notify.New(notify.Config{Enabled: true, OSC: true, Now: now})
 	require.Equal(t,
-		"\x1b]9;needs your input\x07\x1b]777;notify;needs your input;\x07",
+		"\x1b]9;needs your input\x07",
 		rawMessage(t, oscOnly.Send(notify.Notice{Kind: notify.Input})),
 	)
 }
@@ -122,11 +121,10 @@ func TestPayloadSanitizesControlCharacters(t *testing.T) {
 	require.NotContains(t, got, "\n")
 	require.NotContains(t, got, "\r")
 	require.NotContains(t, got, "\u009b")
-	require.Equal(t, 2, strings.Count(got, "\x1b"), "only the two OSC introducers may remain")
-	require.Equal(t, 3, strings.Count(got, "\a"), "one bell plus two OSC terminators")
+	require.Equal(t, 1, strings.Count(got, "\x1b"), "only the OSC 9 introducer may remain")
+	require.Equal(t, 2, strings.Count(got, "\a"), "one bell plus the OSC terminator")
 
-	want := "\a\x1b]9;bad thing]0;pwned - sc out: line1 line2 31m[0m\x07" +
-		"\x1b]777;notify;bad thing]0;pwned - sc out;line1 line2 31m[0m\x07"
+	want := "\a\x1b]9;bad thing]0;pwned - sc out: line1 line2 31m[0m\x07"
 	require.Equal(t, want, got)
 }
 
@@ -331,14 +329,15 @@ func TestTruncatesToMaxTextLength(t *testing.T) {
 	got := rawMessage(t, n.Send(notify.Notice{Kind: notify.Done, Title: long, Body: long}))
 	require.True(t, utf8.ValidString(got), "truncation must not split a rune")
 
-	const prefix = "\x1b]777;notify;"
+	const prefix = "\x1b]9;"
 	start := strings.Index(got, prefix)
 	require.NotEqual(t, -1, start)
 	start += len(prefix)
 	end := strings.IndexByte(got[start:], '\a')
 	require.NotEqual(t, -1, end)
-	fields := strings.SplitN(got[start:start+end], ";", 2)
+	fields := strings.SplitN(got[start:start+end], ": ", 2)
 	require.Len(t, fields, 2)
 	require.Equal(t, notify.MaxTextLength, utf8.RuneCountInString(fields[0]))
 	require.Equal(t, notify.MaxTextLength, utf8.RuneCountInString(fields[1]))
+	require.NotContains(t, got, "\x1b]777;", "only one OSC channel is emitted")
 }

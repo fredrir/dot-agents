@@ -73,7 +73,8 @@ func TestMissingConfigExplainsWhatToFix(t *testing.T) {
 	require.Contains(t, text, configPath)
 	require.Contains(t, text, problem)
 	require.Contains(t, text, "ctrl+,")
-	require.Contains(t, text, "dot-agents setup")
+	require.Contains(t, text, "/setup")
+	require.NotContains(t, text, "dot-agents setup", "first-run guidance must only name real controls")
 	require.Contains(t, text, `"providers"`)
 	require.Contains(t, text, "openai-completions")
 	require.Contains(t, text, "~/projects/dot-agents")
@@ -215,6 +216,46 @@ func TestControlsCanBeFiltered(t *testing.T) {
 	without := joined(view(st, 100, 24, nil))
 	require.NotContains(t, without, "Controls")
 	require.NotContains(t, without, "preferences")
+}
+
+func TestFirstRunGuidanceNamesRealSetupControls(t *testing.T) {
+	st := welcome.Status{
+		ConfigPath: "/tmp/settings.json",
+		Problem:    "no provider or model is configured",
+	}
+	text := joined(view(st, 100, 30, welcome.DefaultControls()))
+	require.Contains(t, text, "ctrl+,")
+	require.Contains(t, text, "/setup")
+	require.Contains(t, text, st.ConfigPath)
+	require.NotContains(t, text, "dot-agents setup")
+
+	for _, width := range []int{20, 32, 48, 72} {
+		text := joined(view(st, width, 24, welcome.DefaultControls()))
+		require.NotContains(t, text, "dot-agents setup", "width %d", width)
+	}
+}
+
+func TestTinyHeightKeepsControlsOrHint(t *testing.T) {
+	st := welcome.Status{
+		ConfigPath: "/tmp/settings.json",
+		Problem:    "providers: at least one required",
+	}
+	lines := view(st, 40, 12, welcome.DefaultControls())
+	require.Len(t, lines, 12)
+	text := joined(lines)
+
+	require.Contains(t, text, "No model configured")
+	require.Contains(t, text, "/setup", "first-run guidance survives a short screen")
+	require.Contains(t, text, st.ConfigPath)
+	// The layout must not spend its last rows on blank centering while every
+	// control and the final hint were dropped.
+	require.Contains(t, text, "Once configured", "the final hint is kept")
+	require.Contains(t, text, "send", "at least one control row is kept")
+
+	for i, line := range lines {
+		require.LessOrEqual(t, xansi.StringWidth(line), 40, "line %d", i)
+	}
+	require.NotEqual(t, "", strings.TrimSpace(lines[0]), "the first row is used")
 }
 
 func TestRenderRejectsAnEmptyArea(t *testing.T) {

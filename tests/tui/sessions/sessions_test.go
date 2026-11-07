@@ -56,6 +56,8 @@ func key(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}
 	case "ctrl+u":
 		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+	case "ctrl+r":
+		return tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}
 	default:
 		runes := []rune(name)
 		return tea.KeyPressMsg{Code: runes[0], Text: name}
@@ -424,6 +426,29 @@ func TestEmptyLoadingAndErrorStates(t *testing.T) {
 
 	m.SetError(nil)
 	require.NotContains(t, renderText(m.Render(env(80, 12))), "Error")
+}
+
+func TestLoadErrorShowsRetryAndCtrlRReloads(t *testing.T) {
+	calls := 0
+	m := sessions.New(sessions.Options{
+		PageSize: 10,
+		Loader: func(sessions.Query) tea.Cmd {
+			calls++
+			return func() tea.Msg { return nil }
+		},
+	})
+	m.SetError(errors.New("kernel unavailable"))
+
+	text := renderText(m.Render(env(80, 12)))
+	require.Contains(t, text, "Error: kernel unavailable")
+	require.Contains(t, text, "ctrl+r retry")
+
+	event, cmd := press(t, m, key("ctrl+r"))
+	require.Equal(t, sessions.EventRetry, event.Kind)
+	require.NotNil(t, cmd, "ctrl+r returns the loader command")
+	require.Equal(t, 1, calls)
+	require.NotContains(t, renderText(m.Render(env(80, 12))), "Error: kernel unavailable", "retry clears the error while loading")
+	require.Contains(t, renderText(m.Render(env(80, 12))), "loading")
 }
 
 func TestEmptySearchStateMentionsFilters(t *testing.T) {

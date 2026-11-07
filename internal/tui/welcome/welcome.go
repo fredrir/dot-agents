@@ -6,6 +6,7 @@ package welcome
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -27,6 +28,22 @@ const (
 	maxControlColumns = 3
 	// minInlineLabel is the narrowest label worth placing beside a key chip.
 	minInlineLabel = 8
+	// maxTightControls limits the controls shown when the screen is too short
+	// for the full grid; one or two rows are enough to keep keys discoverable.
+	maxTightControls = 2
+)
+
+// Weights used when the full layout does not fit. Higher weights survive
+// tight heights; lines of equal weight keep their display order.
+const (
+	weightHeader       = 10000
+	weightSummary      = 5000
+	weightControl      = 720
+	weightGuidance     = 700
+	weightHint         = 560
+	weightDetail       = 500
+	weightControlTitle = 401
+	weightFixTitle     = 400
 )
 
 // Status describes what the welcome screen should say. Empty optional fields
@@ -70,18 +87,24 @@ func DefaultControls() []Control {
 // Render draws the welcome screen into width columns and height rows.
 //
 // The whole screen is vertically centered when it fits. When height is too
-// small the top summary is kept and lower sections (fix instructions, controls,
-// hint) are dropped; if even the summary does not fit its first lines are kept.
-// Every returned line is at most width visible cells; lines are always ANSI
-// safe and the result has exactly max(height, 0) lines. A nil theme or a
-// non-positive width returns nil.
+// small the layout is recomputed from priorities instead of dropping whole
+// lower sections: the headline and config are kept, then the first-run fix
+// guidance, one or two control rows and the final hint. Blank separator lines
+// and optional summary details go first. Every returned line is at most width
+// visible cells; lines are always ANSI safe and the result has exactly
+// max(height, 0) lines. A nil theme or a non-positive width returns nil.
 func Render(t *theme.Theme, st Status, width, height int, controls []Control) []string {
 	if t == nil || width <= 0 || height <= 0 {
 		return nil
 	}
 	measure := min(width, maxWidth)
 	sections := build(t, st, measure, controls)
-	lines := pack(sections, height)
+	var lines []string
+	if totalHeight(sections) <= height {
+		lines = flatten(sections)
+	} else {
+		lines = packTight(tightLayout(t, st, measure, controls), height)
+	}
 
 	pad := max((width-measure)/2, 0)
 	prefix := strings.Repeat(" ", pad)
@@ -105,6 +128,179 @@ func Render(t *theme.Theme, st Status, width, height int, controls []Control) []
 }
 
 type section []string
+
+type tightLine struct {
+	text   string
+	weight int
+}
+
+type tightPart []tightLine
+
+func totalHeight(sections []section) int {
+	total := 0
+	for _, current := range sections {
+		if len(current) == 0 {
+			continue
+		}
+		if total > 0 {
+			total++ // blank line between sections
+		}
+		total += len(current)
+	}
+	return total
+}
+
+func flatten(sections []section) []string {
+	lines := make([]string, 0, totalHeight(sections))
+	for _, current := range sections {
+		if len(current) == 0 {
+			continue
+		}
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, current...)
+	}
+	return lines
+}
+
+// tightLayout builds the priority layout used when the full screen does not
+// fit. It keeps the summary, first-run guidance, compact controls and hint, and
+// drops the config snippet and the rest of the controls grid.
+func tightLayout(t *theme.Theme, st Status, width int, controls []Control) []tightPart {
+	parts := []tightPart{tightTop(top(t, st, width))}
+	if !st.Configured {
+		parts = append(parts, tightFix(fixText(t, width)))
+	}
+	if list := compactControls(t, controls, width); len(list) > 0 {
+		parts = append(parts, tightControls(list))
+	}
+	parts = append(parts, tightPart{{text: hint(t, st), weight: weightHint}})
+	return parts
+}
+
+func tightTop(lines section) tightPart {
+	out := make(tightPart, 0, len(lines))
+	rank := 0
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		weight := weightDetail
+		switch rank {
+		case 0:
+			weight = weightHeader
+		case 1:
+			weight = weightSummary
+		}
+		out = append(out, tightLine{text: line, weight: weight})
+		rank++
+	}
+	return out
+}
+
+func tightFix(lines section) tightPart {
+	out := make(tightPart, 0, len(lines))
+	for i, line := range lines {
+		weight := weightGuidance
+		if i == 0 {
+			weight = weightFixTitle
+		}
+		out = append(out, tightLine{text: line, weight: weight})
+	}
+	return out
+}
+
+func tightControls(lines section) tightPart {
+	out := make(tightPart, 0, len(lines))
+	for i, line := range lines {
+		weight := weightControl
+		if i == 0 {
+			weight = weightControlTitle
+		}
+		out = append(out, tightLine{text: line, weight: weight})
+	}
+	return out
+}
+
+func compactControls(t *theme.Theme, controls []Control, width int) section {
+	items := make([]Control, 0, maxTightControls)
+	for _, control := range controls {
+		if strings.TrimSpace(control.Keys) == "" || strings.TrimSpace(control.Label) == "" {
+			continue
+		}
+		items = append(items, control)
+		if len(items) == maxTightControls {
+			break
+		}
+	}
+	return controlsSection(t, items, width)
+}
+
+// packTight selects lines by weight until height is full. It never leaves a
+// blank row while a weighted line (including the final hint or a control row)
+// could still fit.
+func packTight(parts []tightPart, height int) []string {
+	type candidate struct {
+		part   int
+		line   int
+		weight int
+	}
+	var candidates []candidate
+	for p, part := range parts {
+		for l, line := range part {
+			candidates = append(candidates, candidate{part: p, line: l, weight: line.weight})
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].weight > candidates[j].weight })
+
+	chosen := make([][]bool, len(parts))
+	for p := range parts {
+		chosen[p] = make([]bool, len(parts[p]))
+	}
+	for _, candidate := range candidates {
+		chosen[candidate.part][candidate.line] = true
+		if tightHeight(parts, chosen) > height {
+			chosen[candidate.part][candidate.line] = false
+		}
+	}
+
+	lines := make([]string, 0, height)
+	for p := range parts {
+		first := true
+		for l := range parts[p] {
+			if !chosen[p][l] {
+				continue
+			}
+			if first && len(lines) > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, parts[p][l].text)
+			first = false
+		}
+	}
+	return lines
+}
+
+func tightHeight(parts []tightPart, chosen [][]bool) int {
+	total, used := 0, 0
+	for p := range parts {
+		count := 0
+		for l := range parts[p] {
+			if chosen[p][l] {
+				count++
+			}
+		}
+		if count > 0 {
+			total += count
+			used++
+		}
+	}
+	if used > 1 {
+		total += used - 1
+	}
+	return total
+}
 
 func build(t *theme.Theme, st Status, width int, controls []Control) []section {
 	sections := []section{top(t, st, width)}
@@ -142,7 +338,7 @@ func summary(t *theme.Theme, st Status, width int) section {
 	var lines section
 	if !st.Configured {
 		lines = append(lines, t.Error.Bold(true).Render("No model configured"))
-		lines = append(lines, row(t, width, "config", st.ConfigPath, t.Muted)...)
+		lines = append(lines, row(t, width, "config", shortenHome(st.ConfigPath), t.Muted)...)
 		problem := strings.TrimSpace(st.Problem)
 		if problem == "" {
 			problem = "no provider or model is configured"
@@ -186,7 +382,7 @@ func configured(t *theme.Theme, st Status, width int) section {
 		lines = append(lines, row(t, width, "cwd", shortenHome(st.Cwd), t.Muted)...)
 	}
 	if st.ConfigPath != "" {
-		lines = append(lines, row(t, width, "config", st.ConfigPath, t.Muted)...)
+		lines = append(lines, row(t, width, "config", shortenHome(st.ConfigPath), t.Muted)...)
 	}
 	return lines
 }
@@ -217,13 +413,21 @@ func warnings(t *theme.Theme, width int, values []string) section {
 }
 
 func fix(t *theme.Theme, width int) section {
-	lines := make(section, 0, 4)
+	lines := fixText(t, width)
+	return append(lines, snippet(t, width)...)
+}
+
+// fixText is the first-run guidance without the config snippet. It only names
+// controls that exist: ctrl+, opens settings and /setup starts this wizard from
+// the composer. The config path is shown in the summary above (and in the
+// snippet).
+func fixText(t *theme.Theme, width int) section {
+	lines := make(section, 0, 3)
 	lines = append(lines, t.Muted.Bold(true).Render("To fix"))
-	text := "Press ctrl+, to add a provider, or run dot-agents setup. Or add one to the config file:"
+	text := "Press ctrl+, for settings, or type /setup in the composer. You can also add a provider to the config file."
 	for _, line := range wrap(text, width) {
 		lines = append(lines, t.Text.Render(line))
 	}
-	lines = append(lines, snippet(t, width)...)
 	return lines
 }
 
@@ -426,48 +630,6 @@ func wrap(text string, width int) []string {
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
-	}
-	return lines
-}
-
-// pack adds whole sections while they fit. When the first section alone is
-// taller than height, its non-blank leading lines are kept so the summary wins
-// over lower sections.
-func pack(sections []section, height int) []string {
-	lines := make([]string, 0, height)
-	for _, current := range sections {
-		if len(current) == 0 {
-			continue
-		}
-		gap := 0
-		if len(lines) > 0 {
-			gap = 1
-		}
-		if len(lines)+gap+len(current) <= height {
-			if gap > 0 {
-				lines = append(lines, "")
-			}
-			lines = append(lines, current...)
-			continue
-		}
-		if len(lines) == 0 {
-			lines = append(lines, clip(current, height)...)
-		}
-		break
-	}
-	return lines
-}
-
-func clip(current section, limit int) []string {
-	lines := make([]string, 0, limit)
-	for _, line := range current {
-		if line == "" {
-			continue
-		}
-		if len(lines) == limit {
-			break
-		}
-		lines = append(lines, line)
 	}
 	return lines
 }

@@ -171,6 +171,43 @@ func TestCopyCurrentLineAndVisibleScreen(t *testing.T) {
 	require.Contains(t, xansi.Strip(m.Footer(overlay.Env{Width: 30, Theme: theme.New(true)})), "copied 3 lines")
 }
 
+func TestFooterShowsScrollPosition(t *testing.T) {
+	m := output.New("out", numbered(100))
+	render(m, 40, 5)
+	footer := xansi.Strip(m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}))
+	require.Contains(t, footer, "1–5/100")
+
+	press(m, key(tea.KeyDown))
+	press(m, key(tea.KeyDown))
+	render(m, 40, 5)
+	footer = xansi.Strip(m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}))
+	require.Contains(t, footer, "3–7/100", "the footer shows the visible line range and total")
+
+	press(m, key(tea.KeyEnd))
+	render(m, 40, 5)
+	footer = xansi.Strip(m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}))
+	require.Contains(t, footer, "96–100/100")
+}
+
+func TestEmptyViewerShowsNoOutput(t *testing.T) {
+	m := output.New("out", nil)
+	view := render(m, 40, 5)
+	require.Contains(t, strings.Join(view, "\n"), "no output", "an empty viewer has an empty state")
+
+	footer := xansi.Strip(m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}))
+	require.Contains(t, footer, "no output")
+
+	_, cmd, handled := press(m, typed("y"))
+	require.True(t, handled)
+	require.Nil(t, cmd, "nothing is copied from an empty viewer")
+	footer = xansi.Strip(m.Footer(overlay.Env{Width: 40, Theme: theme.New(true)}))
+	require.Contains(t, footer, "nothing to copy")
+
+	_, cmd, handled = press(m, typed("Y"))
+	require.True(t, handled)
+	require.Nil(t, cmd)
+}
+
 func TestResizeKeepsTheAnchoredLine(t *testing.T) {
 	m := output.New("out", numbered(100))
 	render(m, 50, 5)
