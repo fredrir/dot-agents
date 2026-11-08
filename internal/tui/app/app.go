@@ -35,23 +35,22 @@ const (
 )
 
 type Deps struct {
-	Store      *store.Store
-	Catalog    *models.Catalog
-	Layout     paths.Layout
-	Cwd        string
-	ConfigDir  string
-	ConfigPath string
-	ConfigFormat string
+	Store          *store.Store
+	Catalog        *models.Catalog
+	Layout         paths.Layout
+	Cwd            string
+	ConfigDir      string
+	ConfigPath     string
+	ConfigFormat   string
 	ConfigWarnings []string
 	Executable     string
 	Logger         *slog.Logger
 	Team           string
 	Model          string
 	Thinking       string
-	Version string
-	Prefs *prefs.Display
-	ConfigErr error
-	Usage llm.Usage
+	Prefs          *prefs.Display
+	ConfigErr      error
+	Usage          llm.Usage
 }
 
 type toastLevel int
@@ -106,9 +105,9 @@ type Model struct {
 	toast        toast
 	opening      bool
 	quitting     bool
-	focused    bool
-	focusKnown bool
-	dead bool
+	focused      bool
+	focusKnown   bool
+	dead         bool
 
 	modals       []overlay.Modal
 	modalBox     ui.Rect
@@ -128,9 +127,9 @@ type Model struct {
 	recipient string
 	drafts    map[string]string
 	queued    []string
-	pending  []queuedPrompt
-	mode     Mode
-	timeline []TimelineEntry
+	pending   []queuedPrompt
+	mode      Mode
+	timeline  []TimelineEntry
 
 	historyDraft *historyStash
 
@@ -166,9 +165,6 @@ type (
 )
 
 func New(ctx context.Context, deps Deps) *Model {
-	if deps.Version == "" {
-		deps.Version = "dev"
-	}
 	m := &Model{
 		deps: deps, ctx: ctx, theme: theme.New(true), dark: true,
 		feed: transcript.NewFeed(), view: transcript.NewViewport(), agents: newRoster(),

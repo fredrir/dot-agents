@@ -366,7 +366,7 @@ func (m *Model) contextWindow() int64 {
 func (m *Model) welcomeStatus() welcome.Status {
 	status := welcome.Status{
 		Cwd: b3OneLine(m.cwd()), ConfigPath: b3OneLine(m.configPath()), Agent: domainRoot,
-		Version: m.version(), Session: b3OneLine(m.teamID), Working: m.opening,
+		Session: b3OneLine(m.teamID), Working: m.opening,
 		Mode: b3OneLine(string(m.Mode())),
 	}
 	file := m.file()

@@ -48,13 +48,6 @@ func providerOf(ref string) string {
 	return provider
 }
 
-func (m *Model) version() string {
-	if m.deps.Version != "" {
-		return m.deps.Version
-	}
-	return "dev"
-}
-
 func (m *Model) configPath() string {
 	if m.deps.ConfigPath != "" {
 		return m.deps.ConfigPath

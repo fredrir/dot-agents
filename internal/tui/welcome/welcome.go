@@ -23,7 +23,6 @@ type Status struct {
 	Problem    string
 	Session    string
 	Agent      string
-	Version    string
 	Configured bool
 	Providers  int
 	Models     int
@@ -62,19 +61,15 @@ func Render(t *theme.Theme, st Status, width, height int) []string {
 }
 
 func block(t *theme.Theme, st Status, width int) []string {
-	lines := []string{header(t, st)}
+	lines := []string{header(t)}
 	if status := statusLine(t, st, width); status != "" {
 		lines = append(lines, status)
 	}
 	return lines
 }
 
-func header(t *theme.Theme, st Status) string {
-	line := t.Accent.Bold(true).Render("dot-agents")
-	if version := strings.TrimSpace(st.Version); version != "" {
-		line += " " + t.Faint.Render(version)
-	}
-	return line
+func header(t *theme.Theme) string {
+	return t.Accent.Bold(true).Render("dot-agents")
 }
 
 func statusLine(t *theme.Theme, st Status, width int) string {
