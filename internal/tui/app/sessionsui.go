@@ -192,7 +192,7 @@ func (m *Model) onSessionsRenamed(msg b2SessionsRenamedMsg) tea.Cmd {
 		if msg.modal != nil && b2SessionsBrowserIn(m.modals) == msg.modal {
 			msg.modal.list.SetError(msg.err)
 		}
-		m.addIssue(IssueError, "conversation could not be renamed", msg.err.Error(), true, func() tea.Cmd {
+		m.addIssue(IssueError, "conversation could not be renamed: "+msg.err.Error(), true, func() tea.Cmd {
 			return m.renameConversation(msg.modal, msg.id, msg.name)
 		})
 		return nil

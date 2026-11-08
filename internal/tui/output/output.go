@@ -635,14 +635,10 @@ func (m *Model) Footer(env overlay.Env) string {
 	} else if summary := m.search.querySummary(); summary != "" {
 		left += t.Faint.Render("  /" + textsafe.OneLine(summary))
 	}
-	right := t.Faint.Render("? keys, / search, y copy, esc close")
+	right := ""
 	switch {
 	case m.status != "":
 		right = t.Success.Render(m.status)
-	case m.search.open:
-		right = t.Faint.Render("enter keep, esc cancel")
-	case m.help:
-		right = t.Faint.Render("j/k scroll, pgup/pgdn page, g/G ends, / search, n/N next")
 	}
 	return fit(left, right, width)
 }

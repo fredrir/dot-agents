@@ -37,7 +37,7 @@ func (m *Model) loadDisplay() {
 	}
 	if err != nil {
 		display = prefs.Defaults()
-		m.addIssue(IssueWarn, "display preferences could not be loaded", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "display preferences could not be loaded: "+err.Error(), true, nil)
 	}
 	if screenReaderEnv() {
 		display.ScreenReader = true
@@ -61,7 +61,7 @@ func (m *Model) setDisplay(d prefs.Display) tea.Cmd {
 	}
 	display, err := prefs.Validate(d)
 	if err != nil {
-		m.addIssue(IssueWarn, "display preferences were not changed", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "display preferences were not changed: "+err.Error(), true, nil)
 		return nil
 	}
 	m.display = display
@@ -112,7 +112,7 @@ func (m *Model) rebuildKeymap() {
 	if m.keymapIssue != 0 {
 		m.resolveIssue(m.keymapIssue)
 	}
-	m.keymapIssue = m.addIssue(IssueWarn, "invalid keybindings; using defaults", err.Error(), true, nil)
+	m.keymapIssue = m.addIssue(IssueWarn, "invalid keybindings; using defaults: "+err.Error(), true, nil)
 }
 
 func (m *Model) KeyHint(action keymap.Action) string { return m.keys.Hint(action) }

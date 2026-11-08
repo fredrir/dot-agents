@@ -29,7 +29,6 @@ type issue struct {
 	id          int
 	kind        IssueKind
 	text        string
-	detail      string
 	retry       func() tea.Cmd
 	dismissible bool
 }
@@ -38,16 +37,14 @@ type IssueView struct {
 	ID          int
 	Kind        IssueKind
 	Text        string
-	Detail      string
 	Retryable   bool
 	Dismissible bool
 }
 
-func (m *Model) addIssue(kind IssueKind, text, detail string, dismissible bool, retry func() tea.Cmd) int {
+func (m *Model) addIssue(kind IssueKind, text string, dismissible bool, retry func() tea.Cmd) int {
 	text = strings.TrimSpace(text)
-	detail = strings.TrimSpace(detail)
 	for _, existing := range m.issues {
-		if existing.kind == kind && existing.text == text && existing.detail == detail {
+		if existing.kind == kind && existing.text == text {
 			if existing.retry == nil && retry != nil {
 				existing.retry = retry
 			}
@@ -57,13 +54,13 @@ func (m *Model) addIssue(kind IssueKind, text, detail string, dismissible bool, 
 	m.nextIssueID++
 	id := m.nextIssueID
 	m.issues = append(m.issues, &issue{
-		id: id, kind: kind, text: text, detail: detail, retry: retry, dismissible: dismissible,
+		id: id, kind: kind, text: text, retry: retry, dismissible: dismissible,
 	})
 	return id
 }
 
-func (m *Model) AddIssue(kind IssueKind, text, detail string, dismissible bool, retry func() tea.Cmd) int {
-	return m.addIssue(kind, text, detail, dismissible, retry)
+func (m *Model) AddIssue(kind IssueKind, text string, dismissible bool, retry func() tea.Cmd) int {
+	return m.addIssue(kind, text, dismissible, retry)
 }
 
 func (m *Model) resolveIssue(id int) {
@@ -94,7 +91,7 @@ func (m *Model) Issues() []IssueView {
 	views := make([]IssueView, 0, len(m.issues))
 	for _, existing := range m.issues {
 		views = append(views, IssueView{
-			ID: existing.id, Kind: existing.kind, Text: existing.text, Detail: existing.detail,
+			ID: existing.id, Kind: existing.kind, Text: existing.text,
 			Retryable: existing.retry != nil, Dismissible: existing.dismissible,
 		})
 	}

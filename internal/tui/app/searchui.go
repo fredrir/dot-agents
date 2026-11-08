@@ -27,7 +27,7 @@ const (
 	b1SearchContext    = 5
 
 	b1SearchParallelMin = 8
-	b1SearchWorkers = 8
+	b1SearchWorkers     = 8
 )
 
 type b1SearchSpan struct {
@@ -697,7 +697,7 @@ func (s *b1SearchModal) Render(env overlay.Env) []string {
 		lines = append(lines, t.Error.Render(xansi.Truncate(state.Err.Error(), width, "…")))
 	case s.session.query == "":
 		lines = append(lines, t.Faint.Render(xansi.Truncate(
-			"type to search the transcript, enter keep, esc clear", width, "…")))
+			"type to search the transcript", width, "…")))
 	case len(state.Matches) == 0:
 		lines = append(lines, t.Warning.Render("no matches"))
 	default:
@@ -731,7 +731,7 @@ func (s *b1SearchModal) Render(env overlay.Env) []string {
 func (s *b1SearchModal) Footer(env overlay.Env) string {
 	_ = env
 	current, total := s.session.state.Count()
-	return fmt.Sprintf("%d/%d, enter keep, esc clear", current, total)
+	return fmt.Sprintf("%d/%d", current, total)
 }
 
 func (s *b1SearchModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {

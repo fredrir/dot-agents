@@ -430,7 +430,7 @@ func (t *Timeline) emptyLines(th *theme.Theme, width, height int) []string {
 	head, hint := "No activity yet", "Delegation, messages, tool calls and results appear here."
 	if t.filterName != "" {
 		head = "No entries for " + textsafe.OneLine(t.filterName)
-		hint = "Press tab to show all agents."
+		hint = "Switch the filter to all agents to see more."
 	}
 	lines := []string{
 		fit(th.Text.Bold(true).Render(head), width),
@@ -791,22 +791,13 @@ func (t *Timeline) Footer(env overlay.Env) string {
 		return ""
 	}
 	th := envTheme(env)
-	var hints string
-	switch {
-	case env.Width >= 70:
-		hints = "tab filter, j/k scroll, pgup/pgdown page, home/end, esc close"
-	case env.Width >= 44:
-		hints = "tab, j/k, pgup/dn, home/end, esc"
-	case env.Width >= 24:
-		hints = "tab, j/k, esc"
-	default:
-		hints = "esc"
-	}
 	if position := t.scrollPosition(th, env); position != "" {
-		return fit(spread(th.Accent.Render(position), th.Faint.Render(hints), env.Width), env.Width)
+		return fit(th.Accent.Render(position), env.Width)
 	}
-	return fit(th.Faint.Render(hints), env.Width)
+	return ""
 }
+
+func (t *Timeline) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
 
 func (t *Timeline) scrollPosition(th *theme.Theme, env overlay.Env) string {
 	if env.Height <= 0 {
@@ -832,5 +823,3 @@ func (t *Timeline) scrollPosition(th *theme.Theme, env overlay.Env) string {
 		return ""
 	}
 }
-
-func (t *Timeline) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }

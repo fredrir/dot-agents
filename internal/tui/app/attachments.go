@@ -261,7 +261,7 @@ func (m *Model) onRootSend(msg rootSendMsg) tea.Cmd {
 		return nil
 	}
 	for _, problem := range msg.problems {
-		m.addIssue(IssueWarn, "attachment not sent", problem, true, nil)
+		m.addIssue(IssueWarn, "attachment not sent: "+problem, true, nil)
 	}
 	if len(msg.parts) == 0 {
 		if strings.TrimSpace(msg.text) != "" {
@@ -300,7 +300,7 @@ func (m *Model) attachmentSendFailed(recipient, text, detail string) {
 		state.keepDraft = ""
 	}
 	if detail != "" {
-		m.addIssue(IssueWarn, "message could not be sent", detail, true, nil)
+		m.addIssue(IssueWarn, "message could not be sent: "+detail, true, nil)
 	}
 	if strings.TrimSpace(text) == "" {
 		return

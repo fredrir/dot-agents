@@ -1169,16 +1169,7 @@ func findAllStyledSnippet(snippet string, t *theme.Theme) string {
 
 func (f *findAllModal) Footer(env overlay.Env) string {
 	_ = env
-	switch {
-	case f.err != nil:
-		return "ctrl+r retry" + findAllDot + "esc close"
-	case f.pageCount() > 1:
-		return "↑↓ enter" + findAllDot + "[ ] pages" + findAllDot + "tab" + findAllDot + "ctrl+g" + findAllDot + "esc"
-	case f.grouped:
-		return "↑↓ enter" + findAllDot + "tab project" + findAllDot + "ctrl+g messages" + findAllDot + "esc"
-	default:
-		return "↑↓ enter" + findAllDot + "tab filters" + findAllDot + "ctrl+g group" + findAllDot + "esc"
-	}
+	return ""
 }
 
 func (f *findAllModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {

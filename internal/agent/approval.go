@@ -332,7 +332,7 @@ func (a *Agent) ask(ctx context.Context, call llm.Part, policy Policy, decision 
 		CallID: call.ID, Tool: call.Name, Label: a.toolbox.label(call),
 		Arguments: slices.Clone(json.RawMessage(call.Arguments)),
 		Class:     decision.Risk.Class, Risk: decision.Risk, Pattern: grant.Pattern,
-		Reversible: decision.Risk.Reversible, Reason: decision.Reason,
+		Reversible: decision.Risk.Reversible, Reason: decision.Risk.Reason,
 		Preview: approvalPreview(call),
 	}
 	pending := &pendingApproval{request: request, decision: make(chan Decision, 1)}

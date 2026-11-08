@@ -86,10 +86,10 @@ type settingsPanel struct {
 	keyCapture bool
 	keyDraft   []string
 
-	status    string
-	err       string
-	keyErr    string
-	keyStatus string
+	status     string
+	err        string
+	keyErr     string
+	keyStatus  string
 	saving     bool
 	savingKeys bool
 }
@@ -144,7 +144,7 @@ func (m *Model) onSettingsDisplay(event overlay.Event) tea.Cmd {
 		if panel != nil {
 			panel.err = err.Error()
 		}
-		m.addIssue(IssueWarn, "display preferences were not changed", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "display preferences were not changed: "+err.Error(), true, nil)
 		return nil
 	}
 	if panel != nil {
@@ -191,7 +191,7 @@ func (m *Model) onSettingsSaveKeys(event overlay.Event) tea.Cmd {
 			panel.keyErr = err.Error()
 			panel.keyStatus = ""
 		}
-		m.addIssue(IssueWarn, "keybindings were not changed", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "keybindings were not changed: "+err.Error(), true, nil)
 		return nil
 	}
 	display := m.prefs()
@@ -644,7 +644,7 @@ func (s *settingsPanel) renderMain(env overlay.Env) []string {
 	case s.status != "":
 		statusLine = t.Success.Render(fitWidth("✓ "+s.status, width))
 	case s.widthEdit:
-		statusLine = t.Muted.Render(fitWidth("width: "+s.widthDraft+"  (enter apply, esc cancel)", width))
+		statusLine = t.Muted.Render(fitWidth("width: "+s.widthDraft, width))
 	}
 	reserve := 0
 	if statusLine != "" {
@@ -748,14 +748,14 @@ func (s *settingsPanel) rowValue(row settingsRow) string {
 func (s *settingsPanel) renderKeys(env overlay.Env) []string {
 	t := settingsTheme(env)
 	width := max(env.Width, 1)
-	lines := []string{t.Faint.Render(fitWidth("enter replace, a add, r reset, d disable, backspace remove, ctrl+s save, esc back", width))}
+	lines := []string{t.Faint.Render(fitWidth("Changes apply live and are saved immediately.", width))}
 
 	statusLine := ""
 	switch {
 	case s.keyErr != "":
 		statusLine = t.Error.Render(fitWidth("✗ "+s.keyErr, width))
 	case s.keyCapture:
-		statusLine = t.Accent.Render(fitWidth("capturing: "+s.capturePreview()+"  (enter done, esc cancel)", width))
+		statusLine = t.Accent.Render(fitWidth("capturing: "+s.capturePreview(), width))
 	case s.keyStatus != "":
 		statusLine = t.Success.Render(fitWidth("✓ "+s.keyStatus, width))
 	}
@@ -809,12 +809,8 @@ func (s *settingsPanel) capturePreview() string {
 }
 
 func (s *settingsPanel) Footer(env overlay.Env) string {
-	t := settingsTheme(env)
-	hint := "↑/↓ rows, ←/→ change, enter edit, esc close"
-	if s.keysMode {
-		hint = "↑/↓ actions, enter replace, a add, r reset, d disable, ctrl+s save, esc back"
-	}
-	return fitWidth(t.Faint.Render(hint), max(env.Width, 1))
+	_ = env
+	return ""
 }
 
 func (s *settingsPanel) Cursor(env overlay.Env) (overlay.Cursor, bool) {

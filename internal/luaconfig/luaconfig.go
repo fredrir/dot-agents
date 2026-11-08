@@ -15,9 +15,9 @@ import (
 )
 
 type Document struct {
-	File config.File
-	Display *prefs.Display
-	Keys map[string][]string
+	File     config.File
+	Display  *prefs.Display
+	Keys     map[string][]string
 	Warnings []string
 }
 

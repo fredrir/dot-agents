@@ -478,7 +478,7 @@ func (g *permissionGrantsModal) Render(env overlay.Env) []string {
 
 	if len(g.grants) == 0 {
 		lines = append(lines, b3Fit(t.Text.Render("No standing grants for this session."), width))
-		lines = append(lines, b3Fit(t.Faint.Render("Approve with a (always allow) to create one; grants are in-memory only."), width))
+		lines = append(lines, b3Fit(t.Faint.Render("Standing grants are in-memory only."), width))
 	} else {
 		lines = append(lines, b3Fit(t.Text.Bold(true).Render(fmt.Sprintf("Standing grants (%d)", len(g.grants))), width))
 		available := max(env.Height-len(lines), 1)
@@ -497,7 +497,7 @@ func (g *permissionGrantsModal) Render(env overlay.Env) []string {
 			}
 		}
 		if hidden := len(g.grants) - g.offset - available; hidden > 0 {
-			lines = append(lines, b3Fit(t.Faint.Render(fmt.Sprintf("… %d more grants (j/k)", hidden)), width))
+			lines = append(lines, b3Fit(t.Faint.Render(fmt.Sprintf("… %d more grants", hidden)), width))
 		}
 	}
 	if g.status != "" {
@@ -522,18 +522,8 @@ func (g *permissionGrantsModal) ensureVisible(height int) {
 }
 
 func (g *permissionGrantsModal) Footer(env overlay.Env) string {
-	if env.Width <= 0 {
-		return ""
-	}
-	t := env.Theme
-	if t == nil {
-		t = theme.New(true)
-	}
-	hint := "esc close"
-	if len(g.grants) > 0 {
-		hint = "j/k select, x revoke, X clear, esc close"
-	}
-	return b3Fit(t.Faint.Render(hint), env.Width)
+	_ = env
+	return ""
 }
 
 func (g *permissionGrantsModal) Cursor(overlay.Env) (overlay.Cursor, bool) {
@@ -554,7 +544,7 @@ func grantScopeLine(request agent.ApprovalRequest) string {
 	}
 	switch tool {
 	case "bash", "edit", "write":
-		return "a: allows this call only (no scoped pattern could be derived)"
+		return "this call only (no scoped pattern could be derived)"
 	default:
 		return "always allow " + tool + " (tool-wide)"
 	}
@@ -659,7 +649,7 @@ func (p *permissionModal) Render(env overlay.Env) []string {
 			lines = append(lines, b3Fit(t.Text.Render(line), width))
 		}
 		if p.scroll+available < len(wrapped) && len(lines) < env.Height {
-			lines = append(lines, b3Fit(t.Faint.Render(fmt.Sprintf("… %d more lines (j/k scroll)", len(wrapped)-p.scroll-available)), width))
+			lines = append(lines, b3Fit(t.Faint.Render(fmt.Sprintf("… %d more lines", len(wrapped)-p.scroll-available)), width))
 		}
 	}
 	if len(lines) > env.Height {
@@ -674,26 +664,9 @@ func (p *permissionModal) StatusLine(width int) string {
 	if label == "" {
 		label = "a tool call"
 	}
-	if p.accessible {
-		full := fmt.Sprintf("permission pending: %s %s, 1 allow, 2 always, 3 deny", tool, label)
-		medium := fmt.Sprintf("pending: %s %s  1/2/3", tool, label)
-		short := fmt.Sprintf("perm: %s %s 1/2/3", tool, label)
-		switch {
-		case width >= len(full):
-			return full
-		case width >= len(medium):
-			return medium
-		case width >= len(short):
-			return short
-		case width >= len("1/2/3"):
-			return "1/2/3"
-		default:
-			return "1/2"
-		}
-	}
-	full := fmt.Sprintf("permission pending: %s %s, y allow, n deny", tool, label)
-	medium := fmt.Sprintf("pending: %s %s  y/n", tool, label)
-	short := fmt.Sprintf("perm: %s %s y/n", tool, label)
+	full := fmt.Sprintf("permission pending: %s %s", tool, label)
+	medium := fmt.Sprintf("pending: %s %s", tool, label)
+	short := fmt.Sprintf("perm: %s %s", tool, label)
 	switch {
 	case width >= len(full):
 		return full
@@ -701,8 +674,8 @@ func (p *permissionModal) StatusLine(width int) string {
 		return medium
 	case width >= len(short):
 		return short
-	case width >= len("perm y/n"):
-		return "perm y/n"
+	case width >= len("permission pending"):
+		return "permission pending"
 	default:
 		return "perm"
 	}
@@ -743,20 +716,16 @@ func (p *permissionModal) choiceLine(t *theme.Theme, width int) string {
 	if p.accessible {
 		if width >= 40 {
 			parts := make([]string, 0, len(choices))
-			for i, choice := range choices {
-				label := fmt.Sprintf("%d %s", i+1, choice.label())
+			for _, choice := range choices {
 				if choice == p.choice {
-					parts = append(parts, t.Accent.Bold(true).Render("▸ "+label))
+					parts = append(parts, t.Accent.Bold(true).Render("▸ "+choice.label()))
 					continue
 				}
-				parts = append(parts, t.Muted.Render(label))
+				parts = append(parts, t.Muted.Render(choice.label()))
 			}
 			return strings.Join(parts, ", ")
 		}
-		if width >= 26 {
-			return t.Muted.Render("1 allow, 2 always, 3 deny")
-		}
-		return t.Muted.Render("1 allow 2 all 3 no")
+		return t.Muted.Render("allow, always, deny")
 	}
 	if width >= 44 {
 		parts := make([]string, 0, len(choices))
@@ -767,7 +736,7 @@ func (p *permissionModal) choiceLine(t *theme.Theme, width int) string {
 			}
 			parts = append(parts, t.Muted.Render(choice.label()))
 		}
-		return strings.Join(parts, ", ") + "  (tab select, enter confirm)"
+		return strings.Join(parts, ", ")
 	}
 	if width >= 32 {
 		parts := make([]string, 0, len(choices))
@@ -780,34 +749,12 @@ func (p *permissionModal) choiceLine(t *theme.Theme, width int) string {
 		}
 		return strings.Join(parts, ", ")
 	}
-	if width >= 20 {
-		return t.Muted.Render("y allow a all n deny")
-	}
-	return t.Muted.Render("y allow n deny")
+	return t.Muted.Render("allow, always, deny")
 }
 
 func (p *permissionModal) Footer(env overlay.Env) string {
-	if env.Width <= 0 {
-		return ""
-	}
-	t := env.Theme
-	if t == nil {
-		t = theme.New(true)
-	}
-	var hints string
-	switch {
-	case env.Width >= 70:
-		hints = "y allow once, a always, n/esc deny, D deny+note, tab/←→ select, enter confirm"
-	case env.Width >= 52:
-		hints = "y allow once, a always, n/esc deny, tab select, enter confirm"
-	case env.Width >= 30:
-		hints = "y allow, a always, n deny, tab, enter"
-	case env.Width >= 12:
-		hints = "y, a, n, enter"
-	default:
-		hints = "y/a/n"
-	}
-	return b3Fit(t.Faint.Render(hints), env.Width)
+	_ = env
+	return ""
 }
 
 func (p *permissionModal) Cursor(overlay.Env) (overlay.Cursor, bool) {

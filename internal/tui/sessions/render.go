@@ -68,7 +68,7 @@ func (m *Model) searchLine(t *theme.Theme, width int) string {
 	label = textsafe.OneLine(label)
 	prefix := "Search: "
 	if label == "" {
-		return t.Faint.Render(fit(prefix+"press / to search", width))
+		return t.Faint.Render(fit(prefix, width))
 	}
 	style := t.Text
 	if m.searching {
@@ -118,13 +118,6 @@ func (m *Model) bodyLines(t *theme.Theme, env overlay.Env, g geometry) []string 
 		errorLines := wrap("Error: "+textsafe.Display(m.err.Error()), g.width)
 		if len(errorLines) == 0 {
 			errorLines = []string{"Error"}
-		}
-		retry := "ctrl+r retry"
-		last := len(errorLines) - 1
-		if lipgloss.Width(errorLines[last])+3+lipgloss.Width(retry) <= g.width {
-			errorLines[last] += ", " + retry
-		} else {
-			errorLines = append(errorLines, retry)
 		}
 		for _, line := range errorLines {
 			if len(lines) >= g.body {
@@ -288,22 +281,7 @@ func (m *Model) Footer(env overlay.Env) string {
 	}
 	t := envTheme(env)
 	page := fmt.Sprintf("page %d/%d", m.page+1, m.pageCount())
-	var hints string
-	switch {
-	case m.renaming:
-		hints = "type a name, enter save, esc cancel"
-	case m.searching:
-		hints = "type to filter, enter search, esc cancel"
-	case env.Width >= 76:
-		hints = "enter open, r rename, / search, ←/→ project, [ ] page, esc close"
-	case env.Width >= 44:
-		hints = "enter, r, /, ←/→, [ ], esc"
-	case env.Width >= 20:
-		hints = "enter, /, esc"
-	default:
-		hints = "esc"
-	}
-	return t.Faint.Render(fit(page+", "+hints, env.Width))
+	return t.Faint.Render(fit(page, env.Width))
 }
 
 func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {

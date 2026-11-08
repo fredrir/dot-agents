@@ -36,7 +36,7 @@ func (m *Model) beginQueueEdit() tea.Cmd {
 	}
 	message, err := m.session.Agent.RemoveQueued(index)
 	if err != nil {
-		m.addIssue(IssueWarn, "queued message could not be edited", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "queued message could not be edited: "+err.Error(), true, nil)
 		return nil
 	}
 	text := message.Text()
@@ -149,7 +149,7 @@ func (m *Model) queuePrompt() tea.Cmd {
 		return nil
 	}
 	if len(attachments) > 0 {
-		return m.notify("attachments cannot be queued; press enter to send", toastWarn)
+		return m.notify("attachments cannot be queued", toastWarn)
 	}
 	if m.session == nil || m.session.Agent == nil {
 		return m.notify("no session; configure a model first", toastWarn)

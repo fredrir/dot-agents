@@ -114,7 +114,7 @@ func (p *paletteModal) Render(env overlay.Env) []string {
 	if above, below := p.list.Hidden(); (above > 0 || below > 0) && p.list.ItemRows() > 1 {
 		p.list.SetHeight(height - 1)
 		above, below := p.list.Hidden()
-		cue = fmt.Sprintf("… %d more, ↑↓ scroll", above+below)
+		cue = fmt.Sprintf("… %d more", above+below)
 	}
 	lines := p.list.Render(env.Theme, max(env.Width, 1))
 	if cue != "" {
@@ -131,7 +131,7 @@ func (p *paletteModal) Render(env overlay.Env) []string {
 
 func (p *paletteModal) Footer(env overlay.Env) string {
 	_ = env
-	return "enter choose, type to filter, esc close"
+	return ""
 }
 
 func (p *paletteModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {

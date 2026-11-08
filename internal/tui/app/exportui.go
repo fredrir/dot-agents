@@ -324,9 +324,8 @@ func b2FormatExtension(format export.Format) string {
 }
 
 func (d *exportDialog) Footer(env overlay.Env) string {
-	t := settingsTheme(env)
-	hint := "↑/↓ rows, ←/→ format, space toggle, enter export, esc close"
-	return fitWidth(t.Faint.Render(hint), max(env.Width, 1))
+	_ = env
+	return ""
 }
 
 func (d *exportDialog) Cursor(env overlay.Env) (overlay.Cursor, bool) {
@@ -379,7 +378,7 @@ func (m *Model) onExportWritten(msg exportWrittenMsg) tea.Cmd {
 			dialog.status = ""
 		}
 		event := msg.event
-		m.addIssue(IssueError, "transcript could not be exported", msg.err.Error(), true, func() tea.Cmd {
+		m.addIssue(IssueError, "transcript could not be exported: "+msg.err.Error(), true, func() tea.Cmd {
 			return m.onExportWrite(event)
 		})
 		return m.notify("export failed: "+b3OneLine(msg.err.Error()), toastError)

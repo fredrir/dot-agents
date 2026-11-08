@@ -37,8 +37,8 @@ func ReconcileMode(ui Mode, running agent.Mode) agent.Mode {
 func b3ModeHook(m *Model, mode Mode) tea.Cmd {
 	m.applySessionMode(mode)
 	if mode == ModePlan {
-		m.recordTimeline("mode", domainRoot,
-			"mutations and delegation are blocked; read-only tools still run; a tool already running is not stopped", "plan")
+		m.recordTimeline("mode", domainRoot, "plan mode",
+			"mutations and delegation are blocked")
 	}
 	return nil
 }
@@ -50,7 +50,7 @@ func (m *Model) applySessionMode(mode Mode) {
 	agentMode := b3AgentMode(mode)
 	if m.session.Member != nil {
 		if err := m.session.SetMode(string(agentMode)); err != nil {
-			m.addIssue(IssueWarn, "execution mode was not applied", err.Error(), true, nil)
+			m.addIssue(IssueWarn, "execution mode was not applied: "+err.Error(), true, nil)
 			return
 		}
 		m.reconcilePermissions()
@@ -135,17 +135,4 @@ func b3PlanBlocked(m *Model, event agent.Event) tea.Cmd {
 		return m.notify("plan mode blocked "+part.Name+"; read-only tools still run", toastInfo)
 	}
 	return nil
-}
-
-func modeWelcomeHint(mode Mode) string {
-	switch mode {
-	case ModePlan:
-		return "mutations and delegation are hard-blocked; read-only tools still run"
-	case ModeAuto:
-		return "trusts every tool; no approval prompts"
-	case ModeNormal:
-		return "manual; asks before edits, writes, bash and delegation"
-	default:
-		return "auto inside the workspace; asks at the boundary or for unknown tools"
-	}
 }

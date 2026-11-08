@@ -106,7 +106,7 @@ func (m *Model) onDraftTick(msg draftTickMsg) tea.Cmd {
 
 func (m *Model) onDraftSaved(msg draftSavedMsg) tea.Cmd {
 	if msg.err != nil {
-		m.addIssue(IssueWarn, "draft could not be saved", msg.err.Error(), true, nil)
+		m.addIssue(IssueWarn, "draft could not be saved: "+msg.err.Error(), true, nil)
 		return nil
 	}
 	if m.drafts == nil {
@@ -142,7 +142,7 @@ func (m *Model) persistDraft(key, value string) {
 		err = snapshot.SaveDraftValue(key, value, row, col)
 	}
 	if err != nil {
-		m.addIssue(IssueWarn, "draft could not be saved", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "draft could not be saved: "+err.Error(), true, nil)
 	}
 }
 
@@ -153,7 +153,7 @@ func (m *Model) clearDraftFor(key string) {
 	}
 	snapshot := m.input
 	if err := snapshot.ClearDraft(key); err != nil && !os.IsNotExist(err) {
-		m.addIssue(IssueWarn, "draft could not be cleared", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "draft could not be cleared: "+err.Error(), true, nil)
 	}
 }
 
@@ -163,7 +163,7 @@ func (m *Model) loadRecipientDraft(key string) {
 	m.input.SetDraftKey(key)
 	err := m.input.LoadDraft(key)
 	if err != nil {
-		m.addIssue(IssueWarn, "draft could not be restored", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "draft could not be restored: "+err.Error(), true, nil)
 	}
 	value := m.input.Value()
 	if value == "" {

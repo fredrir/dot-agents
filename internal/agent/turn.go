@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	abortedResult = "aborted by the user"
+	abortedResult          = "aborted by the user"
 	defaultReadOnlyWorkers = 4
 )
 
@@ -191,7 +191,7 @@ func (a *Agent) request(ctx context.Context) (llm.Message, error) {
 		if !overflowRetried {
 			_, err := a.maybeCompact(ctx, false)
 			if ctx.Err() != nil {
-				return abortedReply(), nil //nolint:nilerr // cancellation ends the turn as an abort, not an agent failure
+				return abortedReply(), nil
 			}
 			switch {
 			case errors.Is(err, ErrLost):
@@ -214,7 +214,7 @@ func (a *Agent) request(ctx context.Context) (llm.Message, error) {
 				overflowRetried = true
 				compacted, err := a.maybeCompact(ctx, true)
 				if ctx.Err() != nil {
-					return abortedReply(), nil //nolint:nilerr // cancellation ends the turn as an abort, not an agent failure
+					return abortedReply(), nil
 				}
 				switch {
 				case errors.Is(err, ErrLost):

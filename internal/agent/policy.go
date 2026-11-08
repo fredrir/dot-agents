@@ -53,7 +53,6 @@ func (v Verdict) String() string {
 type PolicyDecision struct {
 	Verdict Verdict
 	Risk    Risk
-	Reason  string
 }
 
 func (d PolicyDecision) Allowed() bool { return d.Verdict == VerdictAllow }
@@ -139,70 +138,36 @@ func (p Policy) Decide(call llm.Part) PolicyDecision {
 	risk := p.Assess(call)
 	switch normalizeMode(p.Mode) {
 	case ModeAuto:
-		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "auto mode runs every tool"}
+		return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
 	case ModePlan:
 		if risk.Class == ToolClassReadOnly {
-			return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "plan mode allows read-only tools"}
+			return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
 		}
-		return PolicyDecision{Verdict: VerdictDeny, Risk: risk, Reason: "plan mode"}
+		return PolicyDecision{Verdict: VerdictDeny, Risk: risk}
 	case ModeSmart, ModeNormal:
 	}
-	if grant, ok := p.matchGrant(call); ok {
-		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: grantReason(grant)}
+	if _, ok := p.matchGrant(call); ok {
+		return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
 	}
 	if normalizeMode(p.Mode) == ModeSmart {
 		return p.smartDecision(call, risk)
 	}
 	if risk.Class == ToolClassReadOnly {
-		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "read-only tool"}
+		return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
 	}
-	return PolicyDecision{Verdict: VerdictAsk, Risk: risk, Reason: manualReason(risk)}
+	return PolicyDecision{Verdict: VerdictAsk, Risk: risk}
 }
 
 func (p Policy) smartDecision(call llm.Part, risk Risk) PolicyDecision {
-	var reason string
 	switch {
-	case risk.Class == ToolClassReadOnly:
-		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "read-only tool"}
-	case coordinationTools[call.Name]:
-		return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "agent coordination"}
-	case risk.Class == ToolClassDelegation:
-		return PolicyDecision{
-			Verdict: VerdictAllow, Risk: risk,
-			Reason: "delegation; the kernel enforces depth and concurrency limits",
-		}
-	case call.Name == "edit" || call.Name == "write":
+	case risk.Class == ToolClassReadOnly, coordinationTools[call.Name], risk.Class == ToolClassDelegation:
+		return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
+	case call.Name == "edit" || call.Name == "write", call.Name == "bash":
 		if !risk.Boundary {
-			return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: "edit inside the workspace"}
+			return PolicyDecision{Verdict: VerdictAllow, Risk: risk}
 		}
-		reason = risk.Reason
-	case call.Name == "bash":
-		if !risk.Boundary {
-			return PolicyDecision{Verdict: VerdictAllow, Risk: risk, Reason: risk.Reason}
-		}
-		reason = risk.Reason
-	default:
-		reason = risk.Reason
 	}
-	return PolicyDecision{Verdict: VerdictAsk, Risk: risk, Reason: reason}
-}
-
-func manualReason(risk Risk) string {
-	switch risk.Class {
-	case ToolClassMutating:
-		return "manual mode asks before mutating tools"
-	case ToolClassDelegation:
-		return "manual mode asks before delegation"
-	default:
-		return "manual mode asks before unclassified tools"
-	}
-}
-
-func grantReason(grant Grant) string {
-	if grant.Pattern == "" {
-		return "tool-wide grant for " + grant.Tool
-	}
-	return "grant " + grant.Tool + " " + grant.Pattern
+	return PolicyDecision{Verdict: VerdictAsk, Risk: risk}
 }
 
 func (p Policy) GrantFor(call llm.Part) Grant {

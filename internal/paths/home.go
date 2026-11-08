@@ -28,7 +28,7 @@ func ExpandHome(path string) (string, error) {
 	}
 	account, err := user.Lookup(name)
 	if err != nil || account.HomeDir == "" {
-		return path, nil //nolint:nilerr // unknown users keep their literal path
+		return path, nil
 	}
 	return filepath.Join(account.HomeDir, fromSlash(tail)), nil
 }

@@ -22,7 +22,7 @@ type promptHistorySavedMsg struct {
 func init() {
 	registerMessage(func(m *Model, msg promptHistorySavedMsg) tea.Cmd {
 		if msg.err != nil {
-			m.addIssue(IssueWarn, "prompt history could not be saved", msg.err.Error(), true, nil)
+			m.addIssue(IssueWarn, "prompt history could not be saved: "+msg.err.Error(), true, nil)
 		}
 		return nil
 	})
@@ -47,13 +47,13 @@ func (m *Model) loadPromptHistory() {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			m.addIssue(IssueWarn, "prompt history could not be loaded", err.Error(), true, nil)
+			m.addIssue(IssueWarn, "prompt history could not be loaded: "+err.Error(), true, nil)
 		}
 		return
 	}
 	var items []string
 	if err := json.Unmarshal(data, &items); err != nil {
-		m.addIssue(IssueWarn, "prompt history could not be loaded", err.Error(), true, nil)
+		m.addIssue(IssueWarn, "prompt history could not be loaded: "+err.Error(), true, nil)
 		return
 	}
 	m.input.SetHistory(items)

@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	xansi "github.com/charmbracelet/x/ansi"
-
-	"github.com/fredrir/dot-agents/internal/tui/keymap"
 )
 
 const completionHintLimit = 4
@@ -31,13 +29,7 @@ func (m *Model) completionHint(width int) string {
 		return ""
 	}
 	t := m.theme
-	key := m.keys.Hint(keymap.Complete)
-	if key == "" {
-		key = "tab"
-	}
 	var b strings.Builder
-	b.WriteString(t.Faint.Render(key))
-	b.WriteString(" ")
 	selected := 0
 	value := m.input.Value()
 	for i, item := range items {

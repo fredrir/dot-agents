@@ -181,10 +181,10 @@ func New(ctx context.Context, deps Deps) *Model {
 	m.loadPromptHistory()
 	m.setupInput()
 	if deps.ConfigErr != nil {
-		m.addIssue(IssueError, "configuration could not be loaded", deps.ConfigErr.Error(), true, nil)
+		m.addIssue(IssueError, "configuration could not be loaded: "+deps.ConfigErr.Error(), true, nil)
 	}
 	for _, warning := range deps.ConfigWarnings {
-		m.addIssue(IssueWarn, "configuration warning", warning, true, nil)
+		m.addIssue(IssueWarn, "configuration warning: "+warning, true, nil)
 	}
 	return m
 }
@@ -286,7 +286,7 @@ func (m *Model) attach(s *session.Session) tea.Cmd {
 	cmds = append(cmds, m.nextEvents(), m.nextTeam(), waitDone(gen, s))
 	for _, warning := range s.Warnings {
 		m.sessionIssues = append(m.sessionIssues,
-			m.addIssue(IssueWarn, "session warning", warning, true, nil))
+			m.addIssue(IssueWarn, "session warning: "+warning, true, nil))
 	}
 	m.recordTimeline("session", domainRoot, s.Team, "open")
 	if featureModeHook != nil {
@@ -357,7 +357,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.animate()
 	case prefsSavedMsg:
 		if msg.err != nil {
-			m.addIssue(IssueError, "display preferences could not be saved", msg.err.Error(), true, func() tea.Cmd {
+			m.addIssue(IssueError, "display preferences could not be saved: "+msg.err.Error(), true, func() tea.Cmd {
 				return m.savePrefs()
 			})
 		}
@@ -398,7 +398,7 @@ func (m *Model) onSession(msg sessionMsg) tea.Cmd {
 	if msg.err != nil {
 		m.opening = false
 		team, model, thinking := msg.team, msg.model, msg.thinking
-		id := m.addIssue(IssueError, "session could not be opened", msg.err.Error(), true, func() tea.Cmd {
+		id := m.addIssue(IssueError, "session could not be opened: "+msg.err.Error(), true, func() tea.Cmd {
 			return m.open(team, model, thinking)
 		})
 		m.sessionIssues = append(m.sessionIssues, id)
@@ -416,7 +416,7 @@ func (m *Model) onDone(msg doneMsg) tea.Cmd {
 	m.running, m.dead = false, true
 	m.feed.Settle()
 	team := m.teamID
-	id := m.addIssue(IssueError, "kernel connection lost", msg.err.Error(), true, func() tea.Cmd {
+	id := m.addIssue(IssueError, "kernel connection lost: "+msg.err.Error(), true, func() tea.Cmd {
 		return m.open(team, "", "")
 	})
 	m.sessionIssues = append(m.sessionIssues, id)
@@ -444,7 +444,7 @@ func (m *Model) refuseDeadSession() tea.Cmd {
 	m.saveDraft()
 	if m.latestIssue(func(existing *issue) bool { return existing.text == "kernel connection lost" }) == nil {
 		team := m.teamID
-		id := m.addIssue(IssueError, "kernel connection lost", "the session is disconnected", true, func() tea.Cmd {
+		id := m.addIssue(IssueError, "kernel connection lost: the session is disconnected", true, func() tea.Cmd {
 			return m.open(team, "", "")
 		})
 		m.sessionIssues = append(m.sessionIssues, id)

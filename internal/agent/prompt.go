@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -11,25 +10,7 @@ import (
 	"time"
 )
 
-const basePrompt = `You are dot-agents, a coding agent running in the user's terminal. You help with software engineering: reading and changing code, running commands, and answering questions about the codebase.
-
-Work from evidence. Inspect files and run commands with your tools instead of guessing, and verify changes with the relevant build, lint or tests when they exist. Make focused changes that match the surrounding code.
-
-Tools:
-- read, ls, glob and grep explore the workspace; prefer them to bash for that.
-- edit replaces exact text in a file; read the file first. write creates or overwrites a whole file.
-- bash runs a shell command in the working directory.
-Relative paths resolve against the working directory.
-
-Reply briefly and concretely in Markdown. Reference code as path:line. Do not narrate routine tool calls.`
-
 var contextFileNames = []string{"AGENTS.md", "CLAUDE.md"}
-
-const (
-	contextFileMaxBytes  = 32 << 10
-	contextTotalMaxBytes = 96 << 10
-	contextMarkerReserve = 160
-)
 
 type Prompt struct {
 	System string
@@ -38,7 +19,6 @@ type Prompt struct {
 
 func BuildPrompt(cwd, configDir, kernelPrompt string) Prompt {
 	sections := []string{
-		basePrompt,
 		fmt.Sprintf("# Environment\nWorking directory: %s\nPlatform: %s\nDate: %s", cwd, runtime.GOOS, time.Now().Format(time.DateOnly)),
 	}
 	if kernelPrompt = strings.TrimSpace(kernelPrompt); kernelPrompt != "" {
@@ -47,14 +27,12 @@ func BuildPrompt(cwd, configDir, kernelPrompt string) Prompt {
 	dirs := contextDirs(cwd, configDir)
 	type contextBody struct{ path, body string }
 	selected := make([]contextBody, len(dirs))
-	budget := contextTotalMaxBytes
 	for i := len(dirs) - 1; i >= 0; i-- {
-		path, body, ok := readContextFile(dirs[i], dirs, budget)
+		path, body, ok := readContextFile(dirs[i], dirs)
 		if !ok {
 			continue
 		}
 		selected[i] = contextBody{path: path, body: body}
-		budget -= len(body)
 	}
 	var files []ContextFile
 	var instructions []string
@@ -154,11 +132,7 @@ func worldWritable(dir string) bool {
 	return err == nil && info.Mode().Perm()&0o002 != 0
 }
 
-func readContextFile(dir string, allowed []string, budget int) (string, string, bool) {
-	limit := min(contextFileMaxBytes, budget-contextMarkerReserve)
-	if limit <= 0 {
-		return "", "", false
-	}
+func readContextFile(dir string, allowed []string) (string, string, bool) {
 	for _, name := range contextFileNames {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
@@ -179,7 +153,7 @@ func readContextFile(dir string, allowed []string, budget int) (string, string, 
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		body, truncated, err := readContextBody(target, limit)
+		body, err := readContextBody(target)
 		if err != nil {
 			continue
 		}
@@ -187,39 +161,23 @@ func readContextFile(dir string, allowed []string, budget int) (string, string, 
 		if body == "" {
 			continue
 		}
-		if truncated {
-			body += "\n\n" + contextTruncationMarker(limit)
-		}
+
 		return path, body, true
 	}
 	return "", "", false
 }
 
-func readContextBody(path string, limit int) (string, bool, error) {
+func readContextBody(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	raw, err := io.ReadAll(file)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	if len(raw) <= limit {
-		return string(raw), false, nil
-	}
-	head := raw[:limit]
-	if end := bytes.LastIndexByte(head, '\n'); end > 0 {
-		head = head[:end]
-	}
-	return string(head), true, nil
-}
-
-func contextTruncationMarker(limit int) string {
-	if limit < contextFileMaxBytes {
-		return fmt.Sprintf("[truncated: the %d KiB context file budget is used up; the rest of this file is not included]", contextTotalMaxBytes>>10)
-	}
-	return fmt.Sprintf("[truncated: file is larger than %d KiB; the rest is not included]", contextFileMaxBytes>>10)
+	return string(raw), nil
 }
 
 func withinAny(path string, dirs []string) bool {

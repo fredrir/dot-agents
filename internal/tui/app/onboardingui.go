@@ -40,7 +40,7 @@ var _ overlay.Modal = (*onboardingModal)(nil)
 func (o *onboardingModal) Kind() overlay.Kind              { return o.wizard.Kind() }
 func (o *onboardingModal) Title() string                   { return o.wizard.Title() }
 func (o *onboardingModal) Render(env overlay.Env) []string { return o.wizard.Render(env) }
-func (o *onboardingModal) Footer(env overlay.Env) string   { return o.wizard.Footer(env) }
+func (o *onboardingModal) Footer(overlay.Env) string       { return "" }
 func (o *onboardingModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 	return o.wizard.Cursor(env)
 }
@@ -168,13 +168,12 @@ func (m *Model) configIsLua(path string) bool {
 }
 
 func (m *Model) luaConfigSaveRefused(path string) tea.Cmd {
-	text := "configuration is Lua 5.5; edit " + path
-	detail := "$EDITOR " + path + " the setup wizard only writes settings.json"
+	text := "configuration is Lua 5.5; edit " + path +
+		" with $EDITOR; the setup wizard only writes settings.json"
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		text = "configuration is Lua 5.5; create " + path
-		detail = "run dot-agents config init, then edit " + path
+		text = "configuration is Lua 5.5"
 	}
-	m.addIssue(IssueError, text, detail, true, nil)
+	m.addIssue(IssueError, text, true, nil)
 	return m.notify("Lua configuration: edit "+path, toastWarn)
 }
 
@@ -182,7 +181,7 @@ func (m *Model) onboardingSaveFailed(err error, detail string) tea.Cmd {
 	if err != nil {
 		detail = err.Error()
 	}
-	m.addIssue(IssueError, "model setup could not be saved", detail, true, func() tea.Cmd {
+	m.addIssue(IssueError, "model setup could not be saved: "+detail, true, func() tea.Cmd {
 		return m.openOnboardingModal()
 	})
 	return m.notify("model setup failed: "+b3OneLine(detail), toastError)

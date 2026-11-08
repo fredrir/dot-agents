@@ -19,10 +19,9 @@ import (
 const (
 	toolPreviewLines        = 8
 	toolPreviewCompactLines = 4
-	toolTabWidth = 4
-	hintOpen = "ctrl+x open"
-	toolBodyCacheBytes = 1 << 20
-	toolDiffPrefixSlack = 32
+	toolTabWidth            = 4
+	toolBodyCacheBytes      = 1 << 20
+	toolDiffPrefixSlack     = 32
 )
 
 type Category int
@@ -342,7 +341,7 @@ func bodyBytes(lines []string) int {
 }
 
 func (b *Tool) hint(c Context, hidden, width int) string {
-	text := fmt.Sprintf("… %d more lines, %s, click to expand", hidden, hintOpen)
+	text := fmt.Sprintf("… %d more lines, click to expand", hidden)
 	return "  " + c.Theme.Faint.Render(xansi.Truncate(text, max(width-2, 1), "…"))
 }
 

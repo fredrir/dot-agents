@@ -654,24 +654,8 @@ func plural(n int, noun string) string {
 }
 
 func (o *Overview) Footer(env overlay.Env) string {
-	if env.Width <= 0 {
-		return ""
-	}
-	t := envTheme(env)
-	var hints string
-	switch {
-	case env.Width >= 54:
-		hints = "j/k move, pgup/pgdown page, enter open, r return, esc close"
-	case env.Width >= 32:
-		hints = "j/k, enter, r, esc"
-	case env.Width >= 18:
-		hints = "j/k, enter, esc"
-	case env.Width >= 8:
-		hints = "j/k, esc"
-	default:
-		hints = "esc"
-	}
-	return fit(t.Faint.Render(hints), env.Width)
+	_ = env
+	return ""
 }
 
 func (o *Overview) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }

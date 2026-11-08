@@ -105,7 +105,7 @@ func (m *Model) onShellDone(msg shellDoneMsg) tea.Cmd {
 	}
 	run.tool.Finish(output, summary, failed)
 	if !run.cancelled && strings.HasPrefix(output, "start bash:") {
-		m.addIssue(IssueError, "shell command could not start", output, true, nil)
+		m.addIssue(IssueError, "shell command could not start: "+output, true, nil)
 		return tea.Batch(m.animate(), m.notify("shell command could not start", toastError))
 	}
 	return m.animate()

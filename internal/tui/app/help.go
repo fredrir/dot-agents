@@ -174,7 +174,7 @@ func (h *b1HelpModal) Render(env overlay.Env) []string {
 
 func (h *b1HelpModal) Footer(env overlay.Env) string {
 	_ = env
-	return "↑↓ scroll, pgup/pgdn, esc close"
+	return ""
 }
 
 func (h *b1HelpModal) Cursor(overlay.Env) (overlay.Cursor, bool) { return overlay.Cursor{}, false }
@@ -184,7 +184,7 @@ func b1HelpLines(m *Model, t *theme.Theme, width int) []string {
 	overrides := m.keys.Overrides()
 	var out []string
 	out = append(out, line(t.Text.Bold(true).Render("dot-agents help")))
-	out = append(out, line(t.Faint.Render("keys, commands and modes, esc closes")))
+	out = append(out, line(t.Faint.Render("keys, commands and modes")))
 	out = append(out, "")
 
 	out = append(out, line(t.Accent.Bold(true).Render("Keybindings")))

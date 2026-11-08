@@ -211,13 +211,13 @@ func (h *b1HistoryModal) Render(env overlay.Env) []string {
 func (h *b1HistoryModal) Footer(env overlay.Env) string {
 	_ = env
 	if len(h.items) == 0 {
-		return "esc close"
+		return ""
 	}
 	current, total := 0, len(h.matches)
 	if len(h.matches) > 0 {
 		current = h.selected + 1
 	}
-	return fmt.Sprintf("%d/%d, enter insert, esc restore draft", current, total)
+	return fmt.Sprintf("%d/%d", current, total)
 }
 
 func (h *b1HistoryModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {

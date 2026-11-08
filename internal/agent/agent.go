@@ -68,8 +68,6 @@ type Agent struct {
 	denialsTurn     int
 	paused          bool
 	checkpoints     []checkpoint
-	snapshotCount   int
-	snapshotBytes   int
 	usage           llm.Usage
 	running         bool
 	cancel          context.CancelFunc

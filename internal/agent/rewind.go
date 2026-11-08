@@ -80,7 +80,6 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	}
 	undone := slices.Clone(a.checkpoints[start:])
 	a.checkpoints = a.checkpoints[:start]
-	a.recountSnapshotsLocked()
 	keep, dropped := a.truncateMessagesLocked(keep)
 
 	result := RewindResult{Index: index, Checkpoints: len(undone), Messages: keep}

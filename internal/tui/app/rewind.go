@@ -19,7 +19,7 @@ import (
 type RewindMode string
 
 const (
-	RewindConversationOnly RewindMode = "conversation"
+	RewindConversationOnly    RewindMode = "conversation"
 	RewindCodeAndConversation RewindMode = "code"
 )
 
@@ -135,7 +135,7 @@ func (m *Model) openRewindPicker() tea.Cmd {
 		return m.notify("no session to rewind", toastWarn)
 	}
 	if m.session.Agent.Status().Running {
-		m.addIssue(IssueWarn, "rewind unavailable while the agent is running",
+		m.addIssue(IssueWarn, "rewind unavailable while the agent is running: "+
 			"abort the current turn first, then open rewind again", true, nil)
 		return m.animate()
 	}
@@ -265,9 +265,9 @@ func (r *rewindModal) beginConfirm(mode RewindMode) (overlay.Event, tea.Cmd, boo
 
 func (r *rewindModal) StatusLine(width int) string {
 	if r.confirm {
-		return "confirm rewind, y confirm, esc cancel"
+		return "confirm rewind"
 	}
-	return "rewind: enter choose, esc cancel"
+	return "rewind"
 }
 
 func (r *rewindModal) Scroll(delta int) {
@@ -337,7 +337,7 @@ func (r *rewindModal) Render(env overlay.Env) []string {
 		return lines
 	}
 
-	header := fmt.Sprintf("%d %s, enter to choose a target", len(r.targets), b3Plural(len(r.targets), "target"))
+	header := fmt.Sprintf("%d %s", len(r.targets), b3Plural(len(r.targets), "target"))
 	checkpoints := false
 	for _, target := range r.targets {
 		if target.Kind == rewindKindCheckpoint || target.Kind == rewindKindBeforeAll {
@@ -425,7 +425,7 @@ func (r *rewindModal) renderConfirm(env overlay.Env, t *theme.Theme) []string {
 		lines = append(lines, b3Fit(t.Warning.Render("bash changes in this target cannot be undone"), width))
 	}
 	if len(lines) < height {
-		lines = append(lines, b3Fit(t.Faint.Render("Default: cancel. y confirms; c confirms conversation-only."), width))
+		lines = append(lines, b3Fit(t.Faint.Render("Default: cancel."), width))
 	}
 	if len(lines) > height {
 		lines = lines[:height]
@@ -494,13 +494,6 @@ func b3RewindDetail(t *theme.Theme, target RewindTarget, width, budget int) []st
 		}
 		lines = append(lines, b3Fit(t.Muted.Render(line), width))
 	}
-	if len(lines) < budget {
-		hint := "c keeps the current files, C also restores snapshot files, esc cancel"
-		if target.Unreversible {
-			hint = "bash changes cannot be undone, c keeps code, esc cancel"
-		}
-		lines = append(lines, b3Fit(t.Faint.Render(hint), width))
-	}
 	if len(lines) > budget {
 		lines = lines[:budget]
 	}
@@ -508,40 +501,8 @@ func b3RewindDetail(t *theme.Theme, target RewindTarget, width, budget int) []st
 }
 
 func (r *rewindModal) Footer(env overlay.Env) string {
-	if env.Width <= 0 {
-		return ""
-	}
-	t := env.Theme
-	if t == nil {
-		t = theme.New(true)
-	}
-	var hints string
-	if r.confirm {
-		switch {
-		case env.Width >= 58:
-			hints = "y confirm, c conversation only, esc cancel"
-		case env.Width >= 34:
-			hints = "y, c convo, esc cancel"
-		case env.Width >= 16:
-			hints = "y, esc"
-		default:
-			hints = "y confirm"
-		}
-		return b3Fit(t.Faint.Render(hints), env.Width)
-	}
-	switch {
-	case env.Width >= 82:
-		hints = "enter choose, c conversation only, C code+conversation, j/k move, esc cancel"
-	case env.Width >= 52:
-		hints = "enter choose, c conversation only, C code+conversation, esc"
-	case env.Width >= 34:
-		hints = "enter choose, c convo, C code, esc"
-	case env.Width >= 16:
-		hints = "enter choose, c, C, esc"
-	default:
-		hints = "enter choose"
-	}
-	return b3Fit(t.Faint.Render(hints), env.Width)
+	_ = env
+	return ""
 }
 
 func (r *rewindModal) Cursor(overlay.Env) (overlay.Cursor, bool) {
@@ -598,7 +559,7 @@ func b3ApplyRewind(ctx context.Context, s *session.Session, target RewindTarget,
 func (m *Model) onRewindDone(msg rewindDoneMsg) tea.Cmd {
 	if msg.err != nil {
 		target, mode := msg.target, msg.mode
-		m.addIssue(IssueError, "rewind failed", msg.err.Error(), true, func() tea.Cmd {
+		m.addIssue(IssueError, "rewind failed: "+msg.err.Error(), true, func() tea.Cmd {
 			return m.rewindCommand(target, mode)
 		})
 		return m.animate()
@@ -617,8 +578,7 @@ func (m *Model) onRewindDone(msg rewindDoneMsg) tea.Cmd {
 	m.recordTimeline("rewind", domainRoot, summary, label)
 	cmds := []tea.Cmd{m.notify("rewind: "+summary, toastInfo), m.animate()}
 	if len(msg.result.Skipped) > 0 {
-		m.addIssue(IssueWarn, "rewind skipped some changes",
-			strings.Join(msg.result.Skipped, ", "), true, nil)
+		m.addIssue(IssueWarn, "rewind skipped some changes: "+strings.Join(msg.result.Skipped, ", "), true, nil)
 	}
 	return tea.Batch(cmds...)
 }

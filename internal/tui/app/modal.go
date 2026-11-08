@@ -86,8 +86,7 @@ func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight in
 		renderHeight = height - 1
 	}
 	lines := clampLines(raw, renderHeight)
-	_, scrollable := modal.(modalScroller)
-	cue := m.overflowCue(len(raw), renderHeight, scrollable)
+	cue := m.overflowCue(len(raw), renderHeight)
 	if height <= 1 {
 		lines = []string{cue}
 	} else {
@@ -97,13 +96,9 @@ func (m *Model) layoutContent(modal overlay.Modal, env overlay.Env, maxHeight in
 	return lines, height, env
 }
 
-func (m *Model) overflowCue(total, visible int, scrollable bool) string {
+func (m *Model) overflowCue(total, visible int) string {
 	hidden := max(total-visible, 1)
-	hint := "resize"
-	if scrollable {
-		hint = "pgup/pgdn"
-	}
-	return m.theme.Faint.Render(fmt.Sprintf("… %d more, %s", hidden, hint))
+	return m.theme.Faint.Render(fmt.Sprintf("… %d more", hidden))
 }
 
 func (m *Model) layoutModal(area Layout, modal overlay.Modal) modalLayout {
@@ -159,7 +154,7 @@ func (m *Model) modalStatus(modal overlay.Modal, width int) string {
 			return line
 		}
 	}
-	return oneLine(modal.Title()) + "  esc close"
+	return oneLine(modal.Title())
 }
 
 func modalContent(box ui.Rect) ui.Rect {
@@ -203,7 +198,7 @@ func (m *Model) boxLines(layout modalLayout, title, footer string) []string {
 	if box.Dx() < 2 || box.Dy() < 2 {
 		status := layout.status
 		if status == "" {
-			status = oneLine(title) + "  esc close"
+			status = oneLine(title)
 		}
 		style := m.theme.Muted
 		if strings.HasPrefix(status, "permission") || strings.HasPrefix(status, "pending") {
@@ -226,9 +221,6 @@ func (m *Model) boxLines(layout modalLayout, title, footer string) []string {
 			text = layout.lines[y]
 		}
 		lines = append(lines, rule.Render(vertical)+" "+fitWidth(text, content.Dx())+" "+rule.Render(vertical))
-	}
-	if footer == "" {
-		footer = "esc close"
 	}
 	lines = append(lines, rule.Render(bottomLeft)+m.borderLabel(footer, inner, m.theme.Faint, ascii)+rule.Render(bottomRight))
 	return lines

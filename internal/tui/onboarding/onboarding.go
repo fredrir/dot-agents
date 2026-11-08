@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -84,9 +83,9 @@ type Model struct {
 
 	err string
 
-	validation validation
-	probeIDs   []string
-	probeErr   error
+	validation            validation
+	probeIDs              []string
+	probeErr              error
 	saveWithoutValidation bool
 
 	seq    int
@@ -619,8 +618,6 @@ func (m *Model) Render(env overlay.Env) []string {
 	case pageIntro:
 		if m.configured() {
 			addWrapped(t.Text, "This setup is already configured. The wizard can change the provider, endpoint, key and models; the existing thinking level is kept.")
-		} else {
-			addWrapped(t.Text, "No model configured. dot-agents needs an OpenAI-compatible provider before it can answer.")
 		}
 		add("")
 		addWrapped(t.Muted, "Saving writes the provider, base URL, API key and model list to:")
@@ -699,13 +696,12 @@ func (m *Model) Render(env overlay.Env) []string {
 				addTailWrapped(t.Error, m.probeErr.Error())
 			}
 			addTail("")
-			addTailWrapped(t.Muted, "Press r to retry. You can continue and save without validating from the review page.")
+			addTailWrapped(t.Muted, "You can continue and save without validating from the review page.")
 		default:
 			addTail(t.Faint.Render("Not validated yet."))
-			addTailWrapped(t.Faint, "Press r to contact the provider.")
+			addTailWrapped(t.Faint, "The provider has not been contacted yet.")
 		}
 		addTail("")
-		addTailWrapped(t.Faint, "esc goes back; enter continues to review.")
 	case pageReview:
 		addWrapped(t.Muted, "Saving writes these settings to:")
 		addWrapped(t.Accent, m.path)
@@ -735,7 +731,7 @@ func (m *Model) Render(env overlay.Env) []string {
 		if m.saveWithoutValidation {
 			toggle = "[x]"
 		}
-		addTail(t.Warning.Render(toggle+" save without validating") + t.Faint.Render("  (x toggles)"))
+		addTail(t.Warning.Render(toggle + " save without validating"))
 		toggleLine = len(tail) - 1
 		if m.saveWithoutValidation {
 			addTailWrapped(t.Warning, "Saving without validation may write a key or endpoint that does not work.")
@@ -829,86 +825,6 @@ func fitReservedTail(tail []string, height, toggleLine, errorStart int, cue stri
 		out = append(out, tail[i])
 	}
 	return out
-}
-
-func (m *Model) Footer(env overlay.Env) string {
-	t := env.Theme
-	if t == nil {
-		t = theme.New(true)
-	}
-	var hints []footerHint
-	switch m.page {
-	case pageIntro:
-		hints = []footerHint{{"enter start", 95}, {"esc close", 100}}
-	case pageAPI:
-		hints = []footerHint{{"↑/↓ choose", 80}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
-	case pageValidate:
-		hints = []footerHint{{"r retry", 80}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
-	case pageReview:
-		hints = []footerHint{{"ctrl+s save", 60}, {"enter save", 95}}
-		switch m.validation {
-		case validationFailed:
-			hints = append(hints, footerHint{"r retry", 80})
-		case validationIdle:
-			hints = append(hints, footerHint{"r validate", 80})
-		default:
-		}
-		hints = append(hints,
-			footerHint{"x skip validation", 50}, footerHint{"shift+tab back", 10}, footerHint{"esc back", 100})
-	case pageKey:
-		reveal := "ctrl+r reveal"
-		if m.revealKey {
-			reveal = "ctrl+r hide"
-		}
-		hints = []footerHint{{"type to edit", 60}, {"enter next", 95}, {"esc back", 100}, {reveal, 70}, {"shift+tab back", 10}}
-	default:
-		hints = []footerHint{{"type to edit", 60}, {"enter next", 95}, {"shift+tab back", 10}, {"esc back", 100}}
-	}
-	return t.Faint.Render(fitHints(hints, max(env.Width, 1)))
-}
-
-type footerHint struct {
-	text     string
-	priority int
-}
-
-func fitHints(hints []footerHint, width int) string {
-	if width <= 0 || len(hints) == 0 {
-		return ""
-	}
-	order := make([]int, len(hints))
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(a, b int) bool {
-		return hints[order[a]].priority > hints[order[b]].priority
-	})
-	keep := make([]bool, len(hints))
-	used := 0
-	for _, index := range order {
-		cost := xansi.StringWidth(hints[index].text)
-		if used > 0 {
-			cost += 3
-		}
-		if used+cost <= width {
-			keep[index] = true
-			used += cost
-		}
-	}
-	if used == 0 {
-		best := hints[order[0]].text
-		if strings.HasPrefix(best, "esc ") {
-			best = "esc"
-		}
-		return clip(best, width)
-	}
-	parts := make([]string, 0, len(hints))
-	for i, hint := range hints {
-		if keep[i] {
-			parts = append(parts, hint.text)
-		}
-	}
-	return strings.Join(parts, ", ")
 }
 
 func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
@@ -1018,9 +934,9 @@ func (m *Model) keyKind() string {
 		return "Run the command at run time; the config stores the command, not its output."
 	default:
 		if m.revealKey {
-			return "A literal key is revealed on this page; press ctrl+r to hide it. Review always masks it."
+			return "A literal key is revealed on this page. Review always masks it."
 		}
-		return "A literal key is stored in the config file. It is masked here; press ctrl+r to reveal it."
+		return "A literal key is stored in the config file. It is masked here and in review."
 	}
 }
 

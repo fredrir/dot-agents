@@ -43,8 +43,8 @@ type Model struct {
 	promptState *promptState
 	width       int
 	history     []string
-	recall int
-	draft string
+	recall      int
+	draft       string
 
 	undo      []snapshot
 	redo      []snapshot
@@ -57,7 +57,7 @@ type Model struct {
 	compCache *dirCache
 	home      string
 	homeSet   bool
-	line lineIndex
+	line      lineIndex
 
 	attachments []Attachment
 
@@ -381,7 +381,7 @@ func (m *Model) headerLines() []string {
 		lines = append(lines, fit(m.theme.Faint.Render("editing queued message"), width))
 	}
 	if m.Mode() == ModeShell {
-		lines = append(lines, fit(m.theme.Faint.Render("! shell, enter runs"), width))
+		lines = append(lines, fit(m.theme.Faint.Render("! shell command"), width))
 	}
 	lines = append(lines, m.attachmentLines(width)...)
 	return lines

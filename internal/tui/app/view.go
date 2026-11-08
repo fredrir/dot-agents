@@ -9,7 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 
-	"github.com/fredrir/dot-agents/internal/tui/keymap"
 	"github.com/fredrir/dot-agents/internal/tui/transcript"
 	"github.com/fredrir/dot-agents/internal/tui/ui"
 	"github.com/fredrir/dot-agents/internal/tui/welcome"
@@ -143,16 +142,8 @@ func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 	case IssueInfo:
 	}
 	text := b3OneLine(existing.text)
-	if existing.detail != "" {
-		text += "" + b3OneLine(existing.detail)
-	}
 	left := glyph + " " + style.Render(text)
 	var tails []string
-	if existing.retry != nil {
-		if key := m.keys.Hint(keymap.Retry); key != "" {
-			tails = append(tails, key+" retry")
-		}
-	}
 	if more > 0 {
 		tails = append(tails, fmt.Sprintf("+%d", more))
 		if width < 20 {
@@ -174,7 +165,7 @@ func (m *Model) issueBannerLine(existing *issue, width, more int) string {
 
 func (m *Model) drawWelcome(scr ui.Screen, area ui.Rect) {
 	m.input.SetWidth(area.Dx())
-	lines := welcome.Render(m.theme, m.welcomeStatus(), area.Dx(), area.Dy(), m.welcomeControls())
+	lines := welcome.Render(m.theme, m.welcomeStatus(), area.Dx(), area.Dy())
 	ui.Lines(lines).Draw(scr, area)
 }
 
@@ -247,54 +238,7 @@ func (m *Model) modeBadge() string {
 }
 
 func (m *Model) bottomRule(width int) string {
-	t := m.theme
-	hints := m.hintParts()
-	if len(hints) == 0 {
-		return t.Rule.Render(strings.Repeat("─", max(width, 1)))
-	}
-	left := t.Faint.Render(strings.Join(hints, ", "))
-	if lipgloss.Width(left) > width {
-		first := xansi.Truncate(hints[0], max(width-2, 1), "…")
-		return m.ruleLine(width, t.Faint.Render(first), "")
-	}
-	return m.ruleLine(width, left, "")
-}
-
-func (m *Model) hintParts() []string {
-	key := func(action keymap.Action, label string) string {
-		hint := b3OneLine(m.keys.Hint(action))
-		if hint == "" {
-			return ""
-		}
-		return hint + " " + label
-	}
-	var hints []string
-	if m.child != nil {
-		hints = append(hints, key(keymap.Cancel, "back to lead"))
-	}
-	if m.running {
-		hints = append(hints, key(keymap.Clear, "interrupt"))
-	}
-	if len(m.queued) > 0 {
-		hints = append(hints, key(keymap.QueueEdit, "edit queued"))
-	}
-	if strings.TrimSpace(m.input.Value()) != "" {
-		hints = append(hints,
-			key(keymap.Send, "send"),
-			key(keymap.Newline, "newline"),
-			key(keymap.Cancel, "cancel"),
-		)
-		if m.running {
-			hints = append(hints, key(keymap.Queue, "queue"))
-		}
-	}
-	compact := hints[:0]
-	for _, hint := range hints {
-		if hint != "" {
-			compact = append(compact, hint)
-		}
-	}
-	return compact
+	return m.theme.Rule.Render(strings.Repeat("─", max(width, 1)))
 }
 
 func (m *Model) ruleLine(width int, left, right string) string {
@@ -423,8 +367,7 @@ func (m *Model) welcomeStatus() welcome.Status {
 	status := welcome.Status{
 		Cwd: b3OneLine(m.cwd()), ConfigPath: b3OneLine(m.configPath()), Agent: domainRoot,
 		Version: m.version(), Session: b3OneLine(m.teamID), Working: m.opening,
-		Mode: b3OneLine(string(m.Mode())), ModeHint: b3OneLine(modeWelcomeHint(m.Mode())),
-		ModeKeys: b3OneLine(m.keys.Hint(keymap.Mode)),
+		Mode: b3OneLine(string(m.Mode())),
 	}
 	file := m.file()
 	status.Providers = len(file.Providers)
@@ -462,15 +405,6 @@ func (m *Model) welcomeStatus() welcome.Status {
 	}
 	status.Working = m.opening && status.Configured
 	return status
-}
-
-func (m *Model) welcomeControls() []welcome.Control {
-	return []welcome.Control{
-		{Keys: b3OneLine(m.keys.Hint(keymap.Send)), Label: "send"},
-		{Keys: b3OneLine(m.keys.Hint(keymap.Preferences)), Label: "preferences"},
-		{Keys: b3OneLine(m.keys.Hint(keymap.Help)), Label: "help"},
-		{Keys: b3OneLine(m.keys.Hint(keymap.Cancel)), Label: "cancel"},
-	}
 }
 
 func fitParts(left string, right []string, separator string, width int) string {

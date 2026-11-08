@@ -103,7 +103,7 @@ func (p *process) AnswerDialog(requestID string, answer runtime.Answer) error {
 
 func (p *process) Stop(ctx context.Context) error {
 	if p.await() != nil {
-		return nil //nolint:nilerr // a child that never started has nothing to stop
+		return nil
 	}
 	return p.proc.Stop(ctx)
 }

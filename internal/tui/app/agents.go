@@ -132,7 +132,7 @@ func (m *Model) onChild(msg childMsg) tea.Cmd {
 	child.loading = false
 	if msg.err != nil {
 		child.stale = true
-		m.addIssue(IssueWarn, "subagent transcript could not be loaded", msg.err.Error(), true, func() tea.Cmd {
+		m.addIssue(IssueWarn, "subagent transcript could not be loaded: "+msg.err.Error(), true, func() tea.Cmd {
 			return m.loadChild()
 		})
 		return nil
@@ -175,7 +175,7 @@ func (m *Model) onSend(msg sendMsg) tea.Cmd {
 		return m.childSendSucceeded(msg)
 	}
 	recipient, text := msg.recipient, msg.text
-	m.addIssue(IssueError, "message to "+recipient+" could not be sent", msg.err.Error(), true, func() tea.Cmd {
+	m.addIssue(IssueError, "message to "+recipient+" could not be sent: "+msg.err.Error(), true, func() tea.Cmd {
 		return m.sendTo(recipient, text)
 	})
 	restore := firstNonEmpty(msg.composer, text)

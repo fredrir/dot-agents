@@ -26,21 +26,21 @@ func init() {
 	registerAction(keymap.Attach, func(m *Model) tea.Cmd { return m.openAttachPicker() })
 	registerCommandHandler("attach", func(m *Model) tea.Cmd { return m.openAttachPicker() })
 	registerCommandHandler("shell", func(m *Model) tea.Cmd {
-		return m.notify("type !command to run a shell command locally", toastInfo)
+		return m.notify("shell commands run locally", toastInfo)
 	})
 	registerPick(pickAttach, func(m *Model, item palette.Item) tea.Cmd {
 		if item.Value == "" {
 			return nil
 		}
 		if err := m.AddAttachment(item.Value); err != nil {
-			m.addIssue(IssueWarn, "attachment could not be added", err.Error(), true, nil)
+			m.addIssue(IssueWarn, "attachment could not be added: "+err.Error(), true, nil)
 			return nil
 		}
 		return m.notify("attached "+filepath.Base(item.Value), toastInfo)
 	})
 	registerMessage(func(m *Model, msg attachItemsMsg) tea.Cmd {
 		if msg.err != nil {
-			m.addIssue(IssueWarn, "workspace files could not be listed", msg.err.Error(), true, nil)
+			m.addIssue(IssueWarn, "workspace files could not be listed: "+msg.err.Error(), true, nil)
 			return nil
 		}
 		if len(msg.items) == 0 {
@@ -84,7 +84,7 @@ func attachCandidates(root string) ([]palette.Item, error) {
 		}
 		info, infoErr := entry.Info()
 		if infoErr != nil {
-			return nil //nolint:nilerr // vanished entries are skipped
+			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
