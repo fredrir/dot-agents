@@ -186,7 +186,11 @@ func New(ctx context.Context, deps Deps) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.open(m.deps.Team, m.deps.Model, m.deps.Thinking))
+	var onboard tea.Cmd
+	if m.deps.ConfigErr == nil && m.configNeeded() {
+		onboard = m.openOnboardingModal()
+	}
+	return tea.Batch(tea.RequestBackgroundColor, m.open(m.deps.Team, m.deps.Model, m.deps.Thinking), onboard)
 }
 
 func (m *Model) open(team, model, thinking string) tea.Cmd {
@@ -475,7 +479,7 @@ func (m *Model) moving() bool {
 	if m.display.ReducedMotion {
 		return false
 	}
-	if m.running || (m.opening && m.gen > 0) || m.agents.working() > 0 || m.toastActive() {
+	if m.running || (m.opening && m.gen > 0) || m.agents.working() > 0 || m.toastActive() || m.onboardingBusy() {
 		return true
 	}
 	return m.view.Animated(m.feed.Blocks()) || (m.child != nil && m.child.view.Animated(m.child.feed.Blocks()))
@@ -540,7 +544,6 @@ func (m *Model) routeModalMouse(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *Model) store() *store.Store       { return m.deps.Store }
-func (m *Model) catalog() *models.Catalog  { return m.deps.Catalog }
 func (m *Model) layoutPaths() paths.Layout { return m.deps.Layout }
 func (m *Model) cwd() string {
 	if m.sessionCwd != "" {

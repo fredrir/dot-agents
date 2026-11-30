@@ -11,17 +11,20 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/configsource"
 	"github.com/fredrir/dot-agents/internal/luaconfig"
 	"github.com/fredrir/dot-agents/internal/tui/keymap"
+	"github.com/fredrir/dot-agents/internal/tui/onboarding"
 	"github.com/fredrir/dot-agents/internal/tui/prefs"
 )
 
 type configCmd struct {
 	Path    configPathCmd    `cmd:"" help:"Print the resolved configuration path and format."`
 	Check   configCheckCmd   `cmd:"" help:"Validate configuration and print it without API keys."`
-	Init    configInitCmd    `cmd:"" help:"Create a Lua configuration from the example."`
+	Init    configInitCmd    `cmd:"" help:"Set up providers and models in init.lua."`
 	Example configExampleCmd `cmd:"" help:"Print the example Lua configuration."`
 }
 
@@ -361,10 +364,9 @@ func providerCompat(compat config.Compat) []string {
 
 type configInitCmd struct {
 	configFlag
-	Force bool `help:"Overwrite an existing Lua configuration."`
 }
 
-func (c *configInitCmd) Run(env) error {
+func (c *configInitCmd) Run(e env) error {
 	path, err := configsource.InitPath(c.Config)
 	if err != nil {
 		return err
@@ -372,18 +374,31 @@ func (c *configInitCmd) Run(env) error {
 	if problem := initTargetProblem(path); problem != nil {
 		return problem
 	}
-	if _, err := os.Stat(path); err == nil {
-		if !c.Force {
-			return fmt.Errorf("%s already exists; pass --force to overwrite", path)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+		return errors.New("config init needs a terminal")
 	}
 	warnInitPrecedence(path)
-	if err := writeInit(path, []byte(luaconfig.Example)); err != nil {
+	var doc luaconfig.Document
+	if existing, err := luaconfig.Load(path); err == nil {
+		doc = existing
+	} else if c.Config == "" {
+		if source, err := configsource.Load(""); err == nil {
+			doc.File = source.File
+		}
+	}
+	file, ok, err := onboarding.Run(e.ctx, onboarding.OptionsFor(doc.File, e.layout))
+	if err != nil || !ok {
 		return err
 	}
-	fmt.Printf("created %s (0600)\n\nnext:\n  $EDITOR %s\n  dot-agents config check --config %s\n", path, path, path)
+	doc.File = file
+	backup, err := luaconfig.Write(path, doc)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s\n", path)
+	if backup != "" {
+		fmt.Printf("previous: %s\n", backup)
+	}
 	return nil
 }
 
@@ -401,60 +416,10 @@ func initTargetProblem(path string) error {
 }
 
 func warnInitPrecedence(path string) {
-	if explicit := strings.TrimSpace(os.Getenv(config.EnvConfig)); explicit != "" {
-		if filepath.Clean(configsource.Expand(explicit)) != filepath.Clean(path) {
-			fmt.Fprintf(os.Stderr, "warning: %s=%s takes precedence over %s\n", config.EnvConfig, explicit, path)
-		}
-		return
+	explicit := strings.TrimSpace(os.Getenv(config.EnvConfig))
+	if explicit != "" && filepath.Clean(configsource.Expand(explicit)) != filepath.Clean(path) {
+		fmt.Fprintf(os.Stderr, "warning: %s=%s takes precedence over %s\n", config.EnvConfig, explicit, path)
 	}
-	dir, err := configsource.ConfigDir()
-	if err != nil {
-		return
-	}
-	settings := filepath.Join(dir, "settings.json")
-	if _, err := os.Stat(settings); err == nil {
-		fmt.Fprintf(os.Stderr, "warning: %s exists; %s takes precedence\n", settings, path)
-	}
-}
-
-func writeInit(path string, data []byte) (err error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
-	}
-	temp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary file in %s: %w", dir, err)
-	}
-	name := temp.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(name)
-		}
-	}()
-	if err = temp.Chmod(0o600); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("set mode on %s: %w", name, err)
-	}
-	if _, err = temp.Write(data); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write %s: %w", name, err)
-	}
-	if err = temp.Sync(); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("sync %s: %w", name, err)
-	}
-	if err = temp.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", name, err)
-	}
-	if err = os.Rename(name, path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-	if directory, openErr := os.Open(dir); openErr == nil {
-		_ = directory.Sync()
-		_ = directory.Close()
-	}
-	return nil
 }
 
 type configExampleCmd struct{}

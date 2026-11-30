@@ -22,8 +22,11 @@ chmod 600 "$cfg/init.lua"
 dot-agents config check
 ```
 
-`dot-agents config init` writes the built-in example; `--force` replaces an
-existing `init.lua`. Editing a copied example keeps the comments and logic.
+`dot-agents config init` (or `/init` in the TUI) picks providers and models
+from [models.dev](https://models.dev) and writes `init.lua`. Keys are found in
+provider env vars and pi's `auth.json`. A rewrite keeps `display` and `keys`, but
+not comments or logic; the previous file is kept as `init.lua.bak`.
+`dot-agents config example` prints the commented example.
 
 ## Validate
 

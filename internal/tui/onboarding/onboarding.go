@@ -1,1150 +1,899 @@
 package onboarding
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
-	"time"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/fredrir/dot-agents/internal/config"
+	"github.com/fredrir/dot-agents/internal/luaconfig"
 	"github.com/fredrir/dot-agents/internal/models"
+	"github.com/fredrir/dot-agents/internal/modelsdev"
+	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/tui/overlay"
-	"github.com/fredrir/dot-agents/internal/tui/theme"
 )
 
-const keyCommandTimeout = 30 * time.Second
+var popular = []string{"openai", "openrouter", "google", "deepseek", "xai", "mistral", "groq", "ollama", "lmstudio"}
 
-const maskedKey = "••••••••"
-
-var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+const customID = "\x00custom"
 
 type Options struct {
-	Path  string
-	File  config.File
-	Key   string
-	Probe func(context.Context, config.Provider, string) ([]string, error)
+	File      config.File
+	CachePath string
+	AuthPath  string
+	Catalog   func(context.Context) ([]modelsdev.Provider, error)
+	Probe     func(context.Context, config.Provider, string) ([]string, error)
+	Check     func() error
 }
 
-type page int
+type step int
 
 const (
-	pageIntro page = iota
-	pageProvider
-	pageBaseURL
-	pageAPI
-	pageKey
-	pageModels
-	pageValidate
-	pageReview
+	stepProviders step = iota
+	stepChecking
+	stepKey
+	stepModels
+	stepDefault
 )
 
-type validation int
+type probeState int
 
 const (
-	validationIdle validation = iota
-	validationRunning
-	validationDone
-	validationFailed
+	probeNone probeState = iota
+	probeRunning
+	probeOK
+	probeFailed
 )
 
-var apiChoices = []struct {
-	Value string
-	Label string
-}{
-	{config.APIResponses, "OpenAI responses"},
-	{config.APICompletions, "OpenAI chat completions"},
+type provider struct {
+	id, name string
+	baseURL  string
+	api      string
+	env      []string
+	compat   config.Compat
+	catalog  []modelsdev.Model
+	existing *config.Provider
+	key      string
+	source   string
+	custom   bool
+
+	state     probeState
+	probedFor string
+	seq       int
+	listed    []string
+	probeErr  error
 }
+
+func (p *provider) local() bool { return modelsdev.IsLocal(p.baseURL) }
+
+func (p *provider) target() string { return p.key + "\x00" + p.baseURL }
+
+func (p *provider) authFailed() bool {
+	var failure *models.HTTPError
+	return p.state == probeFailed && errors.As(p.probeErr, &failure) &&
+		(failure.StatusCode == http.StatusUnauthorized || failure.StatusCode == http.StatusForbidden)
+}
+
+type choice struct {
+	p                *provider
+	model            config.Model
+	reasoningContent bool
+	stable           bool
+	configured       bool
+}
+
+func (c choice) ref() string { return c.p.id + "/" + c.model.ID }
 
 type Model struct {
-	opts Options
-	path string
-
-	page page
-	api  int
-
-	provider field
-	baseURL  field
-	apiKey   field
-	models   field
-
-	keyInitial string
-	keyPreset  string
-	revealKey  bool
-
-	err string
-
-	validation            validation
-	probeIDs              []string
-	probeErr              error
-	saveWithoutValidation bool
-
-	seq    int
+	opts   Options
+	ctx    context.Context
 	cancel context.CancelFunc
+	step   step
+
+	loading bool
+	loadErr error
+	blocked error
+
+	providers    []*provider
+	custom       *provider
+	providerList checklist
+
+	selected []*provider
+	queue    []*provider
+	current  int
+
+	url, key   field
+	focusURL   bool
+	keyErr     string
+	keyRefused string
+	checking   bool
+	err        string
+
+	choices     []*choice
+	modelList   checklist
+	modelChecks map[string]bool
+	defaultList checklist
 
 	cursorX, cursorY int
-	cursorHidden     bool
+	cursorOn         bool
 }
 
-type field struct {
-	runes  []rune
-	cursor int
+type catalogMsg struct {
+	providers []modelsdev.Provider
+	err       error
 }
+
+type checkMsg struct{ err error }
 
 type probeMsg struct {
-	seq  int
-	ids  []string
-	fail error
+	p   *provider
+	seq int
+	ids []string
+	err error
+}
+
+func OptionsFor(file config.File, layout paths.Layout) Options {
+	opts := Options{File: file}
+	if layout.Home != "" {
+		opts.CachePath = filepath.Join(layout.Home, "models.dev.json")
+		opts.AuthPath = filepath.Join(filepath.Dir(layout.Home), "auth.json")
+	}
+	return opts
 }
 
 func New(opts Options) *Model {
-	if strings.TrimSpace(opts.Path) == "" {
-		if path, err := config.DefaultPath(); err == nil {
-			opts.Path = path
+	if opts.Catalog == nil {
+		path := opts.CachePath
+		opts.Catalog = func(ctx context.Context) ([]modelsdev.Provider, error) { return modelsdev.Load(ctx, path) }
+	}
+	if opts.Probe == nil {
+		opts.Probe = func(ctx context.Context, p config.Provider, key string) ([]string, error) {
+			return models.Probe(ctx, p, key, "")
 		}
 	}
-	m := &Model{opts: opts, path: opts.Path}
-	m.prefill()
+	if opts.Check == nil {
+		opts.Check = func() error { _, err := luaconfig.Interpreter(); return err }
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Model{
+		opts: opts, ctx: ctx, cancel: cancel, loading: true,
+		providerList: checklist{multi: true}, modelList: checklist{multi: true},
+		modelChecks: map[string]bool{},
+	}
+	m.custom = &provider{id: customID, name: "Custom", api: config.APICompletions, custom: true}
+	m.build(nil)
 	return m
 }
 
-func (m *Model) prefill() {
-	file := m.opts.File
-	name := ""
-	if ref := strings.TrimSpace(file.Model); strings.Contains(ref, "/") {
-		name, _, _ = strings.Cut(ref, "/")
-	}
-	if _, ok := file.Providers[name]; !ok {
-		names := make([]string, 0, len(file.Providers))
-		for provider := range file.Providers {
-			names = append(names, provider)
-		}
-		slices.Sort(names)
-		name = ""
-		if len(names) > 0 {
-			name = names[0]
-		}
-	}
-	provider := file.Providers[name]
-	m.provider.set(name)
-	m.baseURL.set(provider.BaseURL)
-	m.api = 0
-	for i, choice := range apiChoices {
-		if choice.Value == provider.API {
-			m.api = i
-		}
-	}
-	key := provider.APIKey
-	if key == "" {
-		key = m.opts.Key
-	}
-	m.apiKey.set(key)
-	m.keyInitial, m.keyPreset = key, m.opts.Key
-	ids := make([]string, 0, len(provider.Models))
-	for _, model := range provider.Models {
-		ids = append(ids, model.ID)
-	}
-	m.models.set(strings.Join(ids, ", "))
+func (m *Model) Init() tea.Cmd {
+	ctx, load, check := m.ctx, m.opts.Catalog, m.opts.Check
+	return tea.Batch(
+		func() tea.Msg { providers, err := load(ctx); return catalogMsg{providers, err} },
+		func() tea.Msg { return checkMsg{check()} },
+	)
+}
+
+func (m *Model) Close() { m.cancel() }
+
+func (m *Model) Busy() bool {
+	return m.loading || m.checking || m.step == stepChecking
 }
 
 func (m *Model) Kind() overlay.Kind { return overlay.Center }
 
-func (m *Model) Title() string { return "Model setup" }
-
-func (m *Model) Path() string { return m.path }
-
-func (m *Model) Close() {
-	m.seq++
-	m.cancelProbe()
-}
-
-func (m *Model) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		return m.key(msg)
-	case tea.PasteMsg:
-		if m.field() == nil {
-			return overlay.Event{}, nil, true
+func (m *Model) Title() string {
+	switch m.step {
+	case stepKey:
+		if p := m.keyProvider(); p != nil && !p.custom {
+			return p.name
 		}
-		text := singleLine(msg.Content)
-		if m.page == pageModels {
-			text = strings.ReplaceAll(normalizeNewlines(msg.Content), "\n", ", ")
-			text = singleLine(text)
-		}
-		if text == "" {
-			return overlay.Event{}, nil, true
-		}
-		m.field().insert(text)
-		if m.field() == &m.apiKey {
-			m.keyPreset = ""
-		}
-		m.invalidate()
-		m.err = ""
-		return overlay.Event{}, nil, true
-	case probeMsg:
-		if msg.seq != m.seq {
-			return overlay.Event{}, nil, true
-		}
-		if msg.fail != nil {
-			m.validation = validationFailed
-			m.probeErr = msg.fail
-			m.probeIDs = nil
-			return overlay.Event{}, nil, true
-		}
-		ids := append([]string(nil), msg.ids...)
-		slices.Sort(ids)
-		m.validation = validationDone
-		m.probeIDs = slices.Compact(ids)
-		m.probeErr = nil
-		return overlay.Event{}, nil, true
+		return "Custom provider"
+	case stepModels:
+		return "Models"
+	case stepDefault:
+		return "Default model"
 	default:
-		return overlay.Event{}, nil, false
+		return "Providers"
 	}
 }
 
-func (m *Model) key(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
-	switch msg.String() {
-	case "ctrl+c":
-		m.cancelProbe()
-		return overlay.Close(), nil, true
-	case "esc":
-		return m.back()
-	case "ctrl+s":
-		return m.save()
-	case "ctrl+r":
-		if m.page == pageKey {
-			m.revealKey = !m.revealKey
-			m.err = ""
-			return overlay.Event{}, nil, true
+func (m *Model) build(catalog []modelsdev.Provider) {
+	auth := readPiAuth(m.opts.AuthPath)
+	first := len(m.opts.File.Providers) == 0
+	byID := map[string]*provider{}
+	var out []*provider
+	for _, name := range sortedNames(m.opts.File.Providers) {
+		cfg := m.opts.File.Providers[name]
+		p := &provider{
+			id: name, name: name, baseURL: cfg.BaseURL, api: cfg.API, compat: cfg.Compat,
+			existing: &cfg, key: cfg.APIKey, source: sourceConfig,
 		}
-	case "shift+tab":
-		return m.back()
-	case "tab":
-		return m.next()
-	case "enter":
-		if m.page == pageReview {
-			return m.save()
+		byID[name] = p
+		out = append(out, p)
+	}
+	for _, c := range catalog {
+		if p, ok := byID[c.ID]; ok {
+			p.name, p.env, p.catalog = c.Name, c.Env, c.Models
+			continue
 		}
-		return m.next()
-	}
-	switch m.page {
-	case pageAPI:
-		switch msg.String() {
-		case "up", "k", "left", "h":
-			m.api = max(m.api-1, 0)
-			m.invalidate()
-			return overlay.Event{}, nil, true
-		case "down", "j", "right", "l":
-			m.api = min(m.api+1, len(apiChoices)-1)
-			m.invalidate()
-			return overlay.Event{}, nil, true
+		p := &provider{
+			id: c.ID, name: c.Name, baseURL: c.BaseURL, api: c.API, env: c.Env,
+			compat: c.Compat, catalog: c.Models,
 		}
-	case pageValidate:
-		if msg.String() == "r" {
-			return overlay.Event{}, m.startProbe(), true
+		p.key, p.source = detectKey(p.id, p.env, auth)
+		if p.source == "" && p.local() {
+			p.source = sourceLocal
 		}
-	case pageReview:
-		switch msg.String() {
-		case "r":
-			if m.validation != validationRunning {
-				return overlay.Event{}, m.startProbe(), true
-			}
-			return overlay.Event{}, nil, true
-		case "x", " ", "space":
-			m.saveWithoutValidation = !m.saveWithoutValidation
-			m.err = ""
-			return overlay.Event{}, nil, true
-		}
-	default:
+		byID[c.ID] = p
+		out = append(out, p)
 	}
-	if f := m.field(); f != nil {
-		m.edit(f, msg)
-		return overlay.Event{}, nil, true
-	}
-	return overlay.Event{}, nil, true
-}
-
-func (m *Model) edit(f *field, msg tea.KeyPressMsg) {
-	before := f.text()
-	switch msg.String() {
-	case "left":
-		f.move(-1)
-	case "right":
-		f.move(1)
-	case "home", "ctrl+a":
-		f.cursor = 0
-	case "end", "ctrl+e":
-		f.cursor = len(f.runes)
-	case "backspace":
-		f.backspace()
-	case "delete":
-		f.deleteForward()
-	case "ctrl+u":
-		f.clear()
-	case "ctrl+w":
-		f.deleteWord()
-	default:
-		text := msg.Text
-		if text == "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 && unicode.IsPrint(msg.Code) {
-			text = string(msg.Code)
-		}
-		if text == "" || msg.Mod&(tea.ModCtrl|tea.ModAlt) != 0 {
-			return
-		}
-		f.insert(text)
-	}
-	if f.text() == before {
-		return
-	}
-	if f == &m.apiKey {
-		m.keyPreset = ""
-	}
-	m.invalidate()
-	m.err = ""
-}
-
-func (m *Model) next() (overlay.Event, tea.Cmd, bool) {
-	if m.page == pageIntro {
-		m.page = pageProvider
-		m.err = ""
-		return overlay.Event{}, nil, true
-	}
-	if err := m.validatePage(m.page); err != nil {
-		m.err = err.Error()
-		return overlay.Event{}, nil, true
-	}
-	m.err = ""
-	if m.page == pageModels {
-		m.page = pageValidate
-		return overlay.Event{}, m.startProbe(), true
-	}
-	m.page = min(m.page+1, pageReview)
-	return overlay.Event{}, nil, true
-}
-
-func (m *Model) back() (overlay.Event, tea.Cmd, bool) {
-	m.err = ""
-	if m.page == pageIntro {
-		m.cancelProbe()
-		return overlay.Close(), nil, true
-	}
-	if m.page == pageValidate {
-		m.seq++
-		m.cancelProbe()
-		m.validation = validationIdle
-		m.probeIDs, m.probeErr = nil, nil
-	}
-	m.page--
-	if m.page == pageValidate && m.validation == validationIdle {
-		return overlay.Event{}, m.startProbe(), true
-	}
-	return overlay.Event{}, nil, true
-}
-
-func (m *Model) save() (overlay.Event, tea.Cmd, bool) {
-	if m.page != pageReview {
-		if problem, err := m.firstProblem(); err != nil {
-			m.page, m.err = problem, err.Error()
-			return overlay.Event{}, nil, true
-		}
-		m.page = pageReview
-	}
-	if m.validation != validationDone && !m.saveWithoutValidation {
-		switch m.validation {
-		case validationRunning:
-			m.err = "validation is still running; wait for it or enable \"save without validating\""
-		case validationFailed:
-			m.err = "validation failed; retry it or enable \"save without validating\""
-		default:
-			m.err = "this setup has not been validated; validate it or enable \"save without validating\""
-		}
-		return overlay.Event{}, nil, true
-	}
-	file := m.file()
-	if err := file.Validate(); err != nil {
-		m.err = err.Error()
-		return overlay.Event{}, nil, true
-	}
-	m.seq++
-	m.cancelProbe()
-	return overlay.Event{Kind: "save", Data: file}, nil, true
-}
-
-func (m *Model) firstProblem() (page, error) {
-	for _, candidate := range []page{pageProvider, pageBaseURL, pageAPI, pageKey, pageModels} {
-		if err := m.validatePage(candidate); err != nil {
-			return candidate, err
-		}
-	}
-	return pageReview, nil
-}
-
-func (m *Model) validatePage(p page) error {
-	switch p {
-	case pageProvider:
-		name := strings.TrimSpace(m.provider.text())
+	rank := func(p *provider) int {
 		switch {
-		case name == "":
-			return errors.New("provider name is required")
-		case strings.Contains(name, "/"):
-			return errors.New("provider name cannot contain /")
+		case p.existing != nil:
+			return 0
+		case p.source == sourceEnv || p.source == sourcePi:
+			return 1
+		case slices.Contains(popular, p.id):
+			return 2
 		}
-	case pageBaseURL:
-		raw := strings.TrimSpace(m.baseURL.text())
-		if raw == "" {
-			return errors.New("base URL is required")
+		return 3
+	}
+	slices.SortStableFunc(out, func(a, b *provider) int {
+		if c := rank(a) - rank(b); c != 0 {
+			return c
 		}
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return errors.New("base URL must be an absolute http:// or https:// URL")
+		if ia, ib := slices.Index(popular, a.id), slices.Index(popular, b.id); ia != ib {
+			return ia - ib
 		}
-	case pageAPI:
-		if m.api < 0 || m.api >= len(apiChoices) {
-			return errors.New("choose an API type")
-		}
-	case pageKey:
-		spec := strings.TrimSpace(m.apiKey.text())
-		if strings.HasPrefix(spec, "$") {
-			name := strings.Trim(strings.TrimPrefix(spec, "$"), "{}")
-			if name == "" {
-				return errors.New("API key: environment variable name is empty")
+		return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+	})
+	m.providers = out
+	prechecked := map[*provider]bool{}
+	if first {
+		claimed := map[string]bool{}
+		shortest := slices.Clone(out)
+		slices.SortStableFunc(shortest, func(a, b *provider) int { return len(a.id) - len(b.id) })
+		for _, p := range shortest {
+			if (p.source == sourceEnv || p.source == sourcePi) && !claimed[p.key] {
+				claimed[p.key], prechecked[p] = true, true
 			}
 		}
-		if strings.HasPrefix(spec, "!") && strings.TrimSpace(spec[1:]) == "" {
-			return errors.New("API key: command is empty")
+	}
+	rows := make([]row, 0, len(out)+1)
+	for _, p := range out {
+		checked := p.existing != nil || prechecked[p]
+		rows = append(rows, row{
+			id: p.id, title: p.name, tag: p.source, checked: checked,
+			search: strings.ToLower(p.id + " " + p.name),
+		})
+	}
+	rows = append(rows, row{id: customID, title: m.custom.name, search: "custom"})
+	m.providerList.setRows(rows)
+}
+
+func (m *Model) provider(id string) *provider {
+	if id == customID {
+		return m.custom
+	}
+	for _, p := range m.providers {
+		if p.id == id {
+			return p
 		}
-	case pageModels:
-		if len(m.modelIDs()) == 0 {
-			return errors.New("enter at least one model id")
-		}
-	default:
 	}
 	return nil
 }
 
-func (m *Model) startProbe() tea.Cmd {
-	m.cancelProbe()
-	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel = cancel
-	m.seq++
-	seq := m.seq
-	m.validation = validationRunning
-	m.probeIDs, m.probeErr = nil, nil
-	m.err = ""
-	provider := m.providerConfig()
-	spec := strings.TrimSpace(m.apiKey.text())
-	preset, usePreset := m.keyPreset, m.keyPreset != "" && spec == m.keyInitial
-	probe := m.opts.Probe
-	if probe == nil {
-		probe = func(ctx context.Context, provider config.Provider, key string) ([]string, error) {
-			return models.Probe(ctx, provider, key, "")
+func (m *Model) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case catalogMsg:
+		m.loading = false
+		m.loadErr = msg.err
+		if msg.err == nil {
+			m.build(msg.providers)
+		} else {
+			m.build(modelsdev.Local())
 		}
+		return overlay.Event{}, nil, true
+	case checkMsg:
+		m.blocked = msg.err
+		return overlay.Event{}, nil, true
+	case probeMsg:
+		return m.onProbe(msg)
+	case tea.PasteMsg:
+		m.paste(msg.Content)
+		return overlay.Event{}, nil, true
+	case tea.KeyPressMsg:
+		return m.onKey(msg)
 	}
-	return func() tea.Msg {
-		key := preset
-		if !usePreset {
-			var err error
-			if key, err = resolveKey(ctx, spec); err != nil {
-				return probeMsg{seq: seq, fail: err}
-			}
+	return overlay.Event{}, nil, false
+}
+
+func (m *Model) paste(text string) {
+	switch m.step {
+	case stepProviders:
+		m.providerList.paste(text)
+	case stepModels:
+		m.modelList.paste(text)
+	case stepKey:
+		if m.checking {
+			return
 		}
-		ids, err := probe(ctx, provider, key)
-		return probeMsg{seq: seq, ids: ids, fail: err}
-	}
-}
-
-func (m *Model) cancelProbe() {
-	if m.cancel != nil {
-		m.cancel()
-		m.cancel = nil
-	}
-}
-
-func (m *Model) invalidate() {
-	if m.validation != validationIdle {
-		m.seq++
-		m.cancelProbe()
-	}
-	m.validation = validationIdle
-	m.probeIDs, m.probeErr = nil, nil
-	m.saveWithoutValidation = false
-}
-
-func (m *Model) field() *field {
-	switch m.page {
-	case pageProvider:
-		return &m.provider
-	case pageBaseURL:
-		return &m.baseURL
-	case pageKey:
-		return &m.apiKey
-	case pageModels:
-		return &m.models
+		m.keyErr, m.keyRefused = "", ""
+		m.activeField().insert(strings.ReplaceAll(singleLine(text), " ", ""))
 	default:
+	}
+}
+
+func (m *Model) onKey(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
+	m.err = ""
+	if msg.String() == "ctrl+c" {
+		m.Close()
+		return overlay.Close(), nil, true
+	}
+	if m.blocked != nil {
+		if msg.String() == "esc" || msg.String() == "enter" {
+			m.Close()
+			return overlay.Close(), nil, true
+		}
+		return overlay.Event{}, nil, true
+	}
+	switch m.step {
+	case stepProviders:
+		switch msg.String() {
+		case "esc":
+			if m.providerList.filter.text() != "" {
+				m.providerList.filter.set("")
+				m.providerList.refilter()
+				return overlay.Event{}, nil, true
+			}
+			m.Close()
+			return overlay.Close(), nil, true
+		case "enter":
+			return overlay.Event{}, m.confirmProviders(), true
+		}
+		if m.loading {
+			if m.providerList.filter.edit(msg) {
+				m.providerList.refilter()
+			}
+			return overlay.Event{}, nil, true
+		}
+		m.providerList.key(msg)
+	case stepChecking:
+		if msg.String() == "esc" {
+			m.step = stepProviders
+		}
+	case stepKey:
+		return m.keyStep(msg)
+	case stepModels:
+		switch msg.String() {
+		case "esc":
+			if m.modelList.filter.text() != "" {
+				m.modelList.filter.set("")
+				m.modelList.refilter()
+				return overlay.Event{}, nil, true
+			}
+			m.rememberChecks()
+			m.backFromModels()
+			return overlay.Event{}, nil, true
+		case "enter":
+			return m.confirmModels()
+		}
+		m.modelList.key(msg)
+	case stepDefault:
+		switch msg.String() {
+		case "esc":
+			m.step = stepModels
+			return overlay.Event{}, nil, true
+		case "enter":
+			m.defaultList.pick()
+			if r, ok := m.defaultList.current(); ok {
+				return m.finish(r.id)
+			}
+			return overlay.Event{}, nil, true
+		}
+		m.defaultList.key(msg)
+	}
+	return overlay.Event{}, nil, true
+}
+
+func (m *Model) confirmProviders() tea.Cmd {
+	if m.loading {
 		return nil
 	}
-}
-
-func (m *Model) providerName() string { return strings.TrimSpace(m.provider.text()) }
-
-func (m *Model) baseURLText() string { return strings.TrimSpace(m.baseURL.text()) }
-
-func (m *Model) apiKeySpec() string { return strings.TrimSpace(m.apiKey.text()) }
-
-func (m *Model) modelIDs() []string {
-	var ids []string
-	for _, part := range strings.Split(m.models.text(), ",") {
-		id := strings.TrimSpace(part)
-		if id == "" || slices.Contains(ids, id) {
+	m.providerList.pick()
+	m.providerList.filter.set("")
+	m.providerList.refilter()
+	m.selected = m.selected[:0]
+	for _, r := range m.providerList.rows {
+		if r.checked {
+			if p := m.provider(r.id); p != nil {
+				m.selected = append(m.selected, p)
+			}
+		}
+	}
+	if len(m.selected) == 0 {
+		return nil
+	}
+	m.step = stepChecking
+	var cmds []tea.Cmd
+	for _, p := range m.selected {
+		if p.custom || (p.key == "" && !p.local()) {
 			continue
 		}
-		ids = append(ids, id)
+		if p.state == probeNone || p.probedFor != p.target() {
+			cmds = append(cmds, m.probe(p))
+		}
 	}
-	return ids
+	m.afterChecking()
+	return tea.Batch(cmds...)
 }
 
-func (m *Model) providerConfig() config.Provider {
-	name := m.providerName()
-	existing := m.opts.File.Providers[name]
-	return config.Provider{
-		API: m.apiValue(), BaseURL: m.baseURLText(), APIKey: m.apiKeySpec(),
-		Headers: existing.Headers, Compat: existing.Compat,
+func (m *Model) probe(p *provider) tea.Cmd {
+	p.seq++
+	p.state = probeRunning
+	p.probedFor = p.target()
+	p.listed, p.probeErr = nil, nil
+	seq, spec, ctx, probe := p.seq, p.key, m.ctx, m.opts.Probe
+	cfg := config.Provider{API: p.api, BaseURL: p.baseURL}
+	if p.existing != nil {
+		cfg.Headers = p.existing.Headers
 	}
-}
-
-func (m *Model) apiValue() string {
-	if m.api < 0 || m.api >= len(apiChoices) {
-		return config.APIResponses
-	}
-	return apiChoices[m.api].Value
-}
-
-func (m *Model) file() config.File {
-	name := m.providerName()
-	providers := make(map[string]config.Provider, len(m.opts.File.Providers)+1)
-	for key, value := range m.opts.File.Providers {
-		providers[key] = value
-	}
-	existing := providers[name]
-	provider := m.providerConfig()
-	provider.Headers, provider.Compat = existing.Headers, existing.Compat
-	ids := m.modelIDs()
-	for _, id := range ids {
-		model := config.Model{ID: id}
-		for _, old := range existing.Models {
-			if old.ID == id {
-				model = old
-				break
-			}
-		}
-		provider.Models = append(provider.Models, model)
-	}
-	providers[name] = provider
-	ref := ""
-	if len(ids) > 0 {
-		ref = name + "/" + ids[0]
-	}
-	return config.File{
-		Model: ref, Thinking: m.opts.File.Thinking,
-		Providers: providers, Subagents: m.opts.File.Subagents,
-	}
-}
-
-func (m *Model) Render(env overlay.Env) []string {
-	t := env.Theme
-	if t == nil {
-		t = theme.New(true)
-	}
-	width := max(env.Width, 1)
-	m.cursorX, m.cursorY = 0, 0
-	m.cursorHidden = false
-	var body, tail []string
-	toggleLine, errorStart := -1, -1
-	add := func(line string) { body = append(body, line) }
-	addTail := func(line string) { tail = append(tail, line) }
-	addWrapped := func(style lipgloss.Style, text string) {
-		for _, line := range wrap(text, width) {
-			add(style.Render(line))
-		}
-	}
-	addTailWrapped := func(style lipgloss.Style, text string) {
-		for _, line := range wrap(text, width) {
-			addTail(style.Render(line))
-		}
-	}
-	addField := func(label, hint string, f *field, shown string) {
-		prefix := t.Muted.Render(label + ": ")
-		avail := width - lipgloss.Width(prefix)
-		if avail < 4 {
-			add(prefix)
-			prefix = "  "
-			avail = width - lipgloss.Width(prefix)
-		}
-		if len(f.runes) == 0 && hint != "" {
-			add(prefix + t.Faint.Render(clip(hint, max(avail, 1))))
-			m.cursorX, m.cursorY = lipgloss.Width(prefix), len(body)-1
-			return
-		}
-		window, caret := fieldWindow(shown, f.cursor, max(avail, 1))
-		add(prefix + t.Text.Render(window))
-		m.cursorX, m.cursorY = lipgloss.Width(prefix)+caret, len(body)-1
-	}
-	reviewRow := func(label, value string) {
-		prefix := label + ": "
-		if width <= lipgloss.Width(prefix)+4 {
-			add(t.Muted.Render(prefix))
-			addWrapped(t.Text, value)
-			return
-		}
-		add(t.Muted.Render(prefix) + t.Text.Render(clip(value, width-lipgloss.Width(prefix))))
-	}
-
-	if m.page != pageIntro {
-		add(t.Faint.Render(fmt.Sprintf("Step %d of %d", int(m.page), int(pageReview))))
-	}
-	add(t.Accent.Bold(true).Render(m.pageTitle()))
-	add("")
-
-	switch m.page {
-	case pageIntro:
-		if m.configured() {
-			addWrapped(t.Text, "This setup is already configured. The wizard can change the provider, endpoint, key and models; the existing thinking level is kept.")
-		}
-		add("")
-		addWrapped(t.Muted, "Saving writes the provider, base URL, API key and model list to:")
-		addWrapped(t.Accent, m.path)
-		add("")
-		addWrapped(t.Faint, "The first model id becomes the default model. The wizard validates the connection before saving unless you explicitly skip validation.")
-	case pageProvider:
-		addWrapped(t.Muted, "A short name for this provider. It prefixes model references and cannot contain a slash.")
-		add("")
-		addField("Provider", "example: openai, ntnu, local", &m.provider, m.provider.text())
-		add("")
-		addWrapped(t.Faint, "Model refs look like "+m.orPlaceholder(m.providerName(), "provider")+"/"+m.orPlaceholder(first(m.modelIDs()), "model")+".")
-	case pageBaseURL:
-		addWrapped(t.Muted, "The OpenAI-compatible API root. Use the URL exactly as the provider documents it; a trailing /v1 is kept and /models is appended for validation.")
-		add("")
-		addField("Base URL", "https://api.openai.com/v1", &m.baseURL, m.baseURL.text())
-	case pageAPI:
-		addWrapped(t.Muted, "Choose how requests are sent. Responses is the newer OpenAI API; chat completions works with most compatible servers. Both use the same model list endpoint.")
-		add("")
-		for i, choice := range apiChoices {
-			marker := "  "
-			style := t.Text
-			if i == m.api {
-				marker, style = "› ", t.Accent
-			}
-			add(style.Render(marker+choice.Label) + t.Faint.Render("  "+choice.Value))
-		}
-		add("")
-		addWrapped(t.Faint, "up/down changes the selection.")
-	case pageKey:
-		addWrapped(t.Muted, "The API key is stored in the config. It can be a literal value, a $ENV_VAR reference or a !command. Leave it empty for a local server without auth.")
-		add("")
-		addField("API key", "empty (no key)", &m.apiKey, m.shownKey(m.apiKeySpec()))
-		add("")
-		addWrapped(t.Faint, m.keyKind())
-	case pageModels:
-		addWrapped(t.Muted, "One or more model ids, comma separated. The first id becomes the default; every id is saved under this provider.")
-		add("")
-		addField("Models", "gpt-4o, gpt-4o-mini", &m.models, m.models.text())
-		if ids := m.modelIDs(); len(ids) > 1 {
-			add("")
-			addWrapped(t.Faint, "Default: "+ids[0])
-		}
-	case pageValidate:
-		addWrapped(t.Muted, "Validation asks the provider for its model list so the endpoint and key are checked before saving.")
-		add("")
-		switch m.validation {
-		case validationRunning:
-			glyph := spinnerFrames[env.Frame%len(spinnerFrames)]
-			if env.Accessible {
-				glyph = "…"
-			}
-			addTail(t.Accent.Render(glyph + " contacting " + m.orPlaceholder(m.baseURLText(), "the endpoint")))
-		case validationDone:
-			addTail(t.Success.Render("✓ connected") + t.Faint.Render(fmt.Sprintf(", %d model%s listed", len(m.probeIDs), plural(len(m.probeIDs)))))
-			if len(m.probeIDs) > 0 {
-				addTail("")
-				addTail(t.Muted.Render("available:"))
-				shown := m.probeIDs
-				more := ""
-				if len(shown) > 12 {
-					more = fmt.Sprintf(", … and %d more", len(shown)-12)
-					shown = shown[:12]
-				}
-				addTailWrapped(t.Text, strings.Join(shown, ", ")+more)
-			}
-			if missing := m.missingModels(); len(missing) > 0 {
-				addTail("")
-				addTail(t.Warning.Render("not listed: ") + t.Warning.Render(strings.Join(missing, ", ")))
-				addTailWrapped(t.Faint, "Some providers omit models from the list. Saving is allowed; test a prompt after saving.")
-			}
-		case validationFailed:
-			addTail(t.Error.Render("✗ could not validate"))
-			if m.probeErr != nil {
-				addTail("")
-				addTailWrapped(t.Error, m.probeErr.Error())
-			}
-			addTail("")
-			addTailWrapped(t.Muted, "You can continue and save without validating from the review page.")
-		default:
-			addTail(t.Faint.Render("Not validated yet."))
-			addTailWrapped(t.Faint, "The provider has not been contacted yet.")
-		}
-		addTail("")
-	case pageReview:
-		addWrapped(t.Muted, "Saving writes these settings to:")
-		addWrapped(t.Accent, m.path)
-		add("")
-		reviewRow("Provider", m.orPlaceholder(m.providerName(), "(missing)"))
-		reviewRow("Base URL", m.orPlaceholder(m.baseURLText(), "(missing)"))
-		reviewRow("API", m.apiValue())
-		reviewRow("API key", m.keyDescription())
-		reviewRow("Models", m.orPlaceholder(strings.Join(m.modelIDs(), ", "), "(missing)"))
-		reviewRow("Default", m.defaultRef())
-		addTail("")
-		switch m.validation {
-		case validationRunning:
-			addTail(t.Warning.Render("Validation: running…"))
-		case validationDone:
-			addTail(t.Success.Render("Validation: passed") + t.Faint.Render(fmt.Sprintf(", %d models listed", len(m.probeIDs))))
-		case validationFailed:
-			addTail(t.Error.Render("Validation: failed"))
-			if m.probeErr != nil {
-				addTailWrapped(t.Error, m.probeErr.Error())
-			}
-		default:
-			addTail(t.Warning.Render("Validation: not run"))
-		}
-		addTail("")
-		toggle := "[ ]"
-		if m.saveWithoutValidation {
-			toggle = "[x]"
-		}
-		addTail(t.Warning.Render(toggle + " save without validating"))
-		toggleLine = len(tail) - 1
-		if m.saveWithoutValidation {
-			addTailWrapped(t.Warning, "Saving without validation may write a key or endpoint that does not work.")
-		}
-	}
-	if m.err != "" {
-		addTail("")
-		errorStart = len(tail)
-		addTailWrapped(t.Error, "✗ "+m.err)
-	}
-
-	visibleBody := len(body)
-	trimmed := false
-	if env.Height > 0 && len(body)+len(tail) > env.Height {
-		height := env.Height
-		switch {
-		case len(tail) >= height:
-			hidden := len(body) + len(tail) - max(height-1, 0)
-			cue := t.Faint.Render(fmt.Sprintf("… %d more", hidden))
-			tail = fitReservedTail(tail, height, toggleLine, errorStart, cue)
-			body, visibleBody, trimmed = nil, 0, true
-		default:
-			budget := height - len(tail)
-			if len(body) > budget {
-				trimmed = true
-				visibleBody = max(budget-1, 0)
-				if budget > 0 {
-					more := len(body) - visibleBody
-					body = append(body[:visibleBody], t.Faint.Render(fmt.Sprintf("… %d more", more)))
-				} else {
-					body = nil
-				}
-			}
-		}
-	}
-	lines := slices.Concat(body, tail)
-	if trimmed && m.cursorY >= visibleBody {
-		m.cursorHidden = true
-	}
-
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		out = append(out, clip(line, width))
-	}
-	if m.cursorY >= len(out) {
-		m.cursorY = max(len(out)-1, 0)
-	}
-	return out
-}
-
-func fitReservedTail(tail []string, height, toggleLine, errorStart int, cue string) []string {
-	if height <= 0 || len(tail) == 0 {
-		return nil
-	}
-	if height == 1 {
-		return tail[len(tail)-1:]
-	}
-	withCue := height >= 3
-	limit := height
-	if withCue {
-		limit--
-	}
-	keep := make([]int, 0, limit)
-	switch {
-	case toggleLine >= 0:
-		keep = append(keep, toggleLine)
-		for i := errorStart; i >= 0 && i < len(tail) && len(keep) < limit; i++ {
-			if i != toggleLine {
-				keep = append(keep, i)
-			}
-		}
-	case errorStart >= 0:
-		for i := errorStart; i < len(tail) && len(keep) < limit; i++ {
-			keep = append(keep, i)
-		}
-	default:
-		for i := max(len(tail)-limit, 0); i < len(tail); i++ {
-			keep = append(keep, i)
-		}
-	}
-	if len(keep) < limit {
-		for i := keep[0] - 1; i >= 0 && len(keep) < limit; i-- {
-			keep = append([]int{i}, keep...)
-		}
-	}
-	out := make([]string, 0, height)
-	if withCue {
-		out = append(out, cue)
-	}
-	for _, i := range keep {
-		out = append(out, tail[i])
-	}
-	return out
-}
-
-func (m *Model) Cursor(env overlay.Env) (overlay.Cursor, bool) {
-	if m.field() == nil || m.cursorHidden {
-		return overlay.Cursor{}, false
-	}
-	width := max(env.Width, 1)
-	if env.Height > 0 && m.cursorY >= env.Height {
-		return overlay.Cursor{}, false
-	}
-	return overlay.Cursor{
-		X: min(max(m.cursorX, 0), width-1), Y: max(m.cursorY, 0), Shape: tea.CursorBar,
-	}, true
-}
-
-func (m *Model) pageTitle() string {
-	switch m.page {
-	case pageIntro:
-		return "Set up a model"
-	case pageProvider:
-		return "Provider name"
-	case pageBaseURL:
-		return "Base URL"
-	case pageAPI:
-		return "API type"
-	case pageKey:
-		return "API key"
-	case pageModels:
-		return "Model ids"
-	case pageValidate:
-		return "Validate"
-	default:
-		return "Review and save"
-	}
-}
-
-func (m *Model) configured() bool {
-	_, _, err := m.opts.File.Lookup(m.opts.File.Model)
-	return err == nil
-}
-
-func (m *Model) defaultRef() string {
-	ids := m.modelIDs()
-	if len(ids) == 0 {
-		return "(missing)"
-	}
-	return m.orPlaceholder(m.providerName(), "provider") + "/" + ids[0]
-}
-
-func (m *Model) missingModels() []string {
-	var missing []string
-	for _, id := range m.modelIDs() {
-		if !slices.Contains(m.probeIDs, id) {
-			missing = append(missing, id)
-		}
-	}
-	return missing
-}
-
-func (m *Model) orPlaceholder(value, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
-	}
-	return value
-}
-
-func (m *Model) maskKey(spec string) string {
-	if spec == "" {
-		return ""
-	}
-	if strings.HasPrefix(spec, "$") || strings.HasPrefix(spec, "!") {
-		return spec
-	}
-	return maskedKey
-}
-
-func (m *Model) shownKey(spec string) string {
-	if m.revealKey {
-		return spec
-	}
-	return m.maskKey(spec)
-}
-
-func (m *Model) keyDescription() string {
-	spec := m.apiKeySpec()
-	switch {
-	case spec == "":
-		return "(none)"
-	case strings.HasPrefix(spec, "$"):
-		return spec + " (environment)"
-	case strings.HasPrefix(spec, "!"):
-		return "! (command)"
-	default:
-		return m.maskKey(spec) + " (literal)"
-	}
-}
-
-func (m *Model) keyKind() string {
-	spec := m.apiKeySpec()
-	switch {
-	case spec == "":
-		return "No key will be written."
-	case strings.HasPrefix(spec, "$"):
-		name := strings.Trim(strings.TrimPrefix(spec, "$"), "{}")
-		return "Read from environment variable " + name + " at run time; the config stores the reference."
-	case strings.HasPrefix(spec, "!"):
-		return "Run the command at run time; the config stores the command, not its output."
-	default:
-		if m.revealKey {
-			return "A literal key is revealed on this page. Review always masks it."
-		}
-		return "A literal key is stored in the config file. It is masked here and in review."
-	}
-}
-
-func resolveKey(ctx context.Context, spec string) (string, error) {
-	spec = strings.TrimSpace(spec)
-	switch {
-	case spec == "":
-		return "", nil
-	case strings.HasPrefix(spec, "$"):
-		name := strings.Trim(strings.TrimPrefix(spec, "$"), "{}")
-		if name == "" {
-			return "", errors.New("API key: environment variable name is empty")
-		}
-		value := strings.TrimSpace(os.Getenv(name))
-		if value == "" {
-			return "", fmt.Errorf("API key: environment variable %s is empty", name)
-		}
-		return value, nil
-	case strings.HasPrefix(spec, "!"):
-		command := strings.TrimSpace(spec[1:])
-		if command == "" {
-			return "", errors.New("API key: command is empty")
-		}
-		ctx, cancel := context.WithTimeout(ctx, keyCommandTimeout)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", command).Output()
+	return func() tea.Msg {
+		key, err := resolveKey(ctx, spec)
 		if err != nil {
-			return "", fmt.Errorf("API key command failed: %w", err)
+			return probeMsg{p: p, seq: seq, err: err}
 		}
-		key := strings.TrimSpace(string(out))
-		if key == "" {
-			return "", errors.New("API key command printed nothing")
+		ids, err := probe(ctx, cfg, key)
+		return probeMsg{p: p, seq: seq, ids: ids, err: err}
+	}
+}
+
+func (m *Model) onProbe(msg probeMsg) (overlay.Event, tea.Cmd, bool) {
+	p := msg.p
+	if p == nil || msg.seq != p.seq {
+		return overlay.Event{}, nil, true
+	}
+	if msg.err != nil {
+		p.state, p.probeErr = probeFailed, msg.err
+	} else {
+		p.state, p.listed = probeOK, msg.ids
+	}
+	switch m.step {
+	case stepChecking:
+		m.afterChecking()
+	case stepKey:
+		if p != m.keyProvider() || !m.checking {
+			break
 		}
-		return key, nil
+		m.checking = false
+		if p.state == probeOK {
+			m.nextKey()
+			break
+		}
+		m.keyErr = shortError(p.probeErr)
+		m.keyRefused = p.target()
 	default:
-		return spec, nil
 	}
+	return overlay.Event{}, nil, true
 }
 
-func (f *field) set(text string) {
-	f.runes = []rune(text)
-	f.cursor = len(f.runes)
-}
-
-func (f *field) text() string { return string(f.runes) }
-
-func (f *field) insert(text string) {
-	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, text)
-	if text == "" {
+func (m *Model) afterChecking() {
+	if m.step != stepChecking {
 		return
 	}
-	insert := []rune(text)
-	f.runes = slices.Insert(f.runes, f.cursor, insert...)
-	f.cursor += len(insert)
-}
-
-func (f *field) backspace() {
-	if f.cursor == 0 {
-		return
-	}
-	f.runes = slices.Delete(f.runes, f.cursor-1, f.cursor)
-	f.cursor--
-}
-
-func (f *field) deleteForward() {
-	if f.cursor >= len(f.runes) {
-		return
-	}
-	f.runes = slices.Delete(f.runes, f.cursor, f.cursor+1)
-}
-
-func (f *field) move(delta int) {
-	f.cursor = max(0, min(f.cursor+delta, len(f.runes)))
-}
-
-func (f *field) clear() {
-	f.runes, f.cursor = nil, 0
-}
-
-func (f *field) deleteWord() {
-	start := f.cursor
-	for start > 0 && unicode.IsSpace(f.runes[start-1]) {
-		start--
-	}
-	for start > 0 && !unicode.IsSpace(f.runes[start-1]) {
-		start--
-	}
-	f.runes = slices.Delete(f.runes, start, f.cursor)
-	f.cursor = start
-}
-
-func normalizeNewlines(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	return strings.ReplaceAll(text, "\r", "\n")
-}
-
-func singleLine(text string) string {
-	text = normalizeNewlines(text)
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSpace(strings.ReplaceAll(lines[i], "\t", " "))
-	}
-	return strings.TrimSpace(strings.Join(lines, " "))
-}
-
-func first(values []string) string {
-	if len(values) == 0 {
-		return ""
-	}
-	return values[0]
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
-func clip(line string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(line) <= width {
-		return line
-	}
-	return xansi.Truncate(line, width, "…")
-}
-
-func fieldWindow(shown string, cursor, avail int) (string, int) {
-	if avail <= 0 {
-		return "", 0
-	}
-	runes := []rune(shown)
-	cursor = max(0, min(cursor, len(runes)))
-	if len(runes) <= avail {
-		return shown, cursor
-	}
-	start := 0
-	if cursor >= avail {
-		start = cursor - avail + 1
-		if start > 0 {
-			start++
+	for _, p := range m.selected {
+		if p.state == probeRunning {
+			return
 		}
 	}
-	start = max(0, min(start, len(runes)-1))
-	end := min(len(runes), start+avail)
-	prefix, suffix := "", ""
-	if start > 0 {
-		prefix = "…"
+	m.queue = m.queue[:0]
+	for _, p := range m.selected {
+		if p.custom || (p.key == "" && !p.local()) || p.authFailed() {
+			m.queue = append(m.queue, p)
+		}
 	}
-	if end < len(runes) {
-		suffix = "…"
+	if len(m.queue) > 0 {
+		m.enterKey(0)
+		return
 	}
-	for end > start && lipgloss.Width(prefix+string(runes[start:end])+suffix) > avail {
-		end--
-	}
-	text := prefix + string(runes[start:end]) + suffix
-	caret := cursor - start
-	if prefix != "" {
-		caret++
-	}
-	return text, max(0, min(caret, lipgloss.Width(text)))
+	m.enterModels()
 }
 
-func wrap(text string, width int) []string {
-	if width <= 0 {
+func (m *Model) keyProvider() *provider {
+	if m.current < 0 || m.current >= len(m.queue) {
 		return nil
 	}
-	var lines []string
-	var current strings.Builder
-	flush := func() {
-		if current.Len() > 0 {
-			lines = append(lines, current.String())
-			current.Reset()
+	return m.queue[m.current]
+}
+
+func (m *Model) enterKey(index int) {
+	m.step, m.current = stepKey, index
+	p := m.queue[index]
+	m.url.prefill(p.baseURL)
+	m.url.pristine = false
+	m.key.prefill(p.key)
+	m.focusURL = p.custom && p.baseURL == ""
+	m.keyErr, m.keyRefused, m.checking = "", "", false
+	if p.authFailed() {
+		m.keyErr, m.keyRefused = shortError(p.probeErr), p.target()
+	}
+}
+
+func (m *Model) activeField() *field {
+	if m.focusURL {
+		return &m.url
+	}
+	return &m.key
+}
+
+func (m *Model) keyStep(msg tea.KeyPressMsg) (overlay.Event, tea.Cmd, bool) {
+	p := m.keyProvider()
+	if p == nil {
+		return overlay.Event{}, nil, true
+	}
+	switch msg.String() {
+	case "esc":
+		m.checking = false
+		p.seq++
+		if p.state == probeRunning {
+			p.state = probeNone
+		}
+		if m.current > 0 {
+			m.enterKey(m.current - 1)
+		} else {
+			m.step = stepProviders
+		}
+		return overlay.Event{}, nil, true
+	case "tab", "shift+tab", "up", "down":
+		if p.custom {
+			m.focusURL = !m.focusURL
+		}
+		return overlay.Event{}, nil, true
+	case "enter":
+		if p.custom && m.focusURL {
+			if err := checkURL(m.url.text()); err != nil {
+				m.keyErr = err.Error()
+				return overlay.Event{}, nil, true
+			}
+			m.focusURL = false
+			return overlay.Event{}, nil, true
+		}
+		return overlay.Event{}, m.submitKey(p), true
+	}
+	if m.checking {
+		return overlay.Event{}, nil, true
+	}
+	before := m.activeField().text()
+	m.activeField().edit(msg)
+	if m.activeField().text() != before {
+		m.keyErr, m.keyRefused = "", ""
+	}
+	return overlay.Event{}, nil, true
+}
+
+func (m *Model) submitKey(p *provider) tea.Cmd {
+	if m.checking {
+		return nil
+	}
+	if p.custom {
+		raw := strings.TrimSpace(m.url.text())
+		if err := checkURL(raw); err != nil {
+			m.keyErr, m.focusURL = err.Error(), true
+			return nil
+		}
+		if p.baseURL != raw || p.id == customID {
+			p.baseURL = raw
+			p.id = m.customName(raw)
+			p.name = p.id
 		}
 	}
-	for _, word := range strings.Fields(text) {
-		for lipgloss.Width(word) > width {
-			flush()
-			runes := []rune(word)
-			take := 0
-			for take < len(runes) && lipgloss.Width(string(runes[:take+1])) <= width {
-				take++
-			}
-			if take == 0 {
-				take = 1
-			}
-			lines = append(lines, string(runes[:take]))
-			word = string(runes[take:])
-		}
+	spec := strings.TrimSpace(m.key.text())
+	if spec == "" && !p.local() {
+		m.keyErr = "key required"
+		return nil
+	}
+	p.key = spec
+	if m.keyRefused != "" && m.keyRefused == p.target() {
+		m.nextKey()
+		return nil
+	}
+	m.keyErr, m.checking = "", true
+	return m.probe(p)
+}
+
+func (m *Model) nextKey() {
+	if m.current+1 < len(m.queue) {
+		m.enterKey(m.current + 1)
+		return
+	}
+	m.enterModels()
+}
+
+func checkURL(raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return errors.New("http(s) URL required")
+	}
+	return nil
+}
+
+func (m *Model) customName(raw string) string {
+	parsed, _ := url.Parse(raw)
+	base := "custom"
+	if parsed != nil {
+		host := parsed.Hostname()
+		labels := strings.Split(host, ".")
 		switch {
-		case word == "":
-		case current.Len() == 0:
-			current.WriteString(word)
-		case lipgloss.Width(current.String())+1+lipgloss.Width(word) <= width:
-			current.WriteString(" ")
-			current.WriteString(word)
-		default:
-			flush()
-			current.WriteString(word)
+		case modelsdev.IsLocal(raw):
+			base = "local"
+		case len(labels) >= 2 && numeric(labels):
+		case len(labels) >= 2:
+			base = labels[len(labels)-2]
+		case host != "":
+			base = labels[0]
 		}
 	}
-	flush()
-	return lines
+	base = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + 'a' - 'A'
+		}
+		return -1
+	}, base)
+	base = cmp.Or(base, "custom")
+	taken := func(name string) bool {
+		return slices.ContainsFunc(m.providers, func(p *provider) bool { return p.id == name })
+	}
+	name := base
+	for i := 2; taken(name); i++ {
+		name = fmt.Sprintf("%s%d", base, i)
+	}
+	return name
+}
+
+func numeric(labels []string) bool {
+	for _, label := range labels {
+		for _, r := range label {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (m *Model) backFromModels() {
+	if len(m.queue) > 0 {
+		m.enterKey(len(m.queue) - 1)
+		return
+	}
+	m.step = stepProviders
+}
+
+func (m *Model) rememberChecks() {
+	for i, r := range m.modelList.rows {
+		if r.kind == rowItem {
+			m.modelChecks[m.choices[i].ref()] = r.checked
+		}
+	}
+}
+
+func (m *Model) enterModels() {
+	m.step = stepModels
+	m.choices = m.choices[:0]
+	var rows []row
+	add := func(r row, c *choice) {
+		rows = append(rows, r)
+		m.choices = append(m.choices, c)
+	}
+	for _, p := range m.selected {
+		options := m.options(p)
+		if len(m.selected) > 1 {
+			add(row{kind: rowHeader, title: p.name}, nil)
+		}
+		if len(options) == 0 {
+			note := "no models"
+			if p.state == probeFailed {
+				note = "✗ " + shortError(p.probeErr)
+			}
+			add(row{kind: rowNote, title: note}, nil)
+			continue
+		}
+		pre := preselect(p, options)
+		for i, c := range options {
+			checked, seen := m.modelChecks[c.ref()]
+			if !seen {
+				checked = c.configured || i == pre
+			}
+			add(row{
+				id: c.ref(), title: cmp.Or(c.model.Name, c.model.ID), tag: contextLabel(c.model.ContextWindow),
+				search: strings.ToLower(c.model.ID + " " + p.name + " " + p.id), checked: checked,
+			}, c)
+		}
+	}
+	m.modelList.filter.set("")
+	m.modelList.setRows(rows)
+}
+
+func (m *Model) options(p *provider) []*choice {
+	var out []*choice
+	seen := map[string]bool{}
+	if p.existing != nil && p.baseURL == p.existing.BaseURL {
+		for _, model := range p.existing.Models {
+			out = append(out, &choice{p: p, model: model, stable: true, configured: true})
+			seen[model.ID] = true
+		}
+	}
+	listed := map[string]bool{}
+	for _, id := range p.listed {
+		listed[id] = true
+	}
+	catalog := p.catalog
+	if p.state == probeOK && len(p.listed) > 0 {
+		filtered := slices.DeleteFunc(slices.Clone(catalog), func(c modelsdev.Model) bool { return !listed[c.ID] })
+		if len(filtered) > 0 || len(catalog) == 0 {
+			catalog = filtered
+		}
+	}
+	for _, c := range catalog {
+		if seen[c.ID] {
+			continue
+		}
+		seen[c.ID] = true
+		out = append(out, &choice{
+			p: p, stable: c.Stable, reasoningContent: c.ReasoningContent,
+			model: config.Model{ID: c.ID, Name: c.Name, ContextWindow: c.Context, Thinking: slices.Clone(c.Thinking)},
+		})
+	}
+	if len(p.catalog) == 0 {
+		ids := slices.Clone(p.listed)
+		slices.Sort(ids)
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, &choice{p: p, model: config.Model{ID: id}, stable: true})
+			}
+		}
+	}
+	return out
+}
+
+func preselect(p *provider, options []*choice) int {
+	if p.existing != nil && len(p.existing.Models) > 0 {
+		return -1
+	}
+	for i, c := range options {
+		if c.stable {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *Model) checkedChoices() []*choice {
+	var out []*choice
+	for i, r := range m.modelList.rows {
+		if r.kind == rowItem && r.checked {
+			out = append(out, m.choices[i])
+		}
+	}
+	return out
+}
+
+func (m *Model) confirmModels() (overlay.Event, tea.Cmd, bool) {
+	m.modelList.pick()
+	m.modelList.filter.set("")
+	m.modelList.refilter()
+	m.rememberChecks()
+	chosen := m.checkedChoices()
+	switch len(chosen) {
+	case 0:
+		return overlay.Event{}, nil, true
+	case 1:
+		return m.finish(chosen[0].ref())
+	}
+	rows := make([]row, 0, len(chosen))
+	for _, c := range chosen {
+		tag := ""
+		if len(m.selected) > 1 {
+			tag = c.p.name
+		}
+		rows = append(rows, row{
+			id: c.ref(), title: cmp.Or(c.model.Name, c.model.ID), tag: tag,
+			search: strings.ToLower(c.model.ID + " " + c.p.name),
+		})
+	}
+	m.defaultList = checklist{}
+	m.defaultList.setRows(rows)
+	m.defaultList.focusID(m.opts.File.Model)
+	m.step = stepDefault
+	return overlay.Event{}, nil, true
+}
+
+func (m *Model) finish(defaultRef string) (overlay.Event, tea.Cmd, bool) {
+	providers := map[string]config.Provider{}
+	for _, c := range m.checkedChoices() {
+		p := c.p
+		cfg, ok := providers[p.id]
+		if !ok {
+			cfg = config.Provider{API: p.api, BaseURL: p.baseURL, APIKey: p.key, Compat: p.compat}
+			if p.existing != nil {
+				cfg.Headers = p.existing.Headers
+			}
+		}
+		cfg.Compat.ReasoningContent = cfg.Compat.ReasoningContent || c.reasoningContent
+		cfg.Models = append(cfg.Models, c.model)
+		providers[p.id] = cfg
+	}
+	file := config.File{Model: defaultRef, Thinking: m.opts.File.Thinking, Providers: providers}
+	file.Subagents = pruneSubagents(m.opts.File.Subagents, file)
+	if err := file.Validate(); err != nil {
+		m.err = singleLine(err.Error())
+		return overlay.Event{}, nil, true
+	}
+	return overlay.Event{Kind: "save", Data: file}, nil, true
+}
+
+func (m *Model) Fail(detail string) { m.err = singleLine(detail) }
+
+func pruneSubagents(raw json.RawMessage, file config.File) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return raw
+	}
+	var ref string
+	if json.Unmarshal(fields["defaultModel"], &ref) != nil || ref == "" {
+		return raw
+	}
+	if _, _, err := file.Lookup(ref); err == nil {
+		return raw
+	}
+	delete(fields, "defaultModel")
+	pruned, err := json.Marshal(fields)
+	if err != nil {
+		return raw
+	}
+	return pruned
+}
+
+func shortError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var failure *models.HTTPError
+	if errors.As(err, &failure) {
+		return failure.Status
+	}
+	return singleLine(err.Error())
+}
+
+func contextLabel(tokens int64) string {
+	switch {
+	case tokens <= 0:
+		return ""
+	case tokens >= 1_000_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(tokens)/1_000_000), ".0") + "M"
+	default:
+		return fmt.Sprintf("%dk", (tokens+500)/1000)
+	}
+}
+
+func sortedNames[V any](values map[string]V) []string {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
