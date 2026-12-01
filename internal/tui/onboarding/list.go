@@ -148,7 +148,6 @@ func (c *checklist) anyChecked() bool {
 	return false
 }
 
-// pick resolves enter: a filtered or empty selection takes the highlighted row.
 func (c *checklist) pick() {
 	r, ok := c.current()
 	if !ok {

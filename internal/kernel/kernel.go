@@ -30,6 +30,8 @@ const (
 
 	RootTokenHeader = "X-Dot-Agents-Root-Token"
 	rootTokenBytes  = 32
+
+	ProtocolVersion = 1
 )
 
 func GenerateRootToken() (string, error) {

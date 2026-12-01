@@ -86,7 +86,7 @@ func (c *kernelCmd) Run(e env) (err error) {
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve() }()
-	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"socket": socket}); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"socket": socket, "protocol": kernel.ProtocolVersion}); err != nil {
 		shutdown()
 		return fmt.Errorf("announce socket: %w", err)
 	}

@@ -53,7 +53,6 @@ type endpoint struct {
 	api     string
 }
 
-// Providers whose models.dev entry has no OpenAI-compatible base URL.
 var endpoints = map[string]endpoint{
 	"openai":     {"https://api.openai.com/v1", config.APIResponses},
 	"google":     {"https://generativelanguage.googleapis.com/v1beta/openai", config.APICompletions},

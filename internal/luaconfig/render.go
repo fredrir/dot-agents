@@ -84,7 +84,6 @@ func Render(doc Document) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// Write renders doc, checks that it loads, and replaces path; an existing file is kept as path.bak.
 func Write(path string, doc Document) (backup string, err error) {
 	path = filepath.Clean(path)
 	if path == "" || path == "." {

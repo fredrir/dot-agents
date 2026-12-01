@@ -31,7 +31,6 @@ type runner struct {
 	saved   bool
 }
 
-// Run shows the wizard in the terminal and returns the configuration the user confirmed.
 func Run(ctx context.Context, opts Options) (config.File, bool, error) {
 	r := &runner{wizard: New(opts), theme: theme.New(true), width: runWidth, height: runHeight}
 	defer r.wizard.Close()

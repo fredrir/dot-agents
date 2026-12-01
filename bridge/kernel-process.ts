@@ -13,10 +13,37 @@ const ENV_SETTINGS_JSON = "DOT_AGENTS_SETTINGS_JSON";
 const ENV_BRIDGE_ENTRY = "DOT_AGENTS_BRIDGE_ENTRY";
 const ENV_LAUNCHER = "DOT_AGENTS_LAUNCHER";
 
+const PROTOCOL_VERSION = 1;
+
 export interface KernelConfig {
   settingsJson: string;
   bridgeEntry: string;
   launcher: Launcher;
+}
+
+function onPath(command: string): string | undefined {
+  const extensions =
+    process.platform === "win32"
+      ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";")
+      : [""];
+  for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!directory) continue;
+    for (const extension of extensions) {
+      const candidate = path.join(directory, command + extension);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return undefined;
+}
+
+function modified(file: string): number {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
 }
 
 export function resolveKernelBinary(
@@ -24,8 +51,12 @@ export function resolveKernelBinary(
   entry: string,
 ): string {
   if (configured) return configured;
-  const local = path.join(path.dirname(entry), "bin", "dot-agents");
-  return fs.existsSync(local) ? local : "dot-agents";
+  const name = process.platform === "win32" ? "dot-agents.exe" : "dot-agents";
+  const local = path.join(path.dirname(entry), "bin", name);
+  const installed = onPath("dot-agents");
+  if (!fs.existsSync(local)) return installed ?? "dot-agents";
+  if (installed && modified(installed) > modified(local)) return installed;
+  return local;
 }
 
 export class KernelProcess {
@@ -95,7 +126,20 @@ export class KernelProcess {
         try {
           const announced = JSON.parse(stdout.slice(0, newline)) as {
             socket?: unknown;
+            protocol?: unknown;
           };
+          if (announced.protocol !== PROTOCOL_VERSION) {
+            const version =
+              typeof announced.protocol === "number"
+                ? announced.protocol
+                : "missing";
+            settle(
+              new Error(
+                `kernel protocol ${version} (expected ${PROTOCOL_VERSION}); rebuild it with "bun run build" or "go install ./cmd/dot-agents"`,
+              ),
+            );
+            return;
+          }
           settle(
             undefined,
             typeof announced.socket === "string" ? announced.socket : undefined,

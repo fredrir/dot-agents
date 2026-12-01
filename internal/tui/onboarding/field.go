@@ -44,7 +44,6 @@ func (f *field) insert(text string) {
 	f.cursor += len(insert)
 }
 
-// edit applies an editing key and reports whether the key was consumed.
 func (f *field) edit(msg tea.KeyPressMsg) bool {
 	switch msg.String() {
 	case "left":
