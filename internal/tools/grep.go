@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	maxGrepMatches = 200
+	maxGrepMatches   = 200
 	maxGrepLineRunes = 400
 	maxScanLineSize  = 16 << 20
 )
@@ -29,16 +29,14 @@ const (
 type grep struct{ ws Workspace }
 
 type grepArgs struct {
-	Pattern    string `json:"pattern" jsonschema:"Regular expression to search for"`
-	Path       string `json:"path,omitempty" jsonschema:"File or directory to search, default the working directory"`
-	Glob       string `json:"glob,omitempty" jsonschema:"Only search files matching this glob, such as *.go or src/**/*.ts"`
-	IgnoreCase bool   `json:"ignore_case,omitempty" jsonschema:"Match case-insensitively"`
+	Pattern    string `json:"pattern"`
+	Path       string `json:"path,omitempty"`
+	Glob       string `json:"glob,omitempty"`
+	IgnoreCase bool   `json:"ignore_case,omitempty"`
 }
 
 func (grep) Spec() llm.ToolSpec {
-	return spec[grepArgs]("grep", "Search file contents with a regular expression. "+
-		"Respects .gitignore and skips binary files. Returns matching lines as path:line:text, "+
-		"with paths relative to the search path, up to 200 matches.")
+	return spec[grepArgs]("grep")
 }
 
 func (grep) Label(raw json.RawMessage) string {
@@ -51,10 +49,10 @@ func (t grep) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Failure("%v", err)
 	}
 	if args.Pattern == "" {
-		return Failure("pattern required")
+		return renderFailure("tool.arg.pattern_required", nil)
 	}
 	if args.Glob != "" && !doublestar.ValidatePattern(args.Glob) {
-		return Failure("invalid glob: %s", args.Glob)
+		return renderFailure("tool.arg.invalid_glob", map[string]any{"Glob": args.Glob})
 	}
 	root := t.ws.resolve(args.Path)
 	info, err := os.Stat(root)
@@ -79,19 +77,19 @@ func (t grep) Run(ctx context.Context, raw json.RawMessage) Result {
 
 func (t grep) result(matches []string) Result {
 	if len(matches) == 0 {
-		return Result{Text: "no matches", Summary: plural(0, "match", "matches")}
+		return Result{Text: text("tool.no_matches"), Summary: plural(0, "match", "matches")}
 	}
 	lines := make([]string, 0, min(len(matches), maxGrepMatches))
 	for _, match := range matches[:min(len(matches), maxGrepMatches)] {
 		lines = append(lines, truncateLineAt(match, maxGrepLineRunes))
 	}
-	text := strings.Join(lines, "\n")
+	body := strings.Join(lines, "\n")
 	summary := plural(len(matches), "match", "matches")
 	if len(matches) > maxGrepMatches {
-		text += fmt.Sprintf("\n\n[truncated at %d matches]", maxGrepMatches)
+		body += "\n\n" + render("tool.grep.truncated_matches", map[string]any{"Limit": maxGrepMatches})
 		summary = fmt.Sprintf("%d+ matches", maxGrepMatches)
 	}
-	return Result{Text: t.ws.capOutput("grep", text), Summary: summary}
+	return Result{Text: t.ws.capOutput("grep", body), Summary: summary}
 }
 
 func ripgrep(ctx context.Context, rg, dir, target string, args grepArgs) ([]string, error) {

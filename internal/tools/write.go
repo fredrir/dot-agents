@@ -15,13 +15,12 @@ import (
 type write struct{ ws Workspace }
 
 type writeArgs struct {
-	Path    string `json:"path" jsonschema:"File path, absolute or relative to the working directory"`
-	Content string `json:"content" jsonschema:"Full file content"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
 }
 
 func (write) Spec() llm.ToolSpec {
-	return spec[writeArgs]("write", "Write content to a file, replacing it if it exists. "+
-		"Missing parent directories are created. Prefer edit for changes to existing files.")
+	return spec[writeArgs]("write")
 }
 
 func (write) Label(raw json.RawMessage) string {
@@ -34,10 +33,10 @@ func (t write) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Failure("%v", err)
 	}
 	if args.Path == "" {
-		return Failure("path required")
+		return renderFailure("tool.arg.path_required", nil)
 	}
 	if err := ctx.Err(); err != nil {
-		return Failure("write cancelled: %v", err)
+		return renderFailure("tool.cancelled", map[string]any{"Tool": "write", "Err": err})
 	}
 	path := t.ws.resolve(args.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -50,5 +49,5 @@ func (t write) Run(ctx context.Context, raw json.RawMessage) Result {
 		return pathFailure(err, "file", args.Path)
 	}
 	lines := plural(lineCount(args.Content), "line", "lines")
-	return Result{Text: "wrote " + args.Path + " (" + lines + ")", Summary: lines}
+	return Result{Text: render("tool.write.wrote", map[string]any{"Path": args.Path, "Lines": lines}), Summary: lines}
 }

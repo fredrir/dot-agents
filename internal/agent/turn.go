@@ -7,14 +7,14 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/llm"
 	"github.com/fredrir/dot-agents/internal/protocol"
 )
 
-const (
-	abortedResult          = "aborted by the user"
-	defaultReadOnlyWorkers = 4
-)
+const defaultReadOnlyWorkers = 4
+
+var abortedResult = instructions.Text("agent.aborted_result")
 
 func (a *Agent) turn(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)

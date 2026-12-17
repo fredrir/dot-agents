@@ -1,13 +1,14 @@
 package agent
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/fredrir/dot-agents/instructions"
 )
 
 var contextFileNames = []string{"AGENTS.md", "CLAUDE.md"}
@@ -19,10 +20,14 @@ type Prompt struct {
 
 func BuildPrompt(cwd, configDir, kernelPrompt string) Prompt {
 	sections := []string{
-		fmt.Sprintf("# Environment\nWorking directory: %s\nPlatform: %s\nDate: %s", cwd, runtime.GOOS, time.Now().Format(time.DateOnly)),
+		instructions.Render("prompt.environment", map[string]any{
+			"Cwd":      cwd,
+			"Platform": runtime.GOOS,
+			"Date":     time.Now().Format(time.DateOnly),
+		}),
 	}
 	if kernelPrompt = strings.TrimSpace(kernelPrompt); kernelPrompt != "" {
-		sections = append(sections, "# Subagents\n"+kernelPrompt)
+		sections = append(sections, instructions.Render("prompt.section.subagents", map[string]any{"Body": kernelPrompt}))
 	}
 	dirs := contextDirs(cwd, configDir)
 	type contextBody struct{ path, body string }
@@ -35,16 +40,21 @@ func BuildPrompt(cwd, configDir, kernelPrompt string) Prompt {
 		selected[i] = contextBody{path: path, body: body}
 	}
 	var files []ContextFile
-	var instructions []string
+	var entries []string
 	for _, entry := range selected {
 		if entry.path == "" {
 			continue
 		}
 		files = append(files, ContextFile{Path: entry.path, Chars: int64(len(entry.body))})
-		instructions = append(instructions, fmt.Sprintf("## %s\n%s", entry.path, entry.body))
+		entries = append(entries, instructions.Render("prompt.context_file", map[string]any{
+			"Path": entry.path,
+			"Body": entry.body,
+		}))
 	}
-	if len(instructions) > 0 {
-		sections = append(sections, "# Instructions\n"+strings.Join(instructions, "\n\n"))
+	if len(entries) > 0 {
+		sections = append(sections, instructions.Render("prompt.section.instructions", map[string]any{
+			"Body": strings.Join(entries, "\n\n"),
+		}))
 	}
 	return Prompt{System: strings.Join(sections, "\n\n"), Files: files}
 }

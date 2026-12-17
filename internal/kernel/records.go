@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/paths"
 	"github.com/fredrir/dot-agents/internal/protocol"
@@ -205,7 +206,7 @@ func (k *Kernel) SendUserMessage(ctx context.Context, caller Caller, address, te
 		return err
 	}
 	if callerRow.ID != k.rootID && (target.ID == callerRow.ID || !domain.IsAncestorPath(callerRow.Path, target.Path)) {
-		return domain.Errorf(domain.CodeUnauthorized, "agent %q is not in your subtree", address)
+		return domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.kernel.not_in_subtree", map[string]any{"Address": address}))
 	}
 	return k.enqueue(ctx, target.ID, callerRow.ID, kindUser, []string{text})
 }
@@ -223,7 +224,7 @@ func (k *Kernel) Interrupt(ctx context.Context, caller Caller, address string) e
 		return err
 	}
 	if !domain.IsAncestorPath(callerRow.Path, target.Path) {
-		return domain.Errorf(domain.CodeUnauthorized, "agent %q was not created under you", address)
+		return domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.kernel.not_created_under_you", map[string]any{"Address": address}))
 	}
 	k.abort(ctx, target.ID)
 	return nil

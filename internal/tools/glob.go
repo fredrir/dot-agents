@@ -16,14 +16,12 @@ const maxGlobFiles = 500
 type glob struct{ ws Workspace }
 
 type globArgs struct {
-	Pattern string `json:"pattern" jsonschema:"Glob pattern such as **/*.go or src/*.{ts,tsx}"`
-	Path    string `json:"path,omitempty" jsonschema:"Directory to search, default the working directory"`
+	Pattern string `json:"pattern"`
+	Path    string `json:"path,omitempty"`
 }
 
 func (glob) Spec() llm.ToolSpec {
-	return spec[globArgs]("glob", "Find files whose path relative to the search directory matches a glob pattern. "+
-		"Supports ** for any number of directories and {a,b} alternatives. "+
-		"Respects .gitignore. Returns sorted paths, up to 500.")
+	return spec[globArgs]("glob")
 }
 
 func (glob) Label(raw json.RawMessage) string {
@@ -36,7 +34,7 @@ func (t glob) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Failure("%v", err)
 	}
 	if args.Pattern == "" {
-		return Failure("pattern required")
+		return renderFailure("tool.arg.pattern_required", nil)
 	}
 	root, pattern, shown := t.ws.resolve(args.Path), args.Pattern, displayPath(args.Path)
 	if filepath.IsAbs(pattern) {
@@ -44,14 +42,14 @@ func (t glob) Run(ctx context.Context, raw json.RawMessage) Result {
 		shown = root
 	}
 	if !doublestar.ValidatePattern(pattern) {
-		return Failure("invalid glob: %s", args.Pattern)
+		return renderFailure("tool.arg.invalid_glob", map[string]any{"Glob": args.Pattern})
 	}
 	info, err := os.Stat(root)
 	if err != nil {
 		return pathFailure(err, "directory", shown)
 	}
 	if !info.IsDir() {
-		return Failure("not a directory: %s", shown)
+		return renderFailure("tool.workspace.not_directory", map[string]any{"Path": shown})
 	}
 	files, err := walkFiles(ctx, root)
 	if err != nil {
@@ -63,5 +61,5 @@ func (t glob) Run(ctx context.Context, raw json.RawMessage) Result {
 			matches = append(matches, rel)
 		}
 	}
-	return capped(matches, maxGlobFiles, "no matches", "file", "files")
+	return capped(matches, maxGlobFiles, text("tool.no_matches"), "file", "files")
 }

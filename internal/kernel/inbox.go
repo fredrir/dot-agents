@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
 )
@@ -177,7 +178,7 @@ func waitDuration(timeoutMS *int64) (time.Duration, error) {
 	}
 	duration := time.Duration(*timeoutMS) * time.Millisecond
 	if duration < waitMin || duration > waitMax {
-		return 0, domain.Errorf(domain.CodeWaitInvalidTimeout, "timeout_ms must be an integer from 10000 through 3600000")
+		return 0, domain.Errorf(domain.CodeWaitInvalidTimeout, "%s", instructions.Text("error.wait.timeout_range"))
 	}
 	return duration, nil
 }
@@ -228,7 +229,7 @@ func (k *Kernel) awaitInput(ctx context.Context, agentID string, baseline int64,
 		case <-ctx.Done():
 			return false, "cancelled", ctx.Err()
 		case <-k.lifetime.Done():
-			return false, "interrupted", domain.Errorf(domain.CodeUnavailable, "wait_agent ended because the kernel stopped")
+			return false, "interrupted", domain.Errorf(domain.CodeUnavailable, "%s", instructions.Text("error.wait.kernel_stopped"))
 		}
 	}
 }

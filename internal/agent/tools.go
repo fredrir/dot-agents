@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/llm"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/tools"
@@ -87,7 +88,7 @@ func (a *Agent) execute(ctx context.Context, call llm.Part) (llm.Message, error)
 	}
 	kernelTool, ok := a.toolbox.kernel[call.Name]
 	if !ok {
-		return llm.ToolResult(call, "unknown tool "+call.Name, "unknown tool", true), nil
+		return llm.ToolResult(call, instructions.Render("agent.unknown_tool", map[string]any{"Name": call.Name}), "unknown tool", true), nil
 	}
 	if result, gated := a.gate(ctx, call); gated {
 		return llm.ToolResult(call, result.Text, result.Summary, result.IsError), nil

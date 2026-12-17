@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxLineRunes = 2000
+	maxLineRunes         = 2000
 	defaultModelMaxBytes = 32 << 10
 	defaultModelMaxLines = 1000
 )
@@ -63,8 +63,13 @@ func truncateAt(text string, maxBytes, maxLines int) string {
 		return text
 	}
 	head = strings.TrimRight(head, "\n")
-	return fmt.Sprintf("%s\n\n[truncated: %d of %d lines, %d of %d bytes]",
-		head, lineCount(head), lineCount(text), len(head), len(text))
+	notice := render("tool.workspace.truncated", map[string]any{
+		"KeptLines":  lineCount(head),
+		"TotalLines": lineCount(text),
+		"KeptBytes":  len(head),
+		"TotalBytes": len(text),
+	})
+	return head + "\n\n" + notice
 }
 
 func truncateLine(line string) string { return truncateLineAt(line, maxLineRunes) }
@@ -81,20 +86,22 @@ func pathFailure(err error, noun, path string) Result {
 	var tooLarge *fileTooLargeError
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Failure("%s not found: %s", noun, path)
+		return renderFailure("tool.workspace.not_found", map[string]any{"Noun": noun, "Path": path})
 	case errors.Is(err, fs.ErrPermission):
-		return Failure("permission denied: %s", path)
+		return renderFailure("tool.workspace.permission_denied", map[string]any{"Path": path})
 	case errors.As(err, &nonRegular):
 		if nonRegular.kind == "directory" {
-			return Failure("is a directory: %s", path)
+			return renderFailure("tool.workspace.is_directory", map[string]any{"Path": path})
 		}
-		return Failure("not a regular file: %s (%s)", path, nonRegular.kind)
+		return renderFailure("tool.workspace.not_regular_file", map[string]any{"Path": path, "Kind": nonRegular.kind})
 	case errors.As(err, &tooLarge):
-		return Failure("file too large: %s (%d bytes; limit %d bytes)", path, tooLarge.size, tooLarge.max)
+		return renderFailure("tool.workspace.file_too_large", map[string]any{
+			"Path": path, "Size": tooLarge.size, "Limit": tooLarge.max,
+		})
 	case errors.Is(err, syscall.EISDIR):
-		return Failure("is a directory: %s", path)
+		return renderFailure("tool.workspace.is_directory", map[string]any{"Path": path})
 	case errors.Is(err, syscall.ENOTDIR):
-		return Failure("not a directory: %s", path)
+		return renderFailure("tool.workspace.not_directory", map[string]any{"Path": path})
 	default:
 		return Failure("%v", err)
 	}
@@ -173,7 +180,9 @@ func capped(items []string, limit int, empty, one, many string) Result {
 	}
 	text := strings.Join(items[:min(total, limit)], "\n")
 	if total > limit {
-		text += fmt.Sprintf("\n\n[truncated: %d of %d %s]", limit, total, many)
+		text += "\n\n" + render("tool.workspace.truncated_items", map[string]any{
+			"Limit": limit, "Total": total, "Noun": many,
+		})
 	}
 	return Result{Text: text, Summary: plural(total, one, many)}
 }

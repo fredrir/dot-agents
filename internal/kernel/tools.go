@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
@@ -59,7 +60,7 @@ func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error
 	}
 	run, ok := k.handlers()[call.Name]
 	if !ok {
-		return ToolResult{Text: fmt.Sprintf("unknown tool %q", call.Name), IsError: true}, nil
+		return ToolResult{Text: instructions.Render("tool.unknown_quoted", map[string]any{"Name": call.Name}), IsError: true}, nil
 	}
 	caller, err := k.agent(ctx, call.Caller.AgentID)
 	if err != nil {
@@ -102,8 +103,10 @@ func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
 	if class == agent.ToolClassReadOnly {
 		return ToolResult{}, false
 	}
-	text := "plan mode: no changes were made; present a plan and ask the user to switch modes (alt+m).\n\n" +
-		"attempted: " + call.Name + " (" + class.String() + ")"
+	text := instructions.Render("policy.plan_blocked", map[string]any{
+		"Action": call.Name,
+		"Class":  class.String(),
+	})
 	return ToolResult{Text: text}, true
 }
 
@@ -113,7 +116,8 @@ func decode[T any](raw json.RawMessage) (T, error) {
 		return args, nil
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return args, domain.Errorf(domain.CodeInvalidArgument, "invalid arguments: %v", err)
+		return args, domain.Errorf(domain.CodeInvalidArgument, "%s",
+			instructions.Render("error.kernel.invalid_arguments", map[string]any{"Err": err}))
 	}
 	return args, nil
 }

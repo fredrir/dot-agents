@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/bus"
 	"github.com/fredrir/dot-agents/internal/config"
 	"github.com/fredrir/dot-agents/internal/domain"
@@ -26,7 +27,6 @@ import (
 const (
 	busCapacity     = 512
 	shutdownTimeout = 10 * time.Second
-	rootDescription = "root agent"
 
 	RootTokenHeader = "X-Dot-Agents-Root-Token"
 	rootTokenBytes  = 32
@@ -66,19 +66,19 @@ type Launcher struct {
 }
 
 type Options struct {
-	Team string
-	Cwd    string
-	Socket string
-	Store  *store.Store
-	Layout paths.Layout
-	RootToken string
+	Team         string
+	Cwd          string
+	Socket       string
+	Store        *store.Store
+	Layout       paths.Layout
+	RootToken    string
 	SettingsJSON []byte
-	BridgeEntry string
-	Launcher    Launcher
-	NewRuntime  func(Launcher) runtime.Runtime
-	Logger      *slog.Logger
-	Now         func() time.Time
-	Mode string
+	BridgeEntry  string
+	Launcher     Launcher
+	NewRuntime   func(Launcher) runtime.Runtime
+	Logger       *slog.Logger
+	Now          func() time.Time
+	Mode         string
 }
 
 type Caller struct {
@@ -88,15 +88,15 @@ type Caller struct {
 }
 
 type Kernel struct {
-	team   string
-	cwd    string
-	socket string
-	store  *store.Store
-	layout paths.Layout
-	log    *slog.Logger
-	now    func() time.Time
-	bus    *bus.Bus[Event]
-	spill  *spill.Spiller
+	team        string
+	cwd         string
+	socket      string
+	store       *store.Store
+	layout      paths.Layout
+	log         *slog.Logger
+	now         func() time.Time
+	bus         *bus.Bus[Event]
+	spill       *spill.Spiller
 	noticeSpill *spill.Spiller
 	status      *statusWriter
 	rootKey     string
@@ -242,7 +242,7 @@ func (k *Kernel) ensureRoot(ctx context.Context, q *storedb.Queries, now int64) 
 	}
 	id := newID()
 	err = q.InsertAgent(ctx, storedb.InsertAgentParams{
-		ID: id, TeamID: k.team, Name: "", Path: "", Description: rootDescription, Depth: 0,
+		ID: id, TeamID: k.team, Name: "", Path: "", Description: instructions.Text("agent.root_description"), Depth: 0,
 		Mode: string(domain.ModeRoot), Status: string(domain.StatusIdle), Cwd: k.cwd, Now: now,
 	})
 	if err != nil {
@@ -382,13 +382,13 @@ func appendJournal(ctx context.Context, q *storedb.Queries, team, agentID, kind 
 func (k *Kernel) agent(ctx context.Context, id string) (storedb.Agent, error) {
 	row, err := k.store.Q().GetAgent(ctx, id)
 	if store.NotFound(err) {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "agent %s not found", id)
+		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_not_found", map[string]any{"ID": id}))
 	}
 	if err != nil {
 		return storedb.Agent{}, fmt.Errorf("get agent: %w", err)
 	}
 	if row.TeamID != k.team {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "agent %s not found", id)
+		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_not_found", map[string]any{"ID": id}))
 	}
 	return row, nil
 }
@@ -396,7 +396,7 @@ func (k *Kernel) agent(ctx context.Context, id string) (storedb.Agent, error) {
 func (k *Kernel) agentByAddress(ctx context.Context, address string) (storedb.Agent, error) {
 	row, err := k.store.Q().GetAgentByPath(ctx, storedb.GetAgentByPathParams{TeamID: k.team, Path: domain.PathOf(address)})
 	if store.NotFound(err) {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "agent %q not found in this subagent tree", address)
+		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_address_not_found", map[string]any{"Address": address}))
 	}
 	if err != nil {
 		return storedb.Agent{}, fmt.Errorf("get agent: %w", err)

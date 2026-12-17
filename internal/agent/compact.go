@@ -9,23 +9,24 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/llm"
 )
 
 const (
-	defaultContextWindow int64 = 128_000
-	minReserveTokens int64 = 16_000
-	reserveDivisor int64 = 10
-	defaultKeepTokens int64 = 20_000
-	minCompactMessages = 4
-	maxKeepTurns = 3
-	summaryMaxTokens int64 = 2_048
-	summaryMaxChars = 8 * 1024
-	minSummaryInputTokens int64 = 8_000
+	defaultContextWindow     int64 = 128_000
+	minReserveTokens         int64 = 16_000
+	reserveDivisor           int64 = 10
+	defaultKeepTokens        int64 = 20_000
+	minCompactMessages             = 4
+	maxKeepTurns                   = 3
+	summaryMaxTokens         int64 = 2_048
+	summaryMaxChars                = 8 * 1024
+	minSummaryInputTokens    int64 = 8_000
 	summaryInstructionTokens int64 = 1_000
-	perMessageTokens int64 = 4
-	perPartTokens    int64 = 2
-	imageTokens int64 = 1_600
+	perMessageTokens         int64 = 4
+	perPartTokens            int64 = 2
+	imageTokens              int64 = 1_600
 )
 
 var ErrNothingToCompact = errors.New("nothing to compact")
@@ -369,7 +370,7 @@ func (a *Agent) compactionMarker(ctx context.Context, tokensBefore int64, summar
 			a.log.Warn("record compaction", "err", err)
 		}
 	}
-	marker := fmt.Sprintf("Your context was compacted (%d tokens summarized). The full transcript is preserved.", tokensBefore)
+	marker := instructions.Render("compaction.fallback_marker", map[string]any{"Tokens": tokensBefore})
 	if a.root && strings.TrimSpace(identity) != "" {
 		return identity + "\n\n" + marker
 	}
@@ -562,7 +563,7 @@ func capSummary(summary string) string {
 	} else if space := strings.LastIndex(body, " "); space > cut/2 {
 		body = body[:space]
 	}
-	return strings.TrimSpace(body) + "\n\n[summary truncated to fit the context budget]"
+	return strings.TrimSpace(body) + "\n\n" + instructions.Text("compaction.summary_truncated_suffix")
 }
 
 func (a *Agent) effectiveWindow(model llm.Model) int64 {
@@ -733,25 +734,7 @@ func isContextLengthError(text string) bool {
 	return false
 }
 
-const (
-	summaryInstruction = `You are compacting this conversation so the same agent can continue in a smaller context window. The summary below replaces the earlier messages; the agent keeps the most recent messages exactly.
-
-Write a self-contained handoff using exactly these sections:
-
-## Goal
-## Constraints
-## Progress
-### Done
-### In progress
-### Blocked
-## Key Decisions
-## Next Steps
-## Critical Context
-## Files
-### Read
-### Modified
-
-Preserve exact paths, identifiers, commands, error messages, user preferences, pinned constraints and decisions. State what was verified and what remains uncertain. Do not call tools. Output only the summary.`
-
-	omittedPrefixNote = "Some older messages were omitted from this summary request because they exceeded its context budget; use any earlier summary above and state what is still known."
+var (
+	summaryInstruction = instructions.Text("compaction.summary_instruction")
+	omittedPrefixNote  = instructions.Text("compaction.omitted_prefix_note")
 )

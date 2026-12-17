@@ -3,6 +3,8 @@ package domain
 import (
 	"errors"
 	"fmt"
+
+	"github.com/fredrir/dot-agents/instructions"
 )
 
 type Code string
@@ -43,6 +45,10 @@ func (e *Error) Error() string { return e.Message }
 
 func Errorf(code Code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+func ErrorfKey(code Code, key string, data any) *Error {
+	return &Error{Code: code, Message: instructions.Render(key, data)}
 }
 
 func CodeOf(err error) Code {

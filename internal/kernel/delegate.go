@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
@@ -40,17 +41,19 @@ func (k *Kernel) delegate(mode domain.Mode) handler {
 			return ToolResult{}, err
 		}
 		if strings.TrimSpace(args.Prompt) == "" || strings.TrimSpace(args.Description) == "" {
-			return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "description and prompt are required")
+			return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Text("error.delegate.required"))
 		}
 		if mode == domain.ModeFork && call.ForkSessionFile == "" {
-			return ToolResult{}, domain.Errorf(domain.CodeUnavailable, "fork snapshot unavailable for this conversation")
+			return ToolResult{}, domain.Errorf(domain.CodeUnavailable, "%s", instructions.Text("error.delegate.fork_unavailable"))
 		}
 		k.mu.Lock()
 		settings := k.settings
 		k.mu.Unlock()
 		if int(caller.Depth) >= settings.MaxDepth {
-			return ToolResult{}, domain.Errorf(domain.CodeDepthLimit,
-				"delegation depth limit reached: current %d, maximum %d", caller.Depth, settings.MaxDepth)
+			return ToolResult{}, domain.Errorf(domain.CodeDepthLimit, "%s", instructions.Render("error.delegate.depth_limit", map[string]any{
+				"Current": caller.Depth,
+				"Max":     settings.MaxDepth,
+			}))
 		}
 		cwd, err := resolveCwd(caller.Cwd, args.Cwd)
 		if err != nil {
@@ -118,7 +121,7 @@ func resolveCwd(base, requested string) (string, error) {
 	if requested == "~" || strings.HasPrefix(requested, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", domain.Errorf(domain.CodeInvalidArgument, "cannot expand ~: %v", err)
+			return "", domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.delegate.cwd_tilde", map[string]any{"Err": err}))
 		}
 		requested = home + requested[1:]
 	}
@@ -126,11 +129,10 @@ func resolveCwd(base, requested string) (string, error) {
 		requested = filepath.Join(base, requested)
 	}
 	if info, err := os.Stat(requested); err != nil || !info.IsDir() {
-		return "", domain.Errorf(domain.CodeInvalidArgument, "cwd not found: %s", requested)
+		return "", domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.delegate.cwd_not_found", map[string]any{"Path": requested}))
 	}
 	if !withinDir(realPath(base), realPath(requested)) {
-		return "", domain.Errorf(domain.CodeInvalidArgument,
-			"cwd must stay inside your workspace: %s", strings.TrimSpace(original))
+		return "", domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.delegate.cwd_outside", map[string]any{"Path": strings.TrimSpace(original)}))
 	}
 	return filepath.Clean(requested), nil
 }
@@ -180,7 +182,7 @@ func (k *Kernel) sendMessage(ctx context.Context, caller storedb.Agent, call Too
 		return ToolResult{}, err
 	}
 	if target.ID == caller.ID {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "send_message needs another agent, not yourself")
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Text("error.delegate.send_self"))
 	}
 	seq, err := k.enqueueSeq(ctx, target.ID, caller.ID, kindMessage, protocol.AgentMessage(domain.Address(caller.Path), args.Message))
 	if err != nil {
@@ -230,7 +232,7 @@ func (k *Kernel) interruptAgent(ctx context.Context, caller storedb.Agent, call 
 		return ToolResult{}, err
 	}
 	if !domain.IsAncestorPath(caller.Path, target.Path) {
-		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "agent %q was not created under you", args.Agent)
+		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.kernel.not_created_under_you", map[string]any{"Address": args.Agent}))
 	}
 	k.abort(ctx, target.ID)
 	return ToolResult{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/store"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
@@ -114,13 +115,13 @@ func (k *Kernel) taskList(ctx context.Context, _ storedb.Agent, call ToolCall) (
 		limit = *args.Limit
 	}
 	if cursor < 0 {
-		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "cursor must be a non-negative safe integer")
+		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "%s", instructions.Text("error.task.cursor_negative"))
 	}
 	if limit < 1 || limit > listMaxLimit {
-		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "limit must be an integer from 1 through 100")
+		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "%s", instructions.Text("error.task.limit_range"))
 	}
 	if args.Owner != nil && args.Unowned != nil {
-		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "owner and unowned filters cannot be combined")
+		return ToolResult{}, domain.Errorf(domain.CodeTaskInvalidArgument, "%s", instructions.Text("error.task.filters_combined"))
 	}
 	ownerID := ""
 	if args.Owner != nil {
@@ -193,7 +194,7 @@ func (k *Kernel) taskUpdate(ctx context.Context, caller storedb.Agent, call Tool
 	if args.Owner != nil {
 		owner, err := k.agentByAddress(ctx, *args.Owner)
 		if err != nil {
-			return ToolResult{}, domain.Errorf(domain.CodeMemberNotFound, "agent %q is not a continuable descendant of this task board's root", *args.Owner)
+			return ToolResult{}, domain.Errorf(domain.CodeMemberNotFound, "%s", instructions.Render("error.task.owner_not_descendant", map[string]any{"Owner": *args.Owner}))
 		}
 		assignee := member(owner)
 		request.Owner = &assignee
@@ -222,7 +223,9 @@ func (k *Kernel) taskUpdate(ctx context.Context, caller storedb.Agent, call Tool
 			return fmt.Errorf("update task: %w", err)
 		}
 		if updated == 0 {
-			return domain.Errorf(domain.CodeTaskStaleRevision, "stale team task %q revision %d", next.ID, args.ExpectedRevision)
+			return domain.Errorf(domain.CodeTaskStaleRevision, "%s", instructions.Render("error.task.stale_revision", map[string]any{
+				"ID": next.ID, "Revision": args.ExpectedRevision,
+			}))
 		}
 		view = board.View(next)
 		return appendJournal(ctx, q, k.team, caller.ID, "task_updated", map[string]any{"action": args.Action, "task": view}, k.nowMS())

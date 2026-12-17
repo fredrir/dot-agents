@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/runtime"
 	"github.com/fredrir/dot-agents/internal/runtime/subprocess"
 )
@@ -238,7 +239,7 @@ func (p *process) onResponse(rec record) {
 			p.events <- runtime.Event{Kind: runtime.EventSession, SessionFile: state.SessionFile}
 		}
 	case rec.Command == "prompt" && !rec.Success:
-		p.events <- runtime.Event{Kind: runtime.EventPromptRejected, ErrorMessage: cmpOr(rec.Error, "prompt rejected")}
+		p.events <- runtime.Event{Kind: runtime.EventPromptRejected, ErrorMessage: cmpOr(rec.Error, instructions.Text("runtime.prompt_rejected"))}
 	}
 }
 

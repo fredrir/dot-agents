@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/fredrir/dot-agents/instructions"
 )
 
 type TaskStatus string
@@ -93,10 +95,10 @@ var driveLetter = regexp.MustCompile(`(?i)^[a-z]:`)
 func RequiredText(value, field string, maxChars int) (string, error) {
 	text := strings.TrimSpace(value)
 	if text == "" {
-		return "", Errorf(CodeTaskInvalidArgument, "%s must be non-empty", field)
+		return "", ErrorfKey(CodeTaskInvalidArgument, "error.task.required_text", map[string]any{"Field": field})
 	}
 	if len([]rune(text)) > maxChars {
-		return "", Errorf(CodeTaskInvalidArgument, "%s exceeds %d characters", field, maxChars)
+		return "", ErrorfKey(CodeTaskInvalidArgument, "error.task.max_chars", map[string]any{"Field": field, "Max": maxChars})
 	}
 	return text, nil
 }
@@ -112,7 +114,7 @@ func NormalizeWriteScope(value string) (string, error) {
 		}
 	}
 	if invalid {
-		return "", Errorf(CodeTaskInvalidWriteScope, "invalid workspace-relative write scope %q", value)
+		return "", ErrorfKey(CodeTaskInvalidWriteScope, "error.task.invalid_write_scope", map[string]any{"Value": value})
 	}
 	return normalized, nil
 }
@@ -153,7 +155,7 @@ func (b Board) Active() []Task {
 func (b Board) Get(id string) (Task, error) {
 	task, ok := b.find(id)
 	if !ok {
-		return Task{}, Errorf(CodeTaskNotFound, "team task %q not found", id)
+		return Task{}, ErrorfKey(CodeTaskNotFound, "error.task.not_found", map[string]any{"ID": id})
 	}
 	return task, nil
 }
@@ -179,7 +181,7 @@ func (b Board) View(task Task) TaskView {
 			continue
 		}
 		if overlapsAny(task.WriteScopes, other.WriteScopes) {
-			warning := fmt.Sprintf("write scopes overlap with %s", other.ID)
+			warning := instructions.Render("error.task.write_scope_warning", map[string]any{"ID": other.ID})
 			if !slices.Contains(warnings, warning) {
 				warnings = append(warnings, warning)
 			}
@@ -224,14 +226,14 @@ func (b Board) dependencies(values []string, self string) ([]string, error) {
 	result := make([]string, 0, len(values))
 	for _, id := range values {
 		if id == self {
-			return nil, Errorf(CodeTaskDependencyCycle, "a team task cannot block itself")
+			return nil, ErrorfKey(CodeTaskDependencyCycle, "error.task.self_block", nil)
 		}
 		if slices.Contains(result, id) {
-			return nil, Errorf(CodeTaskInvalidArgument, "duplicate blocker %q", id)
+			return nil, ErrorfKey(CodeTaskInvalidArgument, "error.task.duplicate_blocker", map[string]any{"ID": id})
 		}
 		blocker, ok := b.find(id)
 		if !ok || blocker.Status == TaskDeleted {
-			return nil, Errorf(CodeTaskNotFound, "blocker task %q not found", id)
+			return nil, ErrorfKey(CodeTaskNotFound, "error.task.blocker_not_found", map[string]any{"ID": id})
 		}
 		result = append(result, id)
 	}
@@ -249,7 +251,7 @@ func (b Board) assertGraph(candidate Task) error {
 	var visit func(id string) error
 	visit = func(id string) error {
 		if visiting[id] {
-			return Errorf(CodeTaskDependencyCycle, "task dependency cycle includes %q", id)
+			return ErrorfKey(CodeTaskDependencyCycle, "error.task.cycle", map[string]any{"ID": id})
 		}
 		task, ok := tasks[id]
 		if visited[id] || !ok || task.Status == TaskDeleted {
@@ -275,7 +277,7 @@ func (b Board) assertGraph(candidate Task) error {
 
 func (b Board) Create(number int64, request CreateTask, maxTasks int) (Task, error) {
 	if len(b.Active()) >= maxTasks {
-		return Task{}, Errorf(CodeTaskLimit, "Team task limit %d reached", maxTasks)
+		return Task{}, ErrorfKey(CodeTaskLimit, "error.task.limit", map[string]any{"Max": maxTasks})
 	}
 	subject, err := RequiredText(request.Subject, "subject", maxSubjectChars)
 	if err != nil {
@@ -309,14 +311,17 @@ func (b Board) Create(number int64, request CreateTask, maxTasks int) (Task, err
 func (b Board) Update(caller Member, isLead bool, request UpdateTask) (Task, error) {
 	current, ok := b.find(request.TaskID)
 	if !ok {
-		return Task{}, Errorf(CodeTaskNotFound, "team task %q not found", request.TaskID)
+		return Task{}, ErrorfKey(CodeTaskNotFound, "error.task.not_found", map[string]any{"ID": request.TaskID})
 	}
 	if current.Revision != request.ExpectedRevision {
-		return Task{}, Errorf(CodeTaskStaleRevision, "stale team task %q revision %d; current revision is %d",
-			current.ID, request.ExpectedRevision, current.Revision)
+		return Task{}, ErrorfKey(CodeTaskStaleRevision, "error.task.stale_revision_current", map[string]any{
+			"ID":       current.ID,
+			"Revision": request.ExpectedRevision,
+			"Current":  current.Revision,
+		})
 	}
 	if current.Status == TaskDeleted {
-		return Task{}, Errorf(CodeTaskDeleted, "team task %q is deleted", current.ID)
+		return Task{}, ErrorfKey(CodeTaskDeleted, "error.task.deleted", map[string]any{"ID": current.ID})
 	}
 	next, err := b.transition(current, caller, isLead, request)
 	if err != nil {
@@ -330,7 +335,7 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 	owner := current.Owner != nil && current.Owner.ID == caller.ID
 	authorizeOwner := func() error {
 		if !isLead && !owner {
-			return Errorf(CodeTaskUnauthorized, "task mutation requires its owner or Team Lead")
+			return ErrorfKey(CodeTaskUnauthorized, "error.task.unauthorized", nil)
 		}
 		return nil
 	}
@@ -338,10 +343,10 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 	switch request.Action {
 	case ActionClaim:
 		if current.Owner != nil && current.Owner.ID != caller.ID {
-			return Task{}, Errorf(CodeTaskAlreadyClaimed, "team task %q is owned by another member", current.ID)
+			return Task{}, ErrorfKey(CodeTaskAlreadyClaimed, "error.task.already_claimed", map[string]any{"ID": current.ID})
 		}
 		if current.Status != TaskPending || !b.Ready(current) {
-			return Task{}, Errorf(CodeTaskBlocked, "team task %q is not ready to claim", current.ID)
+			return Task{}, ErrorfKey(CodeTaskBlocked, "error.task.not_ready_claim", map[string]any{"ID": current.ID})
 		}
 		claimant := caller
 		next.Status, next.Owner = TaskInProgress, &claimant
@@ -350,7 +355,7 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 			return Task{}, err
 		}
 		if current.Status != TaskInProgress {
-			return Task{}, Errorf(CodeTaskInvalidTransition, "only an in-progress task can be released")
+			return Task{}, ErrorfKey(CodeTaskInvalidTransition, "error.task.release_in_progress", nil)
 		}
 		next.Status, next.Owner = TaskPending, nil
 	case ActionEdit:
@@ -363,7 +368,7 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 			return Task{}, err
 		}
 		if !request.HasBlockedBy {
-			return Task{}, Errorf(CodeTaskInvalidArgument, "set_dependencies requires blocked_by")
+			return Task{}, ErrorfKey(CodeTaskInvalidArgument, "error.task.set_dependencies_requires_blocked_by", nil)
 		}
 		blockedBy, err := b.dependencies(request.BlockedBy, current.ID)
 		if err != nil {
@@ -375,7 +380,7 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 			return Task{}, err
 		}
 		if current.Status != TaskInProgress {
-			return Task{}, Errorf(CodeTaskInvalidTransition, "only an in-progress task can complete")
+			return Task{}, ErrorfKey(CodeTaskInvalidTransition, "error.task.complete_in_progress", nil)
 		}
 		next.Status = TaskCompleted
 	case ActionReopen:
@@ -383,7 +388,7 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 			return Task{}, err
 		}
 		if current.Status != TaskCompleted {
-			return Task{}, Errorf(CodeTaskInvalidTransition, "only a completed task can reopen")
+			return Task{}, ErrorfKey(CodeTaskInvalidTransition, "error.task.reopen_completed", nil)
 		}
 		next.Status, next.Owner = TaskPending, nil
 	case ActionReassign:
@@ -394,19 +399,19 @@ func (b Board) transition(current Task, caller Member, isLead bool, request Upda
 		}
 		for _, task := range b.Tasks {
 			if task.Status != TaskDeleted && task.ID != current.ID && slices.Contains(task.BlockedBy, current.ID) {
-				return Task{}, Errorf(CodeTaskHasDependents, "team task %q still blocks %q", current.ID, task.ID)
+				return Task{}, ErrorfKey(CodeTaskHasDependents, "error.task.has_dependents", map[string]any{"ID": current.ID, "Other": task.ID})
 			}
 		}
 		next.Status = TaskDeleted
 	default:
-		return Task{}, Errorf(CodeTaskInvalidArgument, "unsupported task action %s", request.Action)
+		return Task{}, ErrorfKey(CodeTaskInvalidArgument, "error.task.unsupported_action", map[string]any{"Action": request.Action})
 	}
 	return next, nil
 }
 
 func (b Board) edit(current Task, request UpdateTask) (Task, error) {
 	if request.Subject == nil && request.Description == nil && !request.HasWriteScopes {
-		return Task{}, Errorf(CodeTaskInvalidArgument, "task edit requires subject, description, or write_scopes")
+		return Task{}, ErrorfKey(CodeTaskInvalidArgument, "error.task.edit_requires_field", nil)
 	}
 	next := current
 	if request.Subject != nil {
@@ -435,10 +440,10 @@ func (b Board) edit(current Task, request UpdateTask) (Task, error) {
 
 func (b Board) reassign(current Task, isLead bool, owner *Member) (Task, error) {
 	if !isLead {
-		return Task{}, Errorf(CodeLeadRequired, "only the Team Lead can reassign tasks")
+		return Task{}, ErrorfKey(CodeLeadRequired, "error.task.lead_required", nil)
 	}
 	if current.Status != TaskPending && current.Status != TaskInProgress {
-		return Task{}, Errorf(CodeTaskInvalidTransition, "only a pending or in-progress task can be reassigned")
+		return Task{}, ErrorfKey(CodeTaskInvalidTransition, "error.task.reassign_status", nil)
 	}
 	next := current
 	if owner == nil {
@@ -446,7 +451,7 @@ func (b Board) reassign(current Task, isLead bool, owner *Member) (Task, error) 
 		return next, nil
 	}
 	if !b.Ready(current) {
-		return Task{}, Errorf(CodeTaskBlocked, "team task %q is blocked", current.ID)
+		return Task{}, ErrorfKey(CodeTaskBlocked, "error.task.blocked", map[string]any{"ID": current.ID})
 	}
 	assignee := *owner
 	next.Status, next.Owner = TaskInProgress, &assignee

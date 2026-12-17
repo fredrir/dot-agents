@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/fredrir/dot-agents/instructions"
 )
 
 const (
@@ -22,8 +24,6 @@ const (
 	ToolUnpin          = "unpin"
 	ToolAnswerDialog   = "answer_dialog"
 )
-
-const ResponderOnly = responderOnly
 
 type Tool struct {
 	Name         string
@@ -115,16 +115,16 @@ func outputObject(required []string, properties map[string]any) json.RawMessage 
 	})
 }
 
-func delegation(name, description, promptDescription string, fork bool) Tool {
+func delegation(name string, fork bool) Tool {
 	return Tool{
 		Name:        name,
-		Label:       "Subagent",
-		Description: description + subagentLifecycleSuffix,
+		Label:       instructions.Text("tool." + name + ".label"),
+		Description: instructions.Text("tool." + name + ".description"),
 		Parameters: object(
-			str("cwd", subagentCwd),
-			str("description", subagentLabel).req(),
-			str("name", subagentName),
-			str("prompt", promptDescription).req(),
+			str("cwd", instructions.Text("tool.subagent.arg.cwd")),
+			str("description", instructions.Text("tool.subagent.arg.description")).req(),
+			str("name", instructions.Text("tool.subagent.arg.name")),
+			str("prompt", instructions.Text("tool."+name+".arg.prompt")).req(),
 		),
 		Output: outputObject([]string{"kind", "name"}, map[string]any{
 			"kind": map[string]any{"type": "string", "const": "activation"},
@@ -137,20 +137,23 @@ func delegation(name, description, promptDescription string, fork bool) Tool {
 func Tools() []Tool {
 	taskActions := []string{"claim", "release", "edit", "set_dependencies", "complete", "reopen", "reassign", "delete"}
 	return []Tool{
-		delegation(ToolSubagent, subagentFreshDescription, subagentFreshPrompt, false),
-		delegation(ToolSubagentFork, subagentForkDescription, subagentForkPrompt, true),
+		delegation(ToolSubagent, false),
+		delegation(ToolSubagentFork, true),
 		{
-			Name: ToolSendMessage, Label: "Send message", Description: sendMessageText,
-			Parameters: object(str("agent", sendMessageAgent).req(), str("message", sendMessageBody).req()),
-			Output:     outputObject([]string{"messageId"}, map[string]any{"messageId": map[string]any{"type": "string"}}),
+			Name: ToolSendMessage, Label: instructions.Text("tool.send_message.label"), Description: instructions.Text("tool.send_message.description"),
+			Parameters: object(
+				str("agent", instructions.Text("tool.send_message.arg.agent")).req(),
+				str("message", instructions.Text("tool.send_message.arg.message")).req(),
+			),
+			Output: outputObject([]string{"messageId"}, map[string]any{"messageId": map[string]any{"type": "string"}}),
 		},
 		{
-			Name: ToolWaitAgent, Label: "Wait agent", Description: waitAgentText,
-			Parameters: object(integer("timeout_ms", waitAgentTimeout)),
+			Name: ToolWaitAgent, Label: instructions.Text("tool.wait_agent.label"), Description: instructions.Text("tool.wait_agent.description"),
+			Parameters: object(integer("timeout_ms", instructions.Text("tool.wait_agent.arg.timeout_ms"))),
 			Output:     outputObject([]string{"timedOut"}, map[string]any{"timedOut": map[string]any{"type": "boolean"}}),
 		},
 		{
-			Name: ToolListAgents, Label: "List agents", Description: listAgentsText,
+			Name: ToolListAgents, Label: instructions.Text("tool.list_agents.label"), Description: instructions.Text("tool.list_agents.description"),
 			Parameters: object(),
 			Output: mustJSON(map[string]any{"type": "array", "items": map[string]any{
 				"type": "object", "additionalProperties": false, "required": []string{"name", "status"},
@@ -162,29 +165,29 @@ func Tools() []Tool {
 			}}),
 		},
 		{
-			Name: ToolInterruptAgent, Label: "Interrupt agent", Description: interruptAgentText,
-			Parameters: object(str("agent", interruptAgentAgent).req()),
+			Name: ToolInterruptAgent, Label: instructions.Text("tool.interrupt_agent.label"), Description: instructions.Text("tool.interrupt_agent.description"),
+			Parameters: object(str("agent", instructions.Text("tool.interrupt_agent.arg.agent")).req()),
 			Output:     outputObject([]string{"accepted"}, map[string]any{"accepted": map[string]any{"type": "boolean"}}),
 		},
 		{
-			Name: ToolTaskCreate, Label: "Create task", Description: taskCreateText,
+			Name: ToolTaskCreate, Label: instructions.Text("tool.team_task_create.label"), Description: instructions.Text("tool.team_task_create.description"),
 			Parameters: object(
-				str("subject", taskSubject).req(),
-				str("description", taskDescription).req(),
-				stringList("blocked_by", taskBlockedBy),
-				stringList("write_scopes", taskWriteScopes),
+				str("subject", instructions.Text("tool.team_task_create.arg.subject")).req(),
+				str("description", instructions.Text("tool.team_task_create.arg.description")).req(),
+				stringList("blocked_by", instructions.Text("tool.team_task_create.arg.blocked_by")),
+				stringList("write_scopes", instructions.Text("tool.team_task_create.arg.write_scopes")),
 			),
 			Output: mustJSON(taskViewSchema),
 		},
 		{
-			Name: ToolTaskList, Label: "List tasks", Description: taskListText,
+			Name: ToolTaskList, Label: instructions.Text("tool.team_task_list.label"), Description: instructions.Text("tool.team_task_list.description"),
 			Parameters: object(
-				enum("status", taskStatusFilter, "pending", "in_progress", "completed"),
-				str("owner", taskOwnerFilter),
-				boolean("unowned", taskUnownedFilter),
-				boolean("ready", taskReadyFilter),
-				integer("cursor", taskCursor),
-				integer("limit", taskLimit),
+				enum("status", instructions.Text("tool.team_task_list.arg.status"), "pending", "in_progress", "completed"),
+				str("owner", instructions.Text("tool.team_task_list.arg.owner")),
+				boolean("unowned", instructions.Text("tool.team_task_list.arg.unowned")),
+				boolean("ready", instructions.Text("tool.team_task_list.arg.ready")),
+				integer("cursor", instructions.Text("tool.team_task_list.arg.cursor")),
+				integer("limit", instructions.Text("tool.team_task_list.arg.limit")),
 			),
 			Output: outputObject([]string{"tasks"}, map[string]any{
 				"tasks":      map[string]any{"type": "array", "items": taskViewSchema},
@@ -192,42 +195,42 @@ func Tools() []Tool {
 			}),
 		},
 		{
-			Name: ToolTaskGet, Label: "Get task", Description: taskGetText,
-			Parameters: object(str("task_id", taskID).req()),
+			Name: ToolTaskGet, Label: instructions.Text("tool.team_task_get.label"), Description: instructions.Text("tool.team_task_get.description"),
+			Parameters: object(str("task_id", instructions.Text("tool.team_task_get.arg.task_id")).req()),
 			Output:     mustJSON(taskViewSchema),
 		},
 		{
-			Name: ToolTaskUpdate, Label: "Update task", Description: taskUpdateText,
+			Name: ToolTaskUpdate, Label: instructions.Text("tool.team_task_update.label"), Description: instructions.Text("tool.team_task_update.description"),
 			Parameters: object(
-				str("task_id", taskID).req(),
-				integer("expected_revision", taskExpected).req(),
-				enum("action", taskAction, taskActions...).req(),
-				str("subject", taskEditSubject),
-				str("description", taskEditDescription),
-				stringList("blocked_by", taskSetBlockedBy),
-				stringList("write_scopes", taskEditScopes),
-				str("owner", taskOwner),
+				str("task_id", instructions.Text("tool.team_task_update.arg.task_id")).req(),
+				integer("expected_revision", instructions.Text("tool.team_task_update.arg.expected_revision")).req(),
+				enum("action", instructions.Text("tool.team_task_update.arg.action"), taskActions...).req(),
+				str("subject", instructions.Text("tool.team_task_update.arg.subject")),
+				str("description", instructions.Text("tool.team_task_update.arg.description")),
+				stringList("blocked_by", instructions.Text("tool.team_task_update.arg.blocked_by")),
+				stringList("write_scopes", instructions.Text("tool.team_task_update.arg.write_scopes")),
+				str("owner", instructions.Text("tool.team_task_update.arg.owner")),
 			),
 			Output: mustJSON(taskViewSchema),
 		},
 		{
-			Name: ToolAnswerDialog, Label: "Answer dialog", Description: answerDialogText,
+			Name: ToolAnswerDialog, Label: instructions.Text("tool.answer_dialog.label"), Description: instructions.Text("tool.answer_dialog.description"),
 			Parameters: object(
-				integer("dialog_id", answerDialogID).req(),
-				str("value", answerDialogValue),
-				boolean("confirmed", answerDialogConfirmed),
-				boolean("cancel", answerDialogCancel),
+				integer("dialog_id", instructions.Text("tool.answer_dialog.arg.dialog_id")).req(),
+				str("value", instructions.Text("tool.answer_dialog.arg.value")),
+				boolean("confirmed", instructions.Text("tool.answer_dialog.arg.confirmed")),
+				boolean("cancel", instructions.Text("tool.answer_dialog.arg.cancel")),
 			),
 			Output: outputObject([]string{"answered"}, map[string]any{"answered": map[string]any{"type": "boolean"}}),
 		},
 		{
-			Name: ToolPin, Label: "Pin", Description: pinText,
-			Parameters: object(str("text", pinBody).req()),
+			Name: ToolPin, Label: instructions.Text("tool.pin.label"), Description: instructions.Text("tool.pin.description"),
+			Parameters: object(str("text", instructions.Text("tool.pin.arg.text")).req()),
 			Output:     outputObject([]string{"id"}, map[string]any{"id": map[string]any{"type": "integer"}}),
 		},
 		{
-			Name: ToolUnpin, Label: "Unpin", Description: unpinText,
-			Parameters: object(integer("id", unpinID).req()),
+			Name: ToolUnpin, Label: instructions.Text("tool.unpin.label"), Description: instructions.Text("tool.unpin.description"),
+			Parameters: object(integer("id", instructions.Text("tool.unpin.arg.id")).req()),
 			Output:     outputObject([]string{"removed"}, map[string]any{"removed": map[string]any{"type": "boolean"}}),
 		},
 	}
@@ -256,12 +259,16 @@ func ResponderTools() []Tool {
 func SystemPrompt() string { return SystemPromptFor(true) }
 
 func SystemPromptFor(canDelegate bool) string {
+	policy := instructions.Text("system.team_policy")
 	if !canDelegate {
-		return teamPolicy
+		return policy
 	}
 	quoted := make([]string, 0, 2)
 	for _, name := range delegationToolNames() {
 		quoted = append(quoted, "`"+name+"`")
 	}
-	return fmt.Sprintf(delegationGuidanceFormat, strings.Join(quoted, " or ")) + "\n\n" + teamPolicy
+	guidance := instructions.Render("system.delegation_guidance", map[string]any{
+		"Tools": strings.Join(quoted, " or "),
+	})
+	return guidance + "\n\n" + policy
 }

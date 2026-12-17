@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/fredrir/dot-agents/instructions"
 )
 
 const (
@@ -41,8 +43,13 @@ func (s *Spiller) Cap(label, text string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	notice := fmt.Sprintf("[truncated: %d of %d lines, %d of %d bytes; full output: %s]",
-		keptLines, totalLines, len(head), len(text), path)
+	notice := instructions.Render("tool.spill.truncated", map[string]any{
+		"KeptLines":  keptLines,
+		"TotalLines": totalLines,
+		"KeptBytes":  len(head),
+		"TotalBytes": len(text),
+		"Path":       path,
+	})
 	return Result{Text: head + "\n\n" + notice, Truncated: true, Path: path}, nil
 }
 

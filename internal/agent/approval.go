@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/llm"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/tools"
@@ -15,8 +16,8 @@ import (
 
 const (
 	defaultApprovalTimeout = 10 * time.Minute
-	maxConsecutiveDenials = 3
-	maxTurnDenials        = 20
+	maxConsecutiveDenials  = 3
+	maxTurnDenials         = 20
 )
 
 type Mode string
@@ -444,29 +445,30 @@ func planBlocked(call llm.Part, class ToolClass, label string) tools.Result {
 	if label != "" {
 		action += " " + label
 	}
-	text := "plan mode: no changes were made; present a plan and ask the user to switch modes (alt+m).\n\n" +
-		"attempted: " + action + " (" + class.String() + ")"
+	text := instructions.Render("policy.plan_blocked", map[string]any{
+		"Action": action,
+		"Class":  class.String(),
+	})
 	return tools.Result{Text: text, Summary: "plan mode"}
 }
 
 func deniedBlocked(call llm.Part) tools.Result {
 	return tools.Result{
-		Text:    "permission denied: " + call.Name + " was not run. The user declined this action; continue without it or ask the user.",
+		Text:    instructions.Render("policy.denied", map[string]any{"Tool": call.Name}),
 		Summary: "denied",
 	}
 }
 
 func cancelledBlocked(call llm.Part) tools.Result {
 	return tools.Result{
-		Text:    "permission denied: " + call.Name + " was not run because the request was cancelled.",
+		Text:    instructions.Render("policy.cancelled", map[string]any{"Tool": call.Name}),
 		Summary: "cancelled",
 	}
 }
 
 func timeoutBlocked(call llm.Part) tools.Result {
 	return tools.Result{
-		Text: "approval timed out; no changes were made: " + call.Name +
-			" was not run. Ask the user how to proceed.",
+		Text:    instructions.Render("policy.timed_out", map[string]any{"Tool": call.Name}),
 		Summary: "timed out",
 	}
 }
@@ -477,16 +479,14 @@ func childApprovalBlocked(call llm.Part, label string) tools.Result {
 		action += " " + label
 	}
 	return tools.Result{
-		Text: "approval required by the parent/user for " + action +
-			"; choose a safer alternative or report back.",
+		Text:    instructions.Render("policy.child_approval", map[string]any{"Action": action}),
 		Summary: "approval required",
 	}
 }
 
 func pausedBlocked(call llm.Part) tools.Result {
 	return tools.Result{
-		Text: "paused after repeated denials; ask the user for direction. " +
-			call.Name + " was not run.",
+		Text:    instructions.Render("policy.paused", map[string]any{"Tool": call.Name}),
 		Summary: "paused",
 	}
 }

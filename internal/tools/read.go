@@ -17,9 +17,9 @@ const (
 	defaultReadLimit = 2000
 	binarySniffBytes = 8000
 	maxReadLineBytes = 1 << 20
-	maxReadBytes   = 16 << 20
-	readBufferSize = 64 << 10
-	readCtxInterval = 256
+	maxReadBytes     = 16 << 20
+	readBufferSize   = 64 << 10
+	readCtxInterval  = 256
 )
 
 var errReadLimit = errors.New("read byte limit reached")
@@ -27,16 +27,13 @@ var errReadLimit = errors.New("read byte limit reached")
 type read struct{ ws Workspace }
 
 type readArgs struct {
-	Path   string `json:"path" jsonschema:"File path, absolute or relative to the working directory"`
-	Offset int    `json:"offset,omitempty" jsonschema:"1-based line number to start from"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum number of lines to return, default 2000"`
+	Path   string `json:"path"`
+	Offset int    `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
 func (read) Spec() llm.ToolSpec {
-	return spec[readArgs]("read", "Read a text file. Lines are numbered like cat -n. "+
-		"Returns up to 2000 lines starting at offset; use offset and limit to page through larger files. "+
-		"Lines longer than 2000 characters are truncated. Directories, binary files and other "+
-		"non-regular files such as devices and FIFOs are rejected.")
+	return spec[readArgs]("read")
 }
 
 func (read) Label(raw json.RawMessage) string {
@@ -49,13 +46,13 @@ func (t read) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Failure("%v", err)
 	}
 	if args.Path == "" {
-		return Failure("path required")
+		return renderFailure("tool.arg.path_required", nil)
 	}
 	if args.Offset < 0 || args.Limit < 0 {
-		return Failure("offset and limit must not be negative")
+		return renderFailure("tool.read.negative_offset", nil)
 	}
 	if err := ctx.Err(); err != nil {
-		return Failure("read cancelled: %v", err)
+		return renderFailure("tool.cancelled", map[string]any{"Tool": "read", "Err": err})
 	}
 	path := t.ws.resolve(args.Path)
 	if _, err := regularFile(path); err != nil {
@@ -68,7 +65,7 @@ func (t read) Run(ctx context.Context, raw json.RawMessage) Result {
 	defer func() { _ = file.Close() }()
 	reader := bufio.NewReaderSize(file, readBufferSize)
 	if head, _ := reader.Peek(binarySniffBytes); isBinary(head) {
-		return Failure("binary file: %s", args.Path)
+		return renderFailure("tool.read.binary_file", map[string]any{"Path": args.Path})
 	}
 	return t.numbered(ctx, reader, args.Path, max(args.Offset, 1), cmp.Or(args.Limit, defaultReadLimit))
 }
@@ -80,7 +77,7 @@ func (t read) numbered(ctx context.Context, reader *bufio.Reader, path string, o
 	capped := false
 	for shown < limit {
 		if err := ctx.Err(); err != nil {
-			return Failure("read cancelled: %v", err)
+			return renderFailure("tool.cancelled", map[string]any{"Tool": "read", "Err": err})
 		}
 		line, consumed, err := lines.next(maxReadLineBytes)
 		if errors.Is(err, io.EOF) {
@@ -106,7 +103,7 @@ func (t read) numbered(ctx context.Context, reader *bufio.Reader, path string, o
 		for {
 			if counted%readCtxInterval == 0 {
 				if err := ctx.Err(); err != nil {
-					return Failure("read cancelled: %v", err)
+					return renderFailure("tool.cancelled", map[string]any{"Tool": "read", "Err": err})
 				}
 			}
 			_, consumed, err := lines.next(0)
@@ -128,25 +125,28 @@ func (t read) numbered(ctx context.Context, reader *bufio.Reader, path string, o
 	}
 	switch {
 	case total == 0:
-		return Result{Text: "empty file", Summary: plural(0, "line", "lines")}
+		return Result{Text: text("tool.read.empty_file"), Summary: plural(0, "line", "lines")}
 	case shown == 0 && capped:
-		return Failure("offset %d not reached within the %d MiB read limit", offset, maxReadBytes>>20)
+		return renderFailure("tool.read.offset_not_reached", map[string]any{"Offset": offset, "MiB": maxReadBytes >> 20})
 	case shown == 0:
-		return Failure("offset %d past end of file (%s)", offset, plural(total, "line", "lines"))
+		return renderFailure("tool.read.offset_past_eof", map[string]any{"Offset": offset, "Lines": plural(total, "line", "lines")})
 	}
-	text := t.ws.capOutputAt("read", strings.TrimSuffix(out.String(), "\n"), defaultModelMaxBytes, defaultReadLimit)
+	body := t.ws.capOutputAt("read", strings.TrimSuffix(out.String(), "\n"), defaultModelMaxBytes, defaultReadLimit)
 	if capped {
-		text += fmt.Sprintf("\n\n[lines %d-%d; stopped at the %d MiB read limit; file continues]",
-			offset, offset+shown-1, maxReadBytes>>20)
+		body += "\n\n" + render("tool.read.limit_stopped", map[string]any{
+			"Start": offset, "End": offset + shown - 1, "MiB": maxReadBytes >> 20,
+		})
 	} else if shown < total {
-		text += fmt.Sprintf("\n\n[lines %d-%d of %d]", offset, offset+shown-1, total)
+		body += "\n\n" + render("tool.read.lines_range", map[string]any{
+			"Start": offset, "End": offset + shown - 1, "Total": total,
+		})
 	}
-	return Result{Text: text, Summary: plural(shown, "line", "lines")}
+	return Result{Text: body, Summary: plural(shown, "line", "lines")}
 }
 
 func readFailure(ctx context.Context, err error, path string) Result {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return Failure("read cancelled: %v", ctxErr)
+		return renderFailure("tool.cancelled", map[string]any{"Tool": "read", "Err": ctxErr})
 	}
 	return pathFailure(err, "file", path)
 }

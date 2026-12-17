@@ -46,13 +46,15 @@ func ChooseChildName(requested string, taken map[string]bool) (string, error) {
 		}
 	}
 	if !ValidChildName(requested) {
-		return "", Errorf(CodeInvalidAgentName,
-			"agent name %q is invalid; use 1-32 lower-case letters, digits, or hyphens starting with a letter, other than %q",
-			requested, RootName)
+		return "", ErrorfKey(CodeInvalidAgentName, "error.agent.name_invalid", map[string]any{
+			"Requested": requested,
+			"Root":      RootName,
+		})
 	}
 	if taken[requested] {
-		return "", Errorf(CodeDuplicateAgentName,
-			"agent name %q is already used by another subagent you created; choose another name", requested)
+		return "", ErrorfKey(CodeDuplicateAgentName, "error.agent.name_duplicate", map[string]any{
+			"Requested": requested,
+		})
 	}
 	return requested, nil
 }

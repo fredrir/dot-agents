@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/runtime"
@@ -20,7 +21,7 @@ const (
 	EnvAgent  = "DOT_AGENTS_AGENT_ID"
 	EnvEpoch  = "DOT_AGENTS_LEASE_EPOCH"
 
-	EnvRootToken = "DOT_AGENTS_ROOT_TOKEN"
+	EnvRootToken    = "DOT_AGENTS_ROOT_TOKEN"
 	EnvSettingsJSON = "DOT_AGENTS_SETTINGS_JSON"
 	EnvBridgeEntry  = "DOT_AGENTS_BRIDGE_ENTRY"
 	EnvLauncherJSON = "DOT_AGENTS_LAUNCHER"
@@ -30,9 +31,9 @@ const (
 )
 
 type child struct {
-	id    string
-	epoch int64
-	proc  runtime.Process
+	id      string
+	epoch   int64
+	proc    runtime.Process
 	taskSeq int64
 
 	mu           sync.Mutex
@@ -428,7 +429,11 @@ func truncateNotice(text string) string {
 	if end := strings.LastIndexByte(head, '\n'); end > 0 {
 		head = head[:end]
 	}
-	return fmt.Sprintf("%s\n\n[truncated: %d of %d bytes; the rest was dropped]", head, len(head), len(text))
+	return instructions.Render("kernel.truncated_notice", map[string]any{
+		"Head":  head,
+		"Kept":  len(head),
+		"Total": len(text),
+	})
 }
 
 func (k *Kernel) stopChild(ctx context.Context, c *child, resume bool) {
@@ -522,7 +527,7 @@ func exitDetail(event runtime.Event) string {
 		parts = append(parts, event.Stderr)
 	}
 	if len(parts) == 0 {
-		return "process exited"
+		return instructions.Text("kernel.process_exited")
 	}
 	return strings.Join(parts, "\n\n")
 }

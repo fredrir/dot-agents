@@ -15,12 +15,11 @@ const maxListEntries = 500
 type list struct{ ws Workspace }
 
 type listArgs struct {
-	Path string `json:"path,omitempty" jsonschema:"Directory to list, default the working directory"`
+	Path string `json:"path,omitempty"`
 }
 
 func (list) Spec() llm.ToolSpec {
-	return spec[listArgs]("ls", "List the entries of one directory, sorted by name, with directories marked by a trailing slash. "+
-		"Not recursive; use glob to find files in subdirectories.")
+	return spec[listArgs]("ls")
 }
 
 func (list) Label(raw json.RawMessage) string {
@@ -48,7 +47,7 @@ func (t list) Run(_ context.Context, raw json.RawMessage) Result {
 		}
 		names = append(names, name)
 	}
-	return capped(names, maxListEntries, "empty directory", "entry", "entries")
+	return capped(names, maxListEntries, text("tool.list.empty"), "entry", "entries")
 }
 
 func isDir(dir string, entry fs.DirEntry) bool {

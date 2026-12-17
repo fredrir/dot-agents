@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/runtime"
@@ -215,20 +216,20 @@ func validateAnswer(method string, options []string, args answerArgs) (runtime.A
 		}
 	}
 	if set != 1 {
-		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "set exactly one of value, confirmed, or cancel")
+		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Text("error.dialog.one_answer"))
 	}
 	switch {
 	case args.Cancel:
 		return runtime.Answer{Cancelled: true}, nil
 	case method == "confirm":
 		if args.Confirmed == nil {
-			return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "confirm dialogs take confirmed")
+			return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Text("error.dialog.confirm_requires"))
 		}
 		return runtime.Answer{Confirmed: args.Confirmed}, nil
 	case args.Value == nil:
-		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "%s dialogs take value", method)
+		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.method_requires_value", map[string]any{"Method": method}))
 	case method == "select" && !slices.Contains(options, *args.Value):
-		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "value must be one of: %s", strings.Join(options, ", "))
+		return runtime.Answer{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.value_options", map[string]any{"Options": strings.Join(options, ", ")}))
 	default:
 		return runtime.Answer{Value: args.Value}, nil
 	}
@@ -241,17 +242,17 @@ func (k *Kernel) answerDialog(ctx context.Context, caller storedb.Agent, call To
 	}
 	dialog, err := k.store.Q().GetDialog(ctx, args.DialogID)
 	if err != nil || dialog.TeamID != k.team {
-		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "dialog %d not found", args.DialogID)
+		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.dialog.not_found", map[string]any{"ID": args.DialogID}))
 	}
 	if dialog.Status != dialogPending {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "dialog %d is %s", dialog.ID, dialog.Status)
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.status", map[string]any{"ID": dialog.ID, "Status": dialog.Status}))
 	}
 	owner, err := k.agent(ctx, dialog.AgentID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if dialog.Stage != stageParent || parentID(owner) != caller.ID {
-		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not waiting for you", dialog.ID)
+		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.dialog.not_waiting_for_you", map[string]any{"ID": dialog.ID}))
 	}
 	return k.applyAnswer(ctx, dialog, args, domain.Address(caller.Path))
 }
@@ -259,26 +260,26 @@ func (k *Kernel) answerDialog(ctx context.Context, caller storedb.Agent, call To
 func (k *Kernel) callAsResponder(ctx context.Context, call ToolCall) (ToolResult, error) {
 	dialog, err := k.store.Q().GetDialog(ctx, call.Caller.DialogID)
 	if err != nil || dialog.TeamID != k.team {
-		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "dialog %d not found", call.Caller.DialogID)
+		return ToolResult{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.dialog.not_found", map[string]any{"ID": call.Caller.DialogID}))
 	}
 	if dialog.Stage != stageResponder || dialog.ResponderEpoch != call.Caller.Epoch {
-		return ToolResult{}, domain.Errorf(domain.CodeStaleLease, "dialog %d responder lease moved", dialog.ID)
+		return ToolResult{}, domain.Errorf(domain.CodeStaleLease, "%s", instructions.Render("error.dialog.lease_moved", map[string]any{"ID": dialog.ID}))
 	}
 	if call.Caller.AgentID == "" || call.Caller.AgentID != dialog.AgentID {
-		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not your dialog", dialog.ID)
+		return ToolResult{}, domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.dialog.not_your_dialog", map[string]any{"ID": dialog.ID}))
 	}
 	if call.Name != protocol.ToolAnswerDialog {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", protocol.ResponderOnly)
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Text("dialog.responder_only"))
 	}
 	args, err := decode[answerArgs](call.Arguments)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if args.DialogID != dialog.ID {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "you can only answer dialog %d", dialog.ID)
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.only_your_dialog", map[string]any{"ID": dialog.ID}))
 	}
 	if dialog.Status != dialogPending {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "dialog %d is %s", dialog.ID, dialog.Status)
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.status", map[string]any{"ID": dialog.ID, "Status": dialog.Status}))
 	}
 	return k.applyAnswer(ctx, dialog, args, stageResponder)
 }
@@ -307,7 +308,7 @@ func (k *Kernel) applyAnswer(ctx context.Context, dialog storedb.Dialog, args an
 		return ToolResult{}, err
 	}
 	if resolved == 0 {
-		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "dialog %d is no longer pending", dialog.ID)
+		return ToolResult{}, domain.Errorf(domain.CodeInvalidArgument, "%s", instructions.Render("error.dialog.not_pending", map[string]any{"ID": dialog.ID}))
 	}
 	k.sendAnswer(dialog, answer)
 	k.endDialog(ctx, dialog.ID)
@@ -384,13 +385,13 @@ func (k *Kernel) stopResponders(ctx context.Context) {
 func (k *Kernel) attachResponder(ctx context.Context, request AttachRequest) (AttachResult, error) {
 	dialog, err := k.store.Q().GetDialog(ctx, request.Caller.DialogID)
 	if err != nil || dialog.TeamID != k.team {
-		return AttachResult{}, domain.Errorf(domain.CodeNotFound, "dialog %d not found", request.Caller.DialogID)
+		return AttachResult{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.dialog.not_found", map[string]any{"ID": request.Caller.DialogID}))
 	}
 	if dialog.Stage != stageResponder || dialog.ResponderEpoch != request.Caller.Epoch {
-		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "dialog %d responder lease moved", dialog.ID)
+		return AttachResult{}, domain.Errorf(domain.CodeStaleLease, "%s", instructions.Render("error.dialog.lease_moved", map[string]any{"ID": dialog.ID}))
 	}
 	if id := request.Caller.AgentID; id != "" && id != dialog.AgentID {
-		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized, "dialog %d is not your dialog", dialog.ID)
+		return AttachResult{}, domain.Errorf(domain.CodeUnauthorized, "%s", instructions.Render("error.dialog.not_your_dialog", map[string]any{"ID": dialog.ID}))
 	}
 	row, err := k.agent(ctx, dialog.AgentID)
 	if err != nil {

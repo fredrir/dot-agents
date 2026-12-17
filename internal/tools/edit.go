@@ -17,16 +17,14 @@ const maxEditFileBytes = 16 << 20
 type edit struct{ ws Workspace }
 
 type editArgs struct {
-	Path       string `json:"path" jsonschema:"File path, absolute or relative to the working directory"`
-	OldString  string `json:"old_string" jsonschema:"Exact text to replace, including whitespace and indentation"`
-	NewString  string `json:"new_string" jsonschema:"Replacement text"`
-	ReplaceAll bool   `json:"replace_all,omitempty" jsonschema:"Replace every occurrence instead of requiring a unique match"`
+	Path       string `json:"path"`
+	OldString  string `json:"old_string"`
+	NewString  string `json:"new_string"`
+	ReplaceAll bool   `json:"replace_all,omitempty"`
 }
 
 func (edit) Spec() llm.ToolSpec {
-	return spec[editArgs]("edit", "Replace exact text in a file. old_string must match the file byte for byte "+
-		"and occur exactly once unless replace_all is set; include surrounding lines to make it unique. "+
-		"Returns a diff of the change.")
+	return spec[editArgs]("edit")
 }
 
 func (edit) Label(raw json.RawMessage) string {
@@ -40,14 +38,14 @@ func (t edit) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	switch {
 	case args.Path == "":
-		return Failure("path required")
+		return renderFailure("tool.arg.path_required", nil)
 	case args.OldString == "":
-		return Failure("old_string required")
+		return renderFailure("tool.edit.old_string_required", nil)
 	case args.OldString == args.NewString:
-		return Failure("old_string and new_string are identical")
+		return renderFailure("tool.edit.identical", nil)
 	}
 	if err := ctx.Err(); err != nil {
-		return Failure("edit cancelled: %v", err)
+		return renderFailure("tool.cancelled", map[string]any{"Tool": "edit", "Err": err})
 	}
 	path := t.ws.resolve(args.Path)
 	data, err := readRegularFile(path, maxEditFileBytes)
@@ -55,23 +53,23 @@ func (t edit) Run(ctx context.Context, raw json.RawMessage) Result {
 		return pathFailure(err, "file", args.Path)
 	}
 	if err := ctx.Err(); err != nil {
-		return Failure("edit cancelled: %v", err)
+		return renderFailure("tool.cancelled", map[string]any{"Tool": "edit", "Err": err})
 	}
 	before := string(data)
 	count := strings.Count(before, args.OldString)
 	switch {
 	case count == 0:
-		return Failure("old_string not found in %s", args.Path)
+		return renderFailure("tool.edit.not_found", map[string]any{"Path": args.Path})
 	case count > 1 && !args.ReplaceAll:
-		return Failure("old_string matches %d times in %s", count, args.Path)
+		return renderFailure("tool.edit.multiple_matches", map[string]any{"Count": count, "Path": args.Path})
 	}
 	after := strings.Replace(before, args.OldString, args.NewString, count)
 	if err := atomicfile.WriteFile(path, []byte(after)); err != nil {
 		return pathFailure(err, "file", args.Path)
 	}
-	header := "edited " + args.Path
+	header := render("tool.edit.edited", map[string]any{"Path": args.Path})
 	if count > 1 {
-		header += fmt.Sprintf(" (%d replacements)", count)
+		header = render("tool.edit.edited_with_replacements", map[string]any{"Path": args.Path, "Count": count})
 	}
 	body, summary := diff(args.Path, before, after)
 	return Result{Text: header + "\n\n" + body, Summary: summary}
