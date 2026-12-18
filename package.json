@@ -16,8 +16,9 @@
     "@connectrpc/connect": "^2.3.0",
     "@connectrpc/connect-node": "^2.3.0",
     "es-toolkit": "^1.53.2",
-    "regenerate-unicode-properties": "^10.3.0",
-    "strip-ansi": "^8.0.0"
+    "regexp-util": "^2.1.0",
+    "strip-ansi": "^8.0.0",
+    "unicode-regex": "^4.3.0"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.75.0",
@@ -28,7 +29,6 @@
     "@earendil-works/pi-tui": "^1.5.0",
     "@types/bun": "^1.4.4",
     "@types/node": "26.6.6",
-    "@types/regenerate": "^1.4.3",
     "oxlint": "^1.91.0",
     "oxlint-tsgolint": "^7.0.2005",
     "prettier": "^3.9.10",

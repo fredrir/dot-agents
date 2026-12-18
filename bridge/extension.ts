@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { errorText } from "./client.ts";
 import { startDelivery } from "./delivery.ts";
 import { registerHooks } from "./hooks.ts";
-import { sanitizeText } from "./sanitize.ts";
+import { sanitize } from "./security.ts";
 import { closeSession, openSession, type Session } from "./session.ts";
 import { registerTools } from "./tools.ts";
 import {
@@ -44,11 +44,14 @@ export function activate(pi: ExtensionAPI, entry: string): void {
       registerTools(pi, current, session.tools, registered);
       if (!session.responder) startDelivery(pi, session, showStatus);
       for (const warning of session.warnings)
-        session.ui?.notify(sanitizeText(warning), "warning");
+        session.ui?.notify(sanitize.text(warning), "warning");
     } catch (error) {
       session = undefined;
       if (ctx.hasUI)
-        ctx.ui.notify(`dot-agents: ${sanitizeText(errorText(error))}`, "error");
+        ctx.ui.notify(
+          `dot-agents: ${sanitize.text(errorText(error))}`,
+          "error",
+        );
     }
   });
 

@@ -4,7 +4,7 @@ import { backoffDelay, MAX_UNAVAILABLE } from "./backoff.ts";
 import { isFenced, isUnavailable } from "./client.ts";
 import type { AgentView } from "./gen/dotagents/v1/kernel_pb.ts";
 import { markLost, type Session } from "./session.ts";
-import { sanitizeParts, sanitizeText } from "./sanitize.ts";
+import { sanitize } from "./security.ts";
 
 export const MESSAGE_TYPE = "dot-agents";
 
@@ -43,14 +43,14 @@ export function startDelivery(
           pi.sendMessage<Delivered>(
             {
               customType: MESSAGE_TYPE,
-              content: sanitizeParts(message.parts).map((text) => ({
+              content: sanitize.parts(message.parts).map((text) => ({
                 type: "text" as const,
                 text,
               })),
               display: true,
               details: {
-                kind: sanitizeText(message.kind),
-                sender: sanitizeText(message.sender),
+                kind: sanitize.text(message.kind),
+                sender: sanitize.text(message.sender),
               },
             },
             { deliverAs: "steer", triggerTurn: true },
