@@ -73,7 +73,6 @@ func (m *Model) onEvent(event agent.Event) tea.Cmd {
 		m.running = false
 		m.recordTimeline("session", domainRoot, "", "lost")
 	case agent.EventApprovalRequested, agent.EventApprovalResolved:
-	case agent.EventCompacted, agent.EventCompactionUndone:
 	}
 	if featureEventHook != nil {
 		if cmd := featureEventHook(m, event); cmd != nil {

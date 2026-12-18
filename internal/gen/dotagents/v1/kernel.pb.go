@@ -1623,118 +1623,6 @@ func (*RecordUsageResponse) Descriptor() ([]byte, []int) {
 	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{24}
 }
 
-type RecordCompactionRequest struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Caller           *Caller                `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
-	TokensBefore     int64                  `protobuf:"varint,2,opt,name=tokens_before,json=tokensBefore,proto3" json:"tokens_before,omitempty"`
-	Summary          string                 `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
-	FirstKeptEntryId string                 `protobuf:"bytes,4,opt,name=first_kept_entry_id,json=firstKeptEntryId,proto3" json:"first_kept_entry_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *RecordCompactionRequest) Reset() {
-	*x = RecordCompactionRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[25]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RecordCompactionRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RecordCompactionRequest) ProtoMessage() {}
-
-func (x *RecordCompactionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[25]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RecordCompactionRequest.ProtoReflect.Descriptor instead.
-func (*RecordCompactionRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{25}
-}
-
-func (x *RecordCompactionRequest) GetCaller() *Caller {
-	if x != nil {
-		return x.Caller
-	}
-	return nil
-}
-
-func (x *RecordCompactionRequest) GetTokensBefore() int64 {
-	if x != nil {
-		return x.TokensBefore
-	}
-	return 0
-}
-
-func (x *RecordCompactionRequest) GetSummary() string {
-	if x != nil {
-		return x.Summary
-	}
-	return ""
-}
-
-func (x *RecordCompactionRequest) GetFirstKeptEntryId() string {
-	if x != nil {
-		return x.FirstKeptEntryId
-	}
-	return ""
-}
-
-type RecordCompactionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Marker        string                 `protobuf:"bytes,1,opt,name=marker,proto3" json:"marker,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RecordCompactionResponse) Reset() {
-	*x = RecordCompactionResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[26]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RecordCompactionResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RecordCompactionResponse) ProtoMessage() {}
-
-func (x *RecordCompactionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[26]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RecordCompactionResponse.ProtoReflect.Descriptor instead.
-func (*RecordCompactionResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{26}
-}
-
-func (x *RecordCompactionResponse) GetMarker() string {
-	if x != nil {
-		return x.Marker
-	}
-	return ""
-}
-
 type SnapshotRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Caller        *Caller                `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
@@ -1744,7 +1632,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[27]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1644,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[27]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1657,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{27}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SnapshotRequest) GetCaller() *Caller {
@@ -1788,7 +1676,7 @@ type SnapshotResponse struct {
 
 func (x *SnapshotResponse) Reset() {
 	*x = SnapshotResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[28]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1800,7 +1688,7 @@ func (x *SnapshotResponse) String() string {
 func (*SnapshotResponse) ProtoMessage() {}
 
 func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[28]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1813,7 +1701,7 @@ func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{28}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SnapshotResponse) GetAgents() []*AgentView {
@@ -1834,7 +1722,7 @@ type SendUserMessageRequest struct {
 
 func (x *SendUserMessageRequest) Reset() {
 	*x = SendUserMessageRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[29]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1846,7 +1734,7 @@ func (x *SendUserMessageRequest) String() string {
 func (*SendUserMessageRequest) ProtoMessage() {}
 
 func (x *SendUserMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[29]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1859,7 +1747,7 @@ func (x *SendUserMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendUserMessageRequest.ProtoReflect.Descriptor instead.
 func (*SendUserMessageRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{29}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SendUserMessageRequest) GetCaller() *Caller {
@@ -1891,7 +1779,7 @@ type SendUserMessageResponse struct {
 
 func (x *SendUserMessageResponse) Reset() {
 	*x = SendUserMessageResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[30]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1903,7 +1791,7 @@ func (x *SendUserMessageResponse) String() string {
 func (*SendUserMessageResponse) ProtoMessage() {}
 
 func (x *SendUserMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[30]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1916,7 +1804,7 @@ func (x *SendUserMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendUserMessageResponse.ProtoReflect.Descriptor instead.
 func (*SendUserMessageResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{30}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{28}
 }
 
 type InterruptRequest struct {
@@ -1929,7 +1817,7 @@ type InterruptRequest struct {
 
 func (x *InterruptRequest) Reset() {
 	*x = InterruptRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[31]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1941,7 +1829,7 @@ func (x *InterruptRequest) String() string {
 func (*InterruptRequest) ProtoMessage() {}
 
 func (x *InterruptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[31]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1954,7 +1842,7 @@ func (x *InterruptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptRequest.ProtoReflect.Descriptor instead.
 func (*InterruptRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{31}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *InterruptRequest) GetCaller() *Caller {
@@ -1979,7 +1867,7 @@ type InterruptResponse struct {
 
 func (x *InterruptResponse) Reset() {
 	*x = InterruptResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[32]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1991,7 +1879,7 @@ func (x *InterruptResponse) String() string {
 func (*InterruptResponse) ProtoMessage() {}
 
 func (x *InterruptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[32]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2004,7 +1892,7 @@ func (x *InterruptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptResponse.ProtoReflect.Descriptor instead.
 func (*InterruptResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{32}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{30}
 }
 
 type ShutdownRequest struct {
@@ -2016,7 +1904,7 @@ type ShutdownRequest struct {
 
 func (x *ShutdownRequest) Reset() {
 	*x = ShutdownRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[33]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2028,7 +1916,7 @@ func (x *ShutdownRequest) String() string {
 func (*ShutdownRequest) ProtoMessage() {}
 
 func (x *ShutdownRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[33]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2041,7 +1929,7 @@ func (x *ShutdownRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownRequest.ProtoReflect.Descriptor instead.
 func (*ShutdownRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{33}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ShutdownRequest) GetCaller() *Caller {
@@ -2059,7 +1947,7 @@ type ShutdownResponse struct {
 
 func (x *ShutdownResponse) Reset() {
 	*x = ShutdownResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[34]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2071,7 +1959,7 @@ func (x *ShutdownResponse) String() string {
 func (*ShutdownResponse) ProtoMessage() {}
 
 func (x *ShutdownResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[34]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2084,7 +1972,7 @@ func (x *ShutdownResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownResponse.ProtoReflect.Descriptor instead.
 func (*ShutdownResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{34}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{32}
 }
 
 type ReportActivityRequest struct {
@@ -2097,7 +1985,7 @@ type ReportActivityRequest struct {
 
 func (x *ReportActivityRequest) Reset() {
 	*x = ReportActivityRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[35]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2109,7 +1997,7 @@ func (x *ReportActivityRequest) String() string {
 func (*ReportActivityRequest) ProtoMessage() {}
 
 func (x *ReportActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[35]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2122,7 +2010,7 @@ func (x *ReportActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportActivityRequest.ProtoReflect.Descriptor instead.
 func (*ReportActivityRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{35}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ReportActivityRequest) GetCaller() *Caller {
@@ -2147,7 +2035,7 @@ type ReportActivityResponse struct {
 
 func (x *ReportActivityResponse) Reset() {
 	*x = ReportActivityResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[36]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2159,7 +2047,7 @@ func (x *ReportActivityResponse) String() string {
 func (*ReportActivityResponse) ProtoMessage() {}
 
 func (x *ReportActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[36]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2172,7 +2060,7 @@ func (x *ReportActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportActivityResponse.ProtoReflect.Descriptor instead.
 func (*ReportActivityResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{36}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{34}
 }
 
 type TranscriptEntry struct {
@@ -2185,7 +2073,7 @@ type TranscriptEntry struct {
 
 func (x *TranscriptEntry) Reset() {
 	*x = TranscriptEntry{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[37]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2197,7 +2085,7 @@ func (x *TranscriptEntry) String() string {
 func (*TranscriptEntry) ProtoMessage() {}
 
 func (x *TranscriptEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[37]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2210,7 +2098,7 @@ func (x *TranscriptEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptEntry.ProtoReflect.Descriptor instead.
 func (*TranscriptEntry) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{37}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TranscriptEntry) GetSeq() int64 {
@@ -2238,7 +2126,7 @@ type AppendTranscriptRequest struct {
 
 func (x *AppendTranscriptRequest) Reset() {
 	*x = AppendTranscriptRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[38]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2250,7 +2138,7 @@ func (x *AppendTranscriptRequest) String() string {
 func (*AppendTranscriptRequest) ProtoMessage() {}
 
 func (x *AppendTranscriptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[38]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2263,7 +2151,7 @@ func (x *AppendTranscriptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendTranscriptRequest.ProtoReflect.Descriptor instead.
 func (*AppendTranscriptRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{38}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *AppendTranscriptRequest) GetCaller() *Caller {
@@ -2296,7 +2184,7 @@ type AppendTranscriptResponse struct {
 
 func (x *AppendTranscriptResponse) Reset() {
 	*x = AppendTranscriptResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[39]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2308,7 +2196,7 @@ func (x *AppendTranscriptResponse) String() string {
 func (*AppendTranscriptResponse) ProtoMessage() {}
 
 func (x *AppendTranscriptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[39]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2321,7 +2209,7 @@ func (x *AppendTranscriptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendTranscriptResponse.ProtoReflect.Descriptor instead.
 func (*AppendTranscriptResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{39}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *AppendTranscriptResponse) GetLastSeq() int64 {
@@ -2342,7 +2230,7 @@ type ReadTranscriptRequest struct {
 
 func (x *ReadTranscriptRequest) Reset() {
 	*x = ReadTranscriptRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[40]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2354,7 +2242,7 @@ func (x *ReadTranscriptRequest) String() string {
 func (*ReadTranscriptRequest) ProtoMessage() {}
 
 func (x *ReadTranscriptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[40]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2367,7 +2255,7 @@ func (x *ReadTranscriptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadTranscriptRequest.ProtoReflect.Descriptor instead.
 func (*ReadTranscriptRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{40}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ReadTranscriptRequest) GetCaller() *Caller {
@@ -2400,7 +2288,7 @@ type ReadTranscriptResponse struct {
 
 func (x *ReadTranscriptResponse) Reset() {
 	*x = ReadTranscriptResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[41]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2412,7 +2300,7 @@ func (x *ReadTranscriptResponse) String() string {
 func (*ReadTranscriptResponse) ProtoMessage() {}
 
 func (x *ReadTranscriptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[41]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2425,7 +2313,7 @@ func (x *ReadTranscriptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadTranscriptResponse.ProtoReflect.Descriptor instead.
 func (*ReadTranscriptResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{41}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ReadTranscriptResponse) GetEntries() []*TranscriptEntry {
@@ -2560,14 +2448,7 @@ const file_dotagents_v1_kernel_proto_rawDesc = "" +
 	"\x06caller\x18\x01 \x01(\v2\x14.dotagents.v1.CallerR\x06caller\x12)\n" +
 	"\x05usage\x18\x02 \x01(\v2\x13.dotagents.v1.UsageR\x05usage\x12%\n" +
 	"\x0econtext_tokens\x18\x03 \x01(\x03R\rcontextTokens\"\x15\n" +
-	"\x13RecordUsageResponse\"\xb5\x01\n" +
-	"\x17RecordCompactionRequest\x12,\n" +
-	"\x06caller\x18\x01 \x01(\v2\x14.dotagents.v1.CallerR\x06caller\x12#\n" +
-	"\rtokens_before\x18\x02 \x01(\x03R\ftokensBefore\x12\x18\n" +
-	"\asummary\x18\x03 \x01(\tR\asummary\x12-\n" +
-	"\x13first_kept_entry_id\x18\x04 \x01(\tR\x10firstKeptEntryId\"2\n" +
-	"\x18RecordCompactionResponse\x12\x16\n" +
-	"\x06marker\x18\x01 \x01(\tR\x06marker\"?\n" +
+	"\x13RecordUsageResponse\"?\n" +
 	"\x0fSnapshotRequest\x12,\n" +
 	"\x06caller\x18\x01 \x01(\v2\x14.dotagents.v1.CallerR\x06caller\"C\n" +
 	"\x10SnapshotResponse\x12/\n" +
@@ -2602,7 +2483,7 @@ const file_dotagents_v1_kernel_proto_rawDesc = "" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x1b\n" +
 	"\tafter_seq\x18\x03 \x01(\x03R\bafterSeq\"Q\n" +
 	"\x16ReadTranscriptResponse\x127\n" +
-	"\aentries\x18\x01 \x03(\v2\x1d.dotagents.v1.TranscriptEntryR\aentries2\xfa\t\n" +
+	"\aentries\x18\x01 \x03(\v2\x1d.dotagents.v1.TranscriptEntryR\aentries2\x97\t\n" +
 	"\rKernelService\x12C\n" +
 	"\x06Attach\x12\x1b.dotagents.v1.AttachRequest\x1a\x1c.dotagents.v1.AttachResponse\x12N\n" +
 	"\tSubscribe\x12\x1e.dotagents.v1.SubscribeRequest\x1a\x1f.dotagents.v1.SubscribeResponse0\x01\x12L\n" +
@@ -2610,8 +2491,7 @@ const file_dotagents_v1_kernel_proto_rawDesc = "" +
 	"\bAckInbox\x12\x1d.dotagents.v1.AckInboxRequest\x1a\x1e.dotagents.v1.AckInboxResponse\x12I\n" +
 	"\bCallTool\x12\x1d.dotagents.v1.CallToolRequest\x1a\x1e.dotagents.v1.CallToolResponse\x12X\n" +
 	"\rRecordRequest\x12\".dotagents.v1.RecordRequestRequest\x1a#.dotagents.v1.RecordRequestResponse\x12R\n" +
-	"\vRecordUsage\x12 .dotagents.v1.RecordUsageRequest\x1a!.dotagents.v1.RecordUsageResponse\x12a\n" +
-	"\x10RecordCompaction\x12%.dotagents.v1.RecordCompactionRequest\x1a&.dotagents.v1.RecordCompactionResponse\x12[\n" +
+	"\vRecordUsage\x12 .dotagents.v1.RecordUsageRequest\x1a!.dotagents.v1.RecordUsageResponse\x12[\n" +
 	"\x0eReportActivity\x12#.dotagents.v1.ReportActivityRequest\x1a$.dotagents.v1.ReportActivityResponse\x12I\n" +
 	"\bSnapshot\x12\x1d.dotagents.v1.SnapshotRequest\x1a\x1e.dotagents.v1.SnapshotResponse\x12^\n" +
 	"\x0fSendUserMessage\x12$.dotagents.v1.SendUserMessageRequest\x1a%.dotagents.v1.SendUserMessageResponse\x12L\n" +
@@ -2632,7 +2512,7 @@ func file_dotagents_v1_kernel_proto_rawDescGZIP() []byte {
 	return file_dotagents_v1_kernel_proto_rawDescData
 }
 
-var file_dotagents_v1_kernel_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_dotagents_v1_kernel_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_dotagents_v1_kernel_proto_goTypes = []any{
 	(*Caller)(nil),                   // 0: dotagents.v1.Caller
 	(*Launcher)(nil),                 // 1: dotagents.v1.Launcher
@@ -2659,23 +2539,21 @@ var file_dotagents_v1_kernel_proto_goTypes = []any{
 	(*RecordRequestResponse)(nil),    // 22: dotagents.v1.RecordRequestResponse
 	(*RecordUsageRequest)(nil),       // 23: dotagents.v1.RecordUsageRequest
 	(*RecordUsageResponse)(nil),      // 24: dotagents.v1.RecordUsageResponse
-	(*RecordCompactionRequest)(nil),  // 25: dotagents.v1.RecordCompactionRequest
-	(*RecordCompactionResponse)(nil), // 26: dotagents.v1.RecordCompactionResponse
-	(*SnapshotRequest)(nil),          // 27: dotagents.v1.SnapshotRequest
-	(*SnapshotResponse)(nil),         // 28: dotagents.v1.SnapshotResponse
-	(*SendUserMessageRequest)(nil),   // 29: dotagents.v1.SendUserMessageRequest
-	(*SendUserMessageResponse)(nil),  // 30: dotagents.v1.SendUserMessageResponse
-	(*InterruptRequest)(nil),         // 31: dotagents.v1.InterruptRequest
-	(*InterruptResponse)(nil),        // 32: dotagents.v1.InterruptResponse
-	(*ShutdownRequest)(nil),          // 33: dotagents.v1.ShutdownRequest
-	(*ShutdownResponse)(nil),         // 34: dotagents.v1.ShutdownResponse
-	(*ReportActivityRequest)(nil),    // 35: dotagents.v1.ReportActivityRequest
-	(*ReportActivityResponse)(nil),   // 36: dotagents.v1.ReportActivityResponse
-	(*TranscriptEntry)(nil),          // 37: dotagents.v1.TranscriptEntry
-	(*AppendTranscriptRequest)(nil),  // 38: dotagents.v1.AppendTranscriptRequest
-	(*AppendTranscriptResponse)(nil), // 39: dotagents.v1.AppendTranscriptResponse
-	(*ReadTranscriptRequest)(nil),    // 40: dotagents.v1.ReadTranscriptRequest
-	(*ReadTranscriptResponse)(nil),   // 41: dotagents.v1.ReadTranscriptResponse
+	(*SnapshotRequest)(nil),          // 25: dotagents.v1.SnapshotRequest
+	(*SnapshotResponse)(nil),         // 26: dotagents.v1.SnapshotResponse
+	(*SendUserMessageRequest)(nil),   // 27: dotagents.v1.SendUserMessageRequest
+	(*SendUserMessageResponse)(nil),  // 28: dotagents.v1.SendUserMessageResponse
+	(*InterruptRequest)(nil),         // 29: dotagents.v1.InterruptRequest
+	(*InterruptResponse)(nil),        // 30: dotagents.v1.InterruptResponse
+	(*ShutdownRequest)(nil),          // 31: dotagents.v1.ShutdownRequest
+	(*ShutdownResponse)(nil),         // 32: dotagents.v1.ShutdownResponse
+	(*ReportActivityRequest)(nil),    // 33: dotagents.v1.ReportActivityRequest
+	(*ReportActivityResponse)(nil),   // 34: dotagents.v1.ReportActivityResponse
+	(*TranscriptEntry)(nil),          // 35: dotagents.v1.TranscriptEntry
+	(*AppendTranscriptRequest)(nil),  // 36: dotagents.v1.AppendTranscriptRequest
+	(*AppendTranscriptResponse)(nil), // 37: dotagents.v1.AppendTranscriptResponse
+	(*ReadTranscriptRequest)(nil),    // 38: dotagents.v1.ReadTranscriptRequest
+	(*ReadTranscriptResponse)(nil),   // 39: dotagents.v1.ReadTranscriptResponse
 }
 var file_dotagents_v1_kernel_proto_depIdxs = []int32{
 	1,  // 0: dotagents.v1.RootAttach.launcher:type_name -> dotagents.v1.Launcher
@@ -2698,51 +2576,48 @@ var file_dotagents_v1_kernel_proto_depIdxs = []int32{
 	20, // 17: dotagents.v1.RecordRequestRequest.context_files:type_name -> dotagents.v1.ContextFile
 	0,  // 18: dotagents.v1.RecordUsageRequest.caller:type_name -> dotagents.v1.Caller
 	7,  // 19: dotagents.v1.RecordUsageRequest.usage:type_name -> dotagents.v1.Usage
-	0,  // 20: dotagents.v1.RecordCompactionRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 21: dotagents.v1.SnapshotRequest.caller:type_name -> dotagents.v1.Caller
-	8,  // 22: dotagents.v1.SnapshotResponse.agents:type_name -> dotagents.v1.AgentView
-	0,  // 23: dotagents.v1.SendUserMessageRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 24: dotagents.v1.InterruptRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 25: dotagents.v1.ShutdownRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 26: dotagents.v1.ReportActivityRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 27: dotagents.v1.AppendTranscriptRequest.caller:type_name -> dotagents.v1.Caller
-	0,  // 28: dotagents.v1.ReadTranscriptRequest.caller:type_name -> dotagents.v1.Caller
-	37, // 29: dotagents.v1.ReadTranscriptResponse.entries:type_name -> dotagents.v1.TranscriptEntry
-	3,  // 30: dotagents.v1.KernelService.Attach:input_type -> dotagents.v1.AttachRequest
-	6,  // 31: dotagents.v1.KernelService.Subscribe:input_type -> dotagents.v1.SubscribeRequest
-	14, // 32: dotagents.v1.KernelService.PullInbox:input_type -> dotagents.v1.PullInboxRequest
-	16, // 33: dotagents.v1.KernelService.AckInbox:input_type -> dotagents.v1.AckInboxRequest
-	18, // 34: dotagents.v1.KernelService.CallTool:input_type -> dotagents.v1.CallToolRequest
-	21, // 35: dotagents.v1.KernelService.RecordRequest:input_type -> dotagents.v1.RecordRequestRequest
-	23, // 36: dotagents.v1.KernelService.RecordUsage:input_type -> dotagents.v1.RecordUsageRequest
-	25, // 37: dotagents.v1.KernelService.RecordCompaction:input_type -> dotagents.v1.RecordCompactionRequest
-	35, // 38: dotagents.v1.KernelService.ReportActivity:input_type -> dotagents.v1.ReportActivityRequest
-	27, // 39: dotagents.v1.KernelService.Snapshot:input_type -> dotagents.v1.SnapshotRequest
-	29, // 40: dotagents.v1.KernelService.SendUserMessage:input_type -> dotagents.v1.SendUserMessageRequest
-	31, // 41: dotagents.v1.KernelService.Interrupt:input_type -> dotagents.v1.InterruptRequest
-	33, // 42: dotagents.v1.KernelService.Shutdown:input_type -> dotagents.v1.ShutdownRequest
-	38, // 43: dotagents.v1.KernelService.AppendTranscript:input_type -> dotagents.v1.AppendTranscriptRequest
-	40, // 44: dotagents.v1.KernelService.ReadTranscript:input_type -> dotagents.v1.ReadTranscriptRequest
-	5,  // 45: dotagents.v1.KernelService.Attach:output_type -> dotagents.v1.AttachResponse
-	12, // 46: dotagents.v1.KernelService.Subscribe:output_type -> dotagents.v1.SubscribeResponse
-	15, // 47: dotagents.v1.KernelService.PullInbox:output_type -> dotagents.v1.PullInboxResponse
-	17, // 48: dotagents.v1.KernelService.AckInbox:output_type -> dotagents.v1.AckInboxResponse
-	19, // 49: dotagents.v1.KernelService.CallTool:output_type -> dotagents.v1.CallToolResponse
-	22, // 50: dotagents.v1.KernelService.RecordRequest:output_type -> dotagents.v1.RecordRequestResponse
-	24, // 51: dotagents.v1.KernelService.RecordUsage:output_type -> dotagents.v1.RecordUsageResponse
-	26, // 52: dotagents.v1.KernelService.RecordCompaction:output_type -> dotagents.v1.RecordCompactionResponse
-	36, // 53: dotagents.v1.KernelService.ReportActivity:output_type -> dotagents.v1.ReportActivityResponse
-	28, // 54: dotagents.v1.KernelService.Snapshot:output_type -> dotagents.v1.SnapshotResponse
-	30, // 55: dotagents.v1.KernelService.SendUserMessage:output_type -> dotagents.v1.SendUserMessageResponse
-	32, // 56: dotagents.v1.KernelService.Interrupt:output_type -> dotagents.v1.InterruptResponse
-	34, // 57: dotagents.v1.KernelService.Shutdown:output_type -> dotagents.v1.ShutdownResponse
-	39, // 58: dotagents.v1.KernelService.AppendTranscript:output_type -> dotagents.v1.AppendTranscriptResponse
-	41, // 59: dotagents.v1.KernelService.ReadTranscript:output_type -> dotagents.v1.ReadTranscriptResponse
-	45, // [45:60] is the sub-list for method output_type
-	30, // [30:45] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	0,  // 20: dotagents.v1.SnapshotRequest.caller:type_name -> dotagents.v1.Caller
+	8,  // 21: dotagents.v1.SnapshotResponse.agents:type_name -> dotagents.v1.AgentView
+	0,  // 22: dotagents.v1.SendUserMessageRequest.caller:type_name -> dotagents.v1.Caller
+	0,  // 23: dotagents.v1.InterruptRequest.caller:type_name -> dotagents.v1.Caller
+	0,  // 24: dotagents.v1.ShutdownRequest.caller:type_name -> dotagents.v1.Caller
+	0,  // 25: dotagents.v1.ReportActivityRequest.caller:type_name -> dotagents.v1.Caller
+	0,  // 26: dotagents.v1.AppendTranscriptRequest.caller:type_name -> dotagents.v1.Caller
+	0,  // 27: dotagents.v1.ReadTranscriptRequest.caller:type_name -> dotagents.v1.Caller
+	35, // 28: dotagents.v1.ReadTranscriptResponse.entries:type_name -> dotagents.v1.TranscriptEntry
+	3,  // 29: dotagents.v1.KernelService.Attach:input_type -> dotagents.v1.AttachRequest
+	6,  // 30: dotagents.v1.KernelService.Subscribe:input_type -> dotagents.v1.SubscribeRequest
+	14, // 31: dotagents.v1.KernelService.PullInbox:input_type -> dotagents.v1.PullInboxRequest
+	16, // 32: dotagents.v1.KernelService.AckInbox:input_type -> dotagents.v1.AckInboxRequest
+	18, // 33: dotagents.v1.KernelService.CallTool:input_type -> dotagents.v1.CallToolRequest
+	21, // 34: dotagents.v1.KernelService.RecordRequest:input_type -> dotagents.v1.RecordRequestRequest
+	23, // 35: dotagents.v1.KernelService.RecordUsage:input_type -> dotagents.v1.RecordUsageRequest
+	33, // 36: dotagents.v1.KernelService.ReportActivity:input_type -> dotagents.v1.ReportActivityRequest
+	25, // 37: dotagents.v1.KernelService.Snapshot:input_type -> dotagents.v1.SnapshotRequest
+	27, // 38: dotagents.v1.KernelService.SendUserMessage:input_type -> dotagents.v1.SendUserMessageRequest
+	29, // 39: dotagents.v1.KernelService.Interrupt:input_type -> dotagents.v1.InterruptRequest
+	31, // 40: dotagents.v1.KernelService.Shutdown:input_type -> dotagents.v1.ShutdownRequest
+	36, // 41: dotagents.v1.KernelService.AppendTranscript:input_type -> dotagents.v1.AppendTranscriptRequest
+	38, // 42: dotagents.v1.KernelService.ReadTranscript:input_type -> dotagents.v1.ReadTranscriptRequest
+	5,  // 43: dotagents.v1.KernelService.Attach:output_type -> dotagents.v1.AttachResponse
+	12, // 44: dotagents.v1.KernelService.Subscribe:output_type -> dotagents.v1.SubscribeResponse
+	15, // 45: dotagents.v1.KernelService.PullInbox:output_type -> dotagents.v1.PullInboxResponse
+	17, // 46: dotagents.v1.KernelService.AckInbox:output_type -> dotagents.v1.AckInboxResponse
+	19, // 47: dotagents.v1.KernelService.CallTool:output_type -> dotagents.v1.CallToolResponse
+	22, // 48: dotagents.v1.KernelService.RecordRequest:output_type -> dotagents.v1.RecordRequestResponse
+	24, // 49: dotagents.v1.KernelService.RecordUsage:output_type -> dotagents.v1.RecordUsageResponse
+	34, // 50: dotagents.v1.KernelService.ReportActivity:output_type -> dotagents.v1.ReportActivityResponse
+	26, // 51: dotagents.v1.KernelService.Snapshot:output_type -> dotagents.v1.SnapshotResponse
+	28, // 52: dotagents.v1.KernelService.SendUserMessage:output_type -> dotagents.v1.SendUserMessageResponse
+	30, // 53: dotagents.v1.KernelService.Interrupt:output_type -> dotagents.v1.InterruptResponse
+	32, // 54: dotagents.v1.KernelService.Shutdown:output_type -> dotagents.v1.ShutdownResponse
+	37, // 55: dotagents.v1.KernelService.AppendTranscript:output_type -> dotagents.v1.AppendTranscriptResponse
+	39, // 56: dotagents.v1.KernelService.ReadTranscript:output_type -> dotagents.v1.ReadTranscriptResponse
+	43, // [43:57] is the sub-list for method output_type
+	29, // [29:43] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_dotagents_v1_kernel_proto_init() }
@@ -2761,7 +2636,7 @@ func file_dotagents_v1_kernel_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dotagents_v1_kernel_proto_rawDesc), len(file_dotagents_v1_kernel_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   42,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

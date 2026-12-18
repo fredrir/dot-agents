@@ -12,7 +12,6 @@ service KernelService {
   rpc CallTool(CallToolRequest) returns (CallToolResponse);
   rpc RecordRequest(RecordRequestRequest) returns (RecordRequestResponse);
   rpc RecordUsage(RecordUsageRequest) returns (RecordUsageResponse);
-  rpc RecordCompaction(RecordCompactionRequest) returns (RecordCompactionResponse);
   rpc ReportActivity(ReportActivityRequest) returns (ReportActivityResponse);
   rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
   rpc SendUserMessage(SendUserMessageRequest) returns (SendUserMessageResponse);
@@ -177,17 +176,6 @@ message RecordUsageRequest {
 }
 
 message RecordUsageResponse {}
-
-message RecordCompactionRequest {
-  Caller caller = 1;
-  int64 tokens_before = 2;
-  string summary = 3;
-  string first_kept_entry_id = 4;
-}
-
-message RecordCompactionResponse {
-  string marker = 1;
-}
 
 message SnapshotRequest {
   Caller caller = 1;

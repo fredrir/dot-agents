@@ -76,8 +76,6 @@ func (f *Feed) commitUser(message llm.Message) {
 		f.blocks = append(f.blocks, &User{Text: text, Attachments: attachments})
 	case llm.OriginTask:
 		f.blocks = append(f.blocks, &User{Text: protocol.TaskBody(text), Attachments: attachments})
-	case llm.OriginSystem:
-		f.blocks = append(f.blocks, &Notice{Text: text, Quiet: true})
 	default:
 		f.blocks = append(f.blocks, &Notice{Sender: senderOf(message), Text: text})
 	}

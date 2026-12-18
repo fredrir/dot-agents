@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -186,72 +187,39 @@ func (a *Agent) pauseRemaining(ctx context.Context, calls []llm.Part) error {
 }
 
 func (a *Agent) request(ctx context.Context) (llm.Message, error) {
-	overflowRetried := false
-	for {
-		if !overflowRetried {
-			_, err := a.maybeCompact(ctx, false)
-			if ctx.Err() != nil {
-				return abortedReply(), nil
-			}
-			switch {
-			case errors.Is(err, ErrLost):
-				return llm.Message{}, err
-			case err != nil:
-				a.log.Warn("auto compaction", "err", err)
-			}
-		}
-		a.mu.Lock()
-		model, thinking := a.model, a.thinking
-		messages := a.requestMessagesLocked(model)
-		a.mu.Unlock()
-		req := llm.Request{
-			Model: model.ID, System: a.prompt.System, Messages: messages, Tools: a.toolbox.specs,
-			Effort: effort(model, thinking), MaxTokens: model.MaxTokens,
-		}
-		reply := a.stream(ctx, model, req)
-		if reply.StopReason == llm.StopError && isContextLengthError(reply.Error) {
-			if !overflowRetried {
-				overflowRetried = true
-				compacted, err := a.maybeCompact(ctx, true)
-				if ctx.Err() != nil {
-					return abortedReply(), nil
-				}
-				switch {
-				case errors.Is(err, ErrLost):
-					return llm.Message{}, err
-				case err != nil:
-					a.log.Warn("overflow compaction", "err", err)
-				}
-				if compacted {
-					continue
-				}
-			}
-			reply.Error = contextStopError(reply.Error)
-		}
-		if reply.Role == "" {
-			reply = abortedReply()
-			if ctx.Err() == nil {
-				reply.StopReason, reply.Error = llm.StopError, "stream ended without a reply"
-			}
-		}
-		reply.Model = model.Ref
-		reply = a.label(reply)
-		if err := a.commit(ctx, reply); err != nil {
-			return llm.Message{}, err
-		}
-		for _, call := range reply.ToolCalls() {
-			a.observe(Event{Kind: EventToolStarted, Part: call})
-		}
-		if reply.Usage != nil {
-			a.mu.Lock()
-			a.usage = *reply.Usage
-			a.usageIndex = len(a.messages) - 1
-			a.usageModel = model.Ref
-			a.mu.Unlock()
-			a.report(ctx, a.host.RecordUsage(context.WithoutCancel(ctx), *reply.Usage, reply.Usage.Context()))
-		}
-		return reply, nil
+	a.mu.Lock()
+	model, thinking := a.model, a.thinking
+	messages := requestMessages(a.messages, model.Ref)
+	a.mu.Unlock()
+	req := llm.Request{
+		Model: model.ID, System: a.prompt.System, Messages: messages, Tools: a.toolbox.specs,
+		Effort: effort(model, thinking), MaxTokens: model.MaxTokens,
 	}
+	reply := a.stream(ctx, model, req)
+	if reply.StopReason == llm.StopError && isContextLengthError(reply.Error) {
+		reply.Error = contextStopError(reply.Error)
+	}
+	if reply.Role == "" {
+		reply = abortedReply()
+		if ctx.Err() == nil {
+			reply.StopReason, reply.Error = llm.StopError, "stream ended without a reply"
+		}
+	}
+	reply.Model = model.Ref
+	reply = a.label(reply)
+	if err := a.commit(ctx, reply); err != nil {
+		return llm.Message{}, err
+	}
+	for _, call := range reply.ToolCalls() {
+		a.observe(Event{Kind: EventToolStarted, Part: call})
+	}
+	if reply.Usage != nil {
+		a.mu.Lock()
+		a.usage = *reply.Usage
+		a.mu.Unlock()
+		a.report(ctx, a.host.RecordUsage(context.WithoutCancel(ctx), *reply.Usage, reply.Usage.Context()))
+	}
+	return reply, nil
 }
 
 func abortedReply() llm.Message {
@@ -259,20 +227,31 @@ func abortedReply() llm.Message {
 }
 
 func contextStopError(text string) string {
-	return "context window exhausted after automatic compaction; summarize or start a new conversation: " + text
+	return "context window exhausted; start a new conversation: " + text
 }
 
-func (a *Agent) requestMessagesLocked(model llm.Model) []llm.Message {
-	start, compacted := a.compactionStartLocked()
-	messages := requestMessages(a.messages[start:], model.Ref)
-	if !compacted {
-		return messages
+func isContextLengthError(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"context_length_exceeded",
+		"context length",
+		"context window",
+		"maximum context",
+		"max context",
+		"too many tokens",
+		"maximum number of tokens",
+		"prompt is too long",
+		"input is too long",
+		"input too long",
+		"request too large",
+		"reduce the length",
+		"exceeds the context",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
 	}
-	summary := a.compaction.text()
-	if summary == "" {
-		return messages
-	}
-	return append([]llm.Message{llm.UserText(llm.OriginCompaction, "", summary)}, messages...)
+	return false
 }
 
 func (a *Agent) stream(ctx context.Context, model llm.Model, req llm.Request) llm.Message {

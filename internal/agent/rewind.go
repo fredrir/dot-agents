@@ -17,14 +17,14 @@ type TranscriptTruncator interface {
 }
 
 type RewindResult struct {
-	Index int
-	Checkpoints int
-	Messages int
-	Restored []string
-	Removed []string
-	Skipped []string
+	Index               int
+	Checkpoints         int
+	Messages            int
+	Restored            []string
+	Removed             []string
+	Skipped             []string
 	TranscriptTruncated bool
-	TranscriptSeq int64
+	TranscriptSeq       int64
 }
 
 func (a *Agent) Rewind(index int) (RewindResult, error) {
@@ -37,16 +37,11 @@ func (a *Agent) RewindConversation(ctx context.Context, keepMessages int) (Rewin
 	if a.running {
 		return RewindResult{}, errors.New("agent is running; abort or wait before rewinding")
 	}
-	keep, dropped := a.truncateMessagesLocked(keepMessages)
+	keep := a.truncateMessagesLocked(keepMessages)
 	result := RewindResult{Index: -1, Messages: keep}
 	truncated, afterSeq, err := a.truncateTranscriptLocked(ctx, keep)
 	if err != nil {
 		return result, err
-	}
-	if dropped {
-		if err := a.clearPersistedCompaction(ctx); err != nil {
-			return result, err
-		}
 	}
 	result.TranscriptTruncated, result.TranscriptSeq = truncated, afterSeq
 	return result, nil
@@ -80,7 +75,7 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	}
 	undone := slices.Clone(a.checkpoints[start:])
 	a.checkpoints = a.checkpoints[:start]
-	keep, dropped := a.truncateMessagesLocked(keep)
+	keep = a.truncateMessagesLocked(keep)
 
 	result := RewindResult{Index: index, Checkpoints: len(undone), Messages: keep}
 	var failures []error
@@ -108,11 +103,6 @@ func (a *Agent) RewindContext(ctx context.Context, index int) (RewindResult, err
 	case truncated:
 		result.TranscriptTruncated = true
 		result.TranscriptSeq = seq
-	}
-	if dropped {
-		if err := a.clearPersistedCompaction(ctx); err != nil {
-			failures = append(failures, err)
-		}
 	}
 	return result, errors.Join(failures...)
 }
@@ -155,26 +145,16 @@ func (a *Agent) rewindPlanLocked(index int) (start, keep int, noop bool) {
 	return start, keep, false
 }
 
-func (a *Agent) truncateMessagesLocked(keep int) (int, bool) {
+func (a *Agent) truncateMessagesLocked(keep int) int {
 	if keep < 0 {
 		keep = 0
 	}
 	if keep > len(a.messages) {
 		keep = len(a.messages)
 	}
-	dropped := false
-	if a.compaction != nil && keep <= a.compaction.at {
-		a.compaction = nil
-		a.usageIndex = -1
-		a.contextGen++
-		dropped = true
-	}
 	a.messages = slices.Clone(a.messages[:keep])
 	a.usage = lastUsage(a.messages)
-	a.tokenRef = ""
-	a.tokenTokens = nil
-	a.tokenPrefix = []int64{0}
-	return keep, dropped
+	return keep
 }
 
 func (a *Agent) truncateTranscriptLocked(ctx context.Context, keep int) (bool, int64, error) {

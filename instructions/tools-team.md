@@ -164,7 +164,7 @@ Dismiss the dialog without an answer.
 Pin
 
 <!-- key: tool.pin.description -->
-Pin text to your context. Pinned text is re-inserted after every compaction of your context. Returns the pin id.
+Pin text to this agent's pin list for later reference. Returns the pin id.
 
 <!-- key: tool.pin.arg.text -->
 The exact text to keep.

@@ -34,18 +34,6 @@ Your process was restarted after an interruption. Your previous turn did not fin
 <!-- key: restart.wait -->
 Your wait_agent call was interrupted by the restart.
 
-<!-- key: compaction.marker -->
-Your context was compacted ({{.Tokens}} tokens summarized). The full transcript is kept at {{.Session}}.
-
-<!-- key: compaction.pinned_header -->
-Pinned context:
-
-<!-- key: compaction.pin_line -->
-[pin {{.ID}}] {{.Text}}
-
-<!-- key: compaction.fallback_marker -->
-Your context was compacted ({{.Tokens}} tokens summarized). The full transcript is preserved.
-
 <!-- key: dialog.responder -->
 An extension in your session opened a {{.Method}} dialog while your last tool call was running. That turn is paused until the dialog is answered. Answer it with answer_dialog using dialog_id {{.ID}}. Only answer_dialog is available here; if you do not answer, the dialog goes to agent {{printf "%q" .Parent}}.
 

@@ -49,9 +49,6 @@ const (
 	// KernelServiceRecordUsageProcedure is the fully-qualified name of the KernelService's RecordUsage
 	// RPC.
 	KernelServiceRecordUsageProcedure = "/dotagents.v1.KernelService/RecordUsage"
-	// KernelServiceRecordCompactionProcedure is the fully-qualified name of the KernelService's
-	// RecordCompaction RPC.
-	KernelServiceRecordCompactionProcedure = "/dotagents.v1.KernelService/RecordCompaction"
 	// KernelServiceReportActivityProcedure is the fully-qualified name of the KernelService's
 	// ReportActivity RPC.
 	KernelServiceReportActivityProcedure = "/dotagents.v1.KernelService/ReportActivity"
@@ -81,7 +78,6 @@ type KernelServiceClient interface {
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
 	RecordRequest(context.Context, *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error)
 	RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error)
-	RecordCompaction(context.Context, *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error)
 	ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error)
 	Snapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
 	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
@@ -144,12 +140,6 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(kernelServiceMethods.ByName("RecordUsage")),
 			connect.WithClientOptions(opts...),
 		),
-		recordCompaction: connect.NewClient[v1.RecordCompactionRequest, v1.RecordCompactionResponse](
-			httpClient,
-			baseURL+KernelServiceRecordCompactionProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("RecordCompaction")),
-			connect.WithClientOptions(opts...),
-		),
 		reportActivity: connect.NewClient[v1.ReportActivityRequest, v1.ReportActivityResponse](
 			httpClient,
 			baseURL+KernelServiceReportActivityProcedure,
@@ -204,7 +194,6 @@ type kernelServiceClient struct {
 	callTool         *connect.Client[v1.CallToolRequest, v1.CallToolResponse]
 	recordRequest    *connect.Client[v1.RecordRequestRequest, v1.RecordRequestResponse]
 	recordUsage      *connect.Client[v1.RecordUsageRequest, v1.RecordUsageResponse]
-	recordCompaction *connect.Client[v1.RecordCompactionRequest, v1.RecordCompactionResponse]
 	reportActivity   *connect.Client[v1.ReportActivityRequest, v1.ReportActivityResponse]
 	snapshot         *connect.Client[v1.SnapshotRequest, v1.SnapshotResponse]
 	sendUserMessage  *connect.Client[v1.SendUserMessageRequest, v1.SendUserMessageResponse]
@@ -247,11 +236,6 @@ func (c *kernelServiceClient) RecordRequest(ctx context.Context, req *connect.Re
 // RecordUsage calls dotagents.v1.KernelService.RecordUsage.
 func (c *kernelServiceClient) RecordUsage(ctx context.Context, req *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error) {
 	return c.recordUsage.CallUnary(ctx, req)
-}
-
-// RecordCompaction calls dotagents.v1.KernelService.RecordCompaction.
-func (c *kernelServiceClient) RecordCompaction(ctx context.Context, req *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error) {
-	return c.recordCompaction.CallUnary(ctx, req)
 }
 
 // ReportActivity calls dotagents.v1.KernelService.ReportActivity.
@@ -298,7 +282,6 @@ type KernelServiceHandler interface {
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
 	RecordRequest(context.Context, *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error)
 	RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error)
-	RecordCompaction(context.Context, *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error)
 	ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error)
 	Snapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
 	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
@@ -355,12 +338,6 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 		KernelServiceRecordUsageProcedure,
 		svc.RecordUsage,
 		connect.WithSchema(kernelServiceMethods.ByName("RecordUsage")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceRecordCompactionHandler := connect.NewUnaryHandler(
-		KernelServiceRecordCompactionProcedure,
-		svc.RecordCompaction,
-		connect.WithSchema(kernelServiceMethods.ByName("RecordCompaction")),
 		connect.WithHandlerOptions(opts...),
 	)
 	kernelServiceReportActivityHandler := connect.NewUnaryHandler(
@@ -421,8 +398,6 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 			kernelServiceRecordRequestHandler.ServeHTTP(w, r)
 		case KernelServiceRecordUsageProcedure:
 			kernelServiceRecordUsageHandler.ServeHTTP(w, r)
-		case KernelServiceRecordCompactionProcedure:
-			kernelServiceRecordCompactionHandler.ServeHTTP(w, r)
 		case KernelServiceReportActivityProcedure:
 			kernelServiceReportActivityHandler.ServeHTTP(w, r)
 		case KernelServiceSnapshotProcedure:
@@ -472,10 +447,6 @@ func (UnimplementedKernelServiceHandler) RecordRequest(context.Context, *connect
 
 func (UnimplementedKernelServiceHandler) RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.RecordUsage is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) RecordCompaction(context.Context, *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.RecordCompaction is not implemented"))
 }
 
 func (UnimplementedKernelServiceHandler) ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error) {

@@ -148,16 +148,6 @@ func (m *Member) RecordUsage(ctx context.Context, usage llm.Usage, contextTokens
 	return wrap(err)
 }
 
-func (m *Member) RecordCompaction(ctx context.Context, tokensBefore int64, summary, firstKeptEntryID string) (string, error) {
-	response, err := m.rpc.RecordCompaction(ctx, withToken(m, &v1.RecordCompactionRequest{
-		Caller: m.caller, TokensBefore: tokensBefore, Summary: summary, FirstKeptEntryId: firstKeptEntryID,
-	}))
-	if err != nil {
-		return "", wrap(err)
-	}
-	return response.Msg.GetMarker(), nil
-}
-
 func (m *Member) ReportActivity(ctx context.Context, running bool) error {
 	_, err := m.rpc.ReportActivity(ctx, withToken(m, &v1.ReportActivityRequest{Caller: m.caller, Running: running}))
 	return wrap(err)

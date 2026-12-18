@@ -44,29 +44,3 @@ Use list_agents({}) to find your collaborator agents and their names.
 
 <!-- key: system.result_delivery_guidance -->
 Your final answer is delivered automatically if your parent is still online. Include the result and relevant evidence in that answer; the parent does not receive your full transcript, tool output, or reasoning. If your last action is a message to your parent, the completion notice omits your final answer; include the result and relevant evidence in that message.
-
-<!-- key: compaction.summary_instruction -->
-You are compacting this conversation so the same agent can continue in a smaller context window. The summary below replaces the earlier messages; the agent keeps the most recent messages exactly.
-
-Write a self-contained handoff using exactly these sections:
-
-## Goal
-## Constraints
-## Progress
-### Done
-### In progress
-### Blocked
-## Key Decisions
-## Next Steps
-## Critical Context
-## Files
-### Read
-### Modified
-
-Preserve exact paths, identifiers, commands, error messages, user preferences, pinned constraints and decisions. State what was verified and what remains uncertain. Do not call tools. Output only the summary.
-
-<!-- key: compaction.omitted_prefix_note -->
-Some older messages were omitted from this summary request because they exceeded its context budget; use any earlier summary above and state what is still known.
-
-<!-- key: compaction.summary_truncated_suffix -->
-[summary truncated to fit the context budget]

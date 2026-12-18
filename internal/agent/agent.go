@@ -18,25 +18,22 @@ import (
 const thinkingOff = "off"
 
 type Options struct {
-	Host       Host
-	Attachment Attachment
-	Models     Models
-	Model      string
-	Thinking   string
-	Session    string
-	Cwd        string
-	ConfigDir  string
-	Tools      []tools.Tool
-	Root       bool
-	Mode       Mode
-	Approvals  Approvals
-	Observer   func(Event)
-	Logger     *slog.Logger
+	Host            Host
+	Attachment      Attachment
+	Models          Models
+	Model           string
+	Thinking        string
+	Session         string
+	Cwd             string
+	ConfigDir       string
+	Tools           []tools.Tool
+	Root            bool
+	Mode            Mode
+	Approvals       Approvals
+	Observer        func(Event)
+	Logger          *slog.Logger
 	ApprovalTimeout time.Duration
 	ReadOnlyWorkers int
-	ContextWindow int64
-	ReserveTokens int64
-	KeepTokens int64
 }
 
 type Agent struct {
@@ -75,19 +72,6 @@ type Agent struct {
 	kick            chan struct{}
 	fatal           error
 	stop            context.CancelFunc
-
-	contextWindow int64
-	reserveTokens int64
-	keepTokens    int64
-	systemTokens  int64
-	toolTokens    int64
-	compaction    *compactionState
-	contextGen    uint64
-	usageIndex    int
-	usageModel    string
-	tokenRef      string
-	tokenTokens   []int64
-	tokenPrefix   []int64
 }
 
 func New(ctx context.Context, opts Options) (*Agent, error) {
@@ -126,15 +110,8 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		approvalTimeout: normalizeApprovalTimeout(opts.ApprovalTimeout),
 		pending:         map[string]*pendingApproval{},
 		typed:           make(chan struct{}), kick: make(chan struct{}, 1),
-		contextWindow: opts.ContextWindow, reserveTokens: opts.ReserveTokens, keepTokens: opts.KeepTokens,
 	}
-	a.systemTokens = textTokens(a.prompt.System)
-	a.toolTokens = toolTokens(a.toolbox.specs)
-	a.usage, a.usageIndex, a.usageModel = lastUsageInfo(history)
-	a.tokenRef = model.Ref
-	a.tokenTokens = make([]int64, 0, len(history))
-	a.tokenPrefix = []int64{0}
-	a.loadCompaction(ctx)
+	a.usage = lastUsage(history)
 	return a, nil
 }
 
@@ -220,7 +197,6 @@ func (a *Agent) SetModel(ref string) error {
 	}
 	a.mu.Lock()
 	a.model = model
-	a.contextGen++
 	a.mu.Unlock()
 	return nil
 }
@@ -240,7 +216,7 @@ func (a *Agent) Status() Status {
 	defer a.mu.Unlock()
 	return Status{
 		Running: a.running, Model: a.model, Thinking: a.thinking, Usage: a.usage, Queued: len(a.queue),
-		Mode: a.mode, Context: a.estimateLocked(a.model),
+		Mode: a.mode,
 	}
 }
 
@@ -301,7 +277,6 @@ func (a *Agent) commit(ctx context.Context, messages ...llm.Message) error {
 	}
 	a.mu.Lock()
 	a.messages = append(a.messages, messages...)
-	a.contextGen++
 	a.mu.Unlock()
 	for _, message := range messages {
 		a.observe(Event{Kind: EventMessage, Message: message})
@@ -333,15 +308,10 @@ func lastModel(messages []llm.Message) string {
 }
 
 func lastUsage(messages []llm.Message) llm.Usage {
-	usage, _, _ := lastUsageInfo(messages)
-	return usage
-}
-
-func lastUsageInfo(messages []llm.Message) (llm.Usage, int, string) {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Usage != nil {
-			return *messages[i].Usage, i, messages[i].Model
+			return *messages[i].Usage
 		}
 	}
-	return llm.Usage{}, -1, ""
+	return llm.Usage{}
 }

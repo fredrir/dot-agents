@@ -7,11 +7,6 @@ import (
 	"github.com/fredrir/dot-agents/internal/domain"
 )
 
-type Pin struct {
-	ID   int64
-	Text string
-}
-
 func RootIdentity() string {
 	return instructions.Render("system.root_identity", map[string]any{"Name": domain.RootName}) +
 		"\n\n" + instructions.Text("system.messaging_guidance")
@@ -75,24 +70,6 @@ func Restarted(waitInterrupted bool) []string {
 		return []string{notice + " " + instructions.Text("restart.wait")}
 	}
 	return []string{notice}
-}
-
-func CompactionMarker(identity string, tokensBefore int64, sessionFile string, pins []Pin) string {
-	marker := identity + "\n\n" + instructions.Render("compaction.marker", map[string]any{
-		"Tokens":  tokensBefore,
-		"Session": sessionFile,
-	})
-	if len(pins) == 0 {
-		return marker
-	}
-	lines := []string{marker, "", instructions.Text("compaction.pinned_header")}
-	for _, pin := range pins {
-		lines = append(lines, instructions.Render("compaction.pin_line", map[string]any{
-			"ID":   pin.ID,
-			"Text": pin.Text,
-		}))
-	}
-	return strings.Join(lines, "\n")
 }
 
 func RenderStarted(name string) string {

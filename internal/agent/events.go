@@ -17,8 +17,6 @@ const (
 	EventLost
 	EventApprovalRequested
 	EventApprovalResolved
-	EventCompacted
-	EventCompactionUndone
 )
 
 type Event struct {
@@ -34,11 +32,6 @@ type Event struct {
 	Decision  Decision
 	Cancelled bool
 	TimedOut  bool
-	Before     int64
-	After      int64
-	Summary    string
-	Messages   int
-	Compaction *CompactionInfo
 }
 
 type Status struct {
@@ -48,5 +41,4 @@ type Status struct {
 	Usage    llm.Usage
 	Queued   int
 	Mode     Mode
-	Context ContextEstimate
 }

@@ -19,7 +19,7 @@ type cli struct {
 	Kernel  kernelCmd  `cmd:"" hidden:"" help:"Run the kernel for one root pi session."`
 	Ls      lsCmd      `cmd:"" help:"List teams and agents."`
 	Context contextCmd `cmd:"" help:"Show what an agent's model receives."`
-	Pin     pinCmd     `cmd:"" help:"Pin text into an agent's context."`
+	Pin     pinCmd     `cmd:"" help:"Pin text to an agent's pin list."`
 	Unpin   unpinCmd   `cmd:"" help:"Remove a pin."`
 	Pins    pinsCmd    `cmd:"" help:"List an agent's pins."`
 }

@@ -34,8 +34,6 @@ const (
 	OriginMessage  Origin = "message"
 	OriginNotice   Origin = "notice"
 	OriginUser     Origin = "user"
-	OriginSystem   Origin = "system"
-	OriginCompaction Origin = "compaction"
 )
 
 type StopReason string

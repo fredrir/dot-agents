@@ -7,7 +7,6 @@ import { isFenced } from "./client.ts";
 import { markLost, type Session } from "./session.ts";
 
 export const IDENTITY_TYPE = "dot-agents.identity";
-export const COMPACTION_TYPE = "dot-agents.compaction";
 const SECTION = "subagents";
 
 function hasIdentity(ctx: ExtensionContext): boolean {
@@ -15,9 +14,7 @@ function hasIdentity(ctx: ExtensionContext): boolean {
     .buildContextEntries()
     .some(
       (entry) =>
-        entry.type === "custom_message" &&
-        (entry.customType === IDENTITY_TYPE ||
-          entry.customType === COMPACTION_TYPE),
+        entry.type === "custom_message" && entry.customType === IDENTITY_TYPE,
     );
 }
 
@@ -105,24 +102,4 @@ export function registerHooks(
   };
   pi.on("agent_start", () => activity(true));
   pi.on("agent_settled", () => activity(false));
-
-  pi.on("session_compact", async (event) => {
-    const session = current();
-    if (!session || session.dead || session.responder) return;
-    const entry = event.compactionEntry;
-    try {
-      const { marker } = await session.client.recordCompaction({
-        caller: session.caller,
-        tokensBefore: BigInt(entry.tokensBefore),
-        summary: entry.summary,
-        firstKeptEntryId: entry.firstKeptEntryId,
-      });
-      pi.sendMessage(
-        { customType: COMPACTION_TYPE, content: marker, display: true },
-        { deliverAs: "steer" },
-      );
-    } catch (error) {
-      if (isFenced(error)) markLost(session);
-    }
-  });
 }

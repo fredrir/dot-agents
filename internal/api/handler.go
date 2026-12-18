@@ -279,21 +279,6 @@ func (h *Handler) RecordUsage(ctx context.Context, req *connect.Request[v1.Recor
 	return connect.NewResponse(&v1.RecordUsageResponse{}), nil
 }
 
-func (h *Handler) RecordCompaction(ctx context.Context, req *connect.Request[v1.RecordCompactionRequest]) (*connect.Response[v1.RecordCompactionResponse], error) {
-	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
-	if err != nil {
-		return nil, toConnect(err)
-	}
-	marker, err := h.kernel.RecordCompaction(ctx, kernel.CompactionRecord{
-		Caller: who, TokensBefore: req.Msg.GetTokensBefore(),
-		Summary: req.Msg.GetSummary(), FirstKeptEntryID: req.Msg.GetFirstKeptEntryId(),
-	})
-	if err != nil {
-		return nil, toConnect(err)
-	}
-	return connect.NewResponse(&v1.RecordCompactionResponse{Marker: marker}), nil
-}
-
 func (h *Handler) ReportActivity(ctx context.Context, req *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error) {
 	who, err := h.authenticatedCaller(req.Header(), req.Msg.GetCaller())
 	if err != nil {

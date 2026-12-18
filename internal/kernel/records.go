@@ -32,13 +32,6 @@ type UsageRecord struct {
 	ContextTokens int64
 }
 
-type CompactionRecord struct {
-	Caller           Caller
-	TokensBefore     int64
-	Summary          string
-	FirstKeptEntryID string
-}
-
 type pinArgs struct {
 	Text string `json:"text"`
 }
@@ -118,41 +111,11 @@ func (k *Kernel) RecordUsage(ctx context.Context, record UsageRecord) error {
 	return nil
 }
 
-func (k *Kernel) RecordCompaction(ctx context.Context, record CompactionRecord) (string, error) {
-	if err := k.checkLease(ctx, record.Caller); err != nil {
-		return "", err
-	}
-	row, err := k.agent(ctx, record.Caller.AgentID)
-	if err != nil {
-		return "", err
-	}
-	pins, err := k.pins(ctx, row.ID)
-	if err != nil {
-		return "", err
-	}
-	k.journal(ctx, row.ID, "compacted", map[string]any{
-		"tokensBefore": record.TokensBefore, "firstKeptEntryId": record.FirstKeptEntryID, "summary": record.Summary,
-	})
-	return protocol.CompactionMarker(k.identityOf(row), record.TokensBefore, row.SessionFile, pins), nil
-}
-
 func (k *Kernel) identityOf(row storedb.Agent) string {
 	if row.ID == k.rootID {
 		return protocol.RootIdentity()
 	}
 	return protocol.ChildIdentity(parentAddressOf(row), domain.Address(row.Path))
-}
-
-func (k *Kernel) pins(ctx context.Context, agentID string) ([]protocol.Pin, error) {
-	rows, err := k.store.Q().ListPins(ctx, agentID)
-	if err != nil {
-		return nil, fmt.Errorf("list pins: %w", err)
-	}
-	pins := make([]protocol.Pin, 0, len(rows))
-	for _, row := range rows {
-		pins = append(pins, protocol.Pin{ID: row.ID, Text: row.Body})
-	}
-	return pins, nil
 }
 
 func (k *Kernel) pin(ctx context.Context, caller storedb.Agent, call ToolCall) (ToolResult, error) {
