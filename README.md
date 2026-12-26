@@ -34,5 +34,3 @@ pi install .
 | `wait_agent` | Waits for the next message or answer |
 | `list_agents` | Lists the workers and their status |
 | `interrupt_agent` | Stops a worker and the workers below it |
-
-

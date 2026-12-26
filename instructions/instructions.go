@@ -36,7 +36,7 @@ const (
 	Failed        = "{name} failed: {reason}"
 	LastOutput    = "Its last output:"
 
-	Shortened = "[Shortened: this answer has {lines} lines ({size} KB). You see its start, its end and excerpts from the middle. Full answer: {path}]"
+	Shortened = "[Output exceeded size limit. Full output contained: {lines} lines ({size} KB). If needed, the full answer can be read here: {path}]"
 	CutLines  = "[... lines {first}-{last} cut ...]"
 	CutPart   = "[... part of line {line} cut ...]"
 )
