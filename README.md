@@ -4,10 +4,61 @@
   <img src="assets/banner.png" alt="dot-agents" width="640" />
 </p>
 
+A [pi](https://pi.dev) extension that lets one lead run many workers at the same time. Every
+worker is a normal pi process with your packages, tools and models.
 
 ## Install
 
 ```sh
-go install ./cmd/dot-agents     # installs dot-agents from this checkout
-bun run build                   # or: builds bin/dot-agents
+bun install
+bun run build
+pi install .
 ```
+
+Run `bun run build` again after changing Go code.
+
+## Settings
+
+`~/.pi/agent/dot-agents.json`. Every setting is optional. [config/schema.json](config/schema.json)
+describes them and holds their defaults.
+
+```json
+{
+  "$schema": "../../path/to/dot-agents/config/schema.json",
+  "concurrency": 9,
+  "model": "provider/model"
+}
+```
+
+## Tools
+
+| Tool              | Does                                             |
+| ----------------- | ------------------------------------------------ |
+| `subagent`        | Starts a worker on a task                        |
+| `subagent_fork`   | Starts a worker with a copy of the conversation  |
+| `send_message`    | Messages any agent, also between workers         |
+| `wait_agent`      | Waits for the next message or answer             |
+| `list_agents`     | Lists the workers and their status               |
+| `interrupt_agent` | Stops a worker, which can be continued afterward |
+
+`/dot-agents` lists, messages and interrupts workers by hand.
+
+## How it works
+
+```
+pi (lead) ── bridge/ ── socket ── kernel ── pi --mode rpc (worker)
+                                         ── pi --mode rpc (worker)
+```
+
+| Path              | Holds                                                               |
+| ----------------- | ------------------------------------------------------------------- |
+| `bridge/`         | The extension: starts the kernel, registers its tools               |
+| `internal/kernel` | Workers, messages and tools, all in memory until the lead's pi ends |
+| `internal/pi`     | One worker process, driven over pi's RPC mode                       |
+| `internal/text`   | Cleans and shortens what workers pass on                            |
+| `instructions/`   | Every word that dot-agents says to a model                          |
+| `config/`         | Settings and their schema                                           |
+| `proto/`          | The calls between bridge and kernel; `bun run gen` after a change   |
+
+A worker's process runs only while it has work. A later message starts it again with its earlier
+conversation. Sessions and long answers are saved in `~/.pi/agent/dot-agents/<lead session>/`.
