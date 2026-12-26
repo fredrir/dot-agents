@@ -1,4 +1,3 @@
-// Package server offers the kernel to the pi extension over a Unix socket.
 package server
 
 import (
@@ -51,7 +50,6 @@ func (s service) Events(ctx context.Context, req *connect.Request[v1.EventsReque
 	})
 }
 
-// CallTool reports a failed tool as a result, because the model should see it.
 func (s service) CallTool(ctx context.Context, req *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error) {
 	text, err := s.kernel.CallTool(ctx, req.Msg.GetAgentId(), kernel.Call{
 		Tool: req.Msg.GetName(), Arguments: []byte(req.Msg.GetArgumentsJson()),

@@ -1,4 +1,3 @@
-// Package instructions holds what dot-agents says to a model.
 package instructions
 
 import "fmt"
@@ -68,7 +67,6 @@ func withOutput(text, output string) string {
 	return text + " Its last output:\n\n" + output
 }
 
-// Shortened introduces an answer that was cut. Cut marks each gap in it.
 func Shortened(lines, bytes int, path string) string {
 	return fmt.Sprintf("[Shortened: this answer has %d lines (%d KB). You see its start, its end and excerpts from the middle. Full answer: %s]", lines, (bytes+1023)/1024, path)
 }

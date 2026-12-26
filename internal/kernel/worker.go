@@ -10,28 +10,22 @@ import (
 	"github.com/fredrir/dot-agents/internal/text"
 )
 
-// interruptGrace is how long pi gets to end a run before its process is stopped instead.
 const interruptGrace = 5 * time.Second
 
-// worker is what the goroutine that looks after an agent knows about its pi process.
 type worker struct {
 	*Kernel
 	agent *agent
 
 	proc   *pi.Process
 	events <-chan pi.Event
-	// prompts counts the prompts pi has not responded to. running is true during a run.
 	prompts int
 	running bool
 	aborted bool
 	output  output
-	// deadline is set while an interrupt is pending, idle while there is nothing to do.
 	deadline <-chan time.Time
 	idle     <-chan time.Time
 }
 
-// live looks after a worker from its first message until its process is stopped. A later
-// message starts it again, and pi continues the same session.
 func (k *Kernel) live(a *agent) {
 	w := &worker{Kernel: k, agent: a}
 	for {
@@ -53,8 +47,6 @@ func (k *Kernel) live(a *agent) {
 	}
 }
 
-// next does what can be done now. It returns a channel that closes when that may have changed,
-// and whether there is anything left to wait for.
 func (w *worker) next() (<-chan struct{}, bool) {
 	a := w.agent
 	for {
@@ -67,7 +59,7 @@ func (w *worker) next() (<-chan struct{}, bool) {
 			w.stop()
 			return nil, false
 
-		case a.interrupted && !busy: // it was still queued
+		case a.interrupted && !busy:
 			w.mu.Unlock()
 			w.finish(instructions.Interrupted(a.name, ""))
 
@@ -76,7 +68,6 @@ func (w *worker) next() (<-chan struct{}, bool) {
 			if w.deadline == nil {
 				w.deadline = time.After(interruptGrace)
 			}
-			// pi ignores an abort that comes before it has started the run.
 			if !w.aborted && w.prompts == 0 {
 				w.aborted = true
 				w.proc.Abort()
@@ -204,7 +195,6 @@ func (w *worker) handle(event pi.Event) {
 	}
 }
 
-// begin notes that pi works on a run, which one of its extensions may have started.
 func (w *worker) begin() {
 	w.running = true
 	w.idle = nil
@@ -214,12 +204,11 @@ func (w *worker) begin() {
 	})
 }
 
-// finish tells the worker's parent how its work ended.
 func (w *worker) finish(report string) {
 	w.output = output{}
 	w.update(func() {
 		a := w.agent
-		if w.prompts == 0 { // otherwise another run follows, and an interrupt is meant for it too
+		if w.prompts == 0 {
 			a.interrupted = false
 			w.aborted, w.deadline = false, nil
 		}
@@ -243,11 +232,8 @@ func (w *worker) outcome(aborted bool) string {
 	}
 }
 
-// output collects what a run has to say. A message that arrives after the answer makes the
-// model answer again, and then both answers count.
 type output struct {
 	answers []string
-	// partial is the latest text that came with a tool call or before an error.
 	partial string
 	last    pi.Reply
 }
@@ -280,7 +266,7 @@ func (k *Kernel) shorten(a *agent, answer string) string {
 	}
 	path, err := k.saveAnswer(a, answer)
 	if err != nil {
-		return answer // cutting it would lose the rest
+		return answer
 	}
 	return instructions.Shortened(strings.Count(answer, "\n")+1, len(answer), path) + "\n\n" + text.Shorten(answer, limit)
 }

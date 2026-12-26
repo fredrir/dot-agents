@@ -14,7 +14,6 @@ const STOP_TIMEOUT_MS = 10_000;
 export interface Kernel {
   client: Client<typeof KernelService>;
   agentId: string;
-  /** Resolves with the kernel's error output when it exits. Only the lead has it. */
   exited?: Promise<string>;
   stop?: () => Promise<void>;
 }
@@ -30,17 +29,14 @@ function connect(socketPath: string): Client<typeof KernelService> {
   );
 }
 
-/** The kernel gives its workers these variables. A lead does not have them. */
 export function joinKernel(): Kernel | undefined {
   const { DOT_AGENTS_SOCKET: socket, DOT_AGENTS_AGENT: agentId } = process.env;
   if (!socket || !agentId) return undefined;
-  // Otherwise a pi that this worker starts would act as this worker.
   delete process.env.DOT_AGENTS_SOCKET;
   delete process.env.DOT_AGENTS_AGENT;
   return { client: connect(socket), agentId };
 }
 
-/** The command that started this pi. A compiled pi has no script on disk. */
 function piCommand(): string[] {
   const script = process.argv[1];
   return script && !script.startsWith("/$bunfs/") && existsSync(script)

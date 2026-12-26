@@ -1,5 +1,3 @@
-// Package kernel runs one lead's workers and passes messages between them. All state is in
-// memory and ends with the lead's session.
 package kernel
 
 import (
@@ -26,10 +24,8 @@ const (
 
 type Options struct {
 	Config config.Config
-	// Pi is the command that starts pi. Its settings load the dot-agents extension in workers too.
 	Pi  []string
 	Cwd string
-	// SessionDir holds the workers' pi sessions and their long answers.
 	SessionDir string
 	Socket     string
 }
@@ -53,7 +49,6 @@ type agent struct {
 	model    string
 	thinking string
 
-	// The rest is guarded by Kernel.mu.
 	sessionFile string
 	status      Status
 	tool        string
@@ -61,20 +56,14 @@ type agent struct {
 	input       int64
 	output      int64
 	inbox       []string
-	// alive is true while a goroutine looks after this worker.
 	alive bool
-	// held keeps the inbox back after an interrupt, until somebody sends a message.
 	held bool
-	// interrupted is true from an interrupt until the work it should end has ended.
 	interrupted bool
-	// waiting is true while wait_agent owns the inbox. woken ends the wait.
 	waiting bool
 	woken   bool
-	// hasSlot is true while the worker may call models.
 	hasSlot bool
 }
 
-// ready says whether the agent has messages it should work on.
 func (a *agent) ready() bool { return len(a.inbox) > 0 && !a.held }
 
 func (a *agent) takeInbox() string {
@@ -91,7 +80,6 @@ type Kernel struct {
 	lead   *agent
 
 	mu sync.Mutex
-	// changed is closed and replaced whenever anything below has changed.
 	changed chan struct{}
 	byID    map[string]*agent
 	byName  map[string]*agent
@@ -114,7 +102,6 @@ func New(opts Options) *Kernel {
 
 func (k *Kernel) LeadID() string { return k.lead.id }
 
-// Close stops all workers and waits for them.
 func (k *Kernel) Close() {
 	k.mu.Lock()
 	k.cancel()
@@ -138,7 +125,6 @@ func (k *Kernel) agent(id string) (*agent, error) {
 	return nil, fmt.Errorf("unknown agent id")
 }
 
-// spawn adds a worker below parent and gives it its first message.
 func (k *Kernel) spawn(parent *agent, name string, worker *agent, task func(name string) string) (string, error) {
 	if !validName.MatchString(name) || name == LeadName {
 		return "", fmt.Errorf("invalid name %q: use letters, digits, - and _, and not %q", name, LeadName)
@@ -163,8 +149,6 @@ func (k *Kernel) spawn(parent *agent, name string, worker *agent, task func(name
 	return name, nil
 }
 
-// deliver puts a message in an agent's inbox and starts the agent if it is not running. It must
-// be called with k.mu held.
 func (k *Kernel) deliver(to *agent, message string) {
 	to.inbox = append(to.inbox, text.Clean(message))
 	if to != k.lead && !to.alive && to.ready() && k.ctx.Err() == nil {
@@ -174,14 +158,11 @@ func (k *Kernel) deliver(to *agent, message string) {
 	k.signal()
 }
 
-// signal must be called with k.mu held.
 func (k *Kernel) signal() {
 	close(k.changed)
 	k.changed = make(chan struct{})
 }
 
-// sleep waits until something has changed, and reports whether the timeout came first. It must
-// be called with k.mu held, and lets go of it while it waits.
 func (k *Kernel) sleep(ctx context.Context, timeout <-chan time.Time) bool {
 	changed := k.changed
 	k.mu.Unlock()
@@ -203,8 +184,6 @@ func (k *Kernel) update(change func()) {
 	k.signal()
 }
 
-// interrupt stops an agent and everyone below it, and returns the names of those that were
-// working. It must be called with k.mu held. Messages they have not seen stay in their inbox.
 func (k *Kernel) interrupt(target *agent) []string {
 	var names []string
 	for _, a := range k.agents {
@@ -230,7 +209,6 @@ func below(a, ancestor *agent) bool {
 	return false
 }
 
-// Wake ends the agent's wait_agent call, if one is running.
 func (k *Kernel) Wake(id string) error {
 	a, err := k.agent(id)
 	if err != nil {
@@ -240,7 +218,6 @@ func (k *Kernel) Wake(id string) error {
 	return nil
 }
 
-// SetLeadBusy says whether the lead is in a run.
 func (k *Kernel) SetLeadBusy(busy bool) {
 	k.update(func() {
 		k.lead.status = Idle
@@ -250,8 +227,6 @@ func (k *Kernel) SetLeadBusy(busy bool) {
 	})
 }
 
-// othersBusy says whether anyone else may still send this agent something. Agents that only
-// wait do not count, or they could wait for each other forever. It must be called with k.mu held.
 func (k *Kernel) othersBusy(than *agent) bool {
 	for _, a := range k.agents {
 		if a != than && (a.status == Queued || a.status == Running || a.ready()) {

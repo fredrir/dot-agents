@@ -9,14 +9,11 @@ import (
 
 const excerpts = 4
 
-// piece is a line, or part of one that is too long to keep or cut as a whole.
 type piece struct {
 	text string
 	line int
 }
 
-// Shorten cuts s to about limit bytes: 40% from the start, 40% from the end and the rest as
-// excerpts spread over the middle. Every gap says which lines are missing.
 func Shorten(s string, limit int) string {
 	pieces := split(s, max(limit/(5*excerpts), utf8.UTFMax))
 	keep := make([]bool, len(pieces))
@@ -48,8 +45,6 @@ func Shorten(s string, limit int) string {
 	return out.String()
 }
 
-// take keeps pieces from index i on, in steps of step, until budget is used up. It returns the
-// index of the first piece it did not reach.
 func take(pieces []piece, keep []bool, i, step, budget int) int {
 	for ; i >= 0 && i < len(pieces) && !keep[i]; i += step {
 		budget -= len(pieces[i].text)
@@ -76,8 +71,6 @@ func split(s string, longest int) []piece {
 	return pieces
 }
 
-// breakAt finds where to split a line before byte end: after a sentence, else after a word,
-// else between two characters.
 func breakAt(line string, end int) int {
 	for !utf8.RuneStart(line[end]) {
 		end--

@@ -1,4 +1,3 @@
-// Package config reads dot-agents.json. Its rules and defaults are all in schema.json.
 package config
 
 import (
@@ -24,7 +23,6 @@ type Config struct {
 	AnswerLimit int     `json:"answerLimit"`
 }
 
-// Load reads the file at path. A missing file means all defaults.
 func Load(path string) (Config, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

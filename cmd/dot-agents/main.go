@@ -1,4 +1,3 @@
-// Command dot-agents is the kernel behind the pi extension, which starts and stops it.
 package main
 
 import (
@@ -46,7 +45,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "dot-agents-") // only this user can open it
+	dir, err := os.MkdirTemp("", "dot-agents-")
 	if err != nil {
 		return err
 	}
@@ -67,7 +66,6 @@ func run() error {
 		return err
 	}
 
-	// The lead holds the other end of stdin, so it closes when the lead is gone.
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		failed <- nil

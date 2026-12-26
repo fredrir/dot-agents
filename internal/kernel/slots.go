@@ -2,9 +2,6 @@ package kernel
 
 import "slices"
 
-// Only as many workers as there are slots may call models at the same time. Free slots go to
-// workers in the order they asked. All of this must be called with k.mu held.
-
 func (k *Kernel) requestSlot(a *agent) {
 	if a.hasSlot || slices.Contains(k.queue, a) {
 		return
@@ -13,7 +10,6 @@ func (k *Kernel) requestSlot(a *agent) {
 	k.grantSlots()
 }
 
-// takeSlot is for work that has already started. It gives a slot even if none is free.
 func (k *Kernel) takeSlot(a *agent) {
 	if a.hasSlot {
 		return
@@ -23,7 +19,6 @@ func (k *Kernel) takeSlot(a *agent) {
 	k.free--
 }
 
-// releaseSlot gives up the slot, or the place in the queue.
 func (k *Kernel) releaseSlot(a *agent) {
 	k.leaveQueue(a)
 	if a.hasSlot {

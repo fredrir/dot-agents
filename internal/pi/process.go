@@ -1,4 +1,3 @@
-// Package pi runs pi in RPC mode as a child process.
 package pi
 
 import (
@@ -25,7 +24,6 @@ type Spec struct {
 	Command    []string
 	Cwd        string
 	SessionDir string
-	// SessionFile is the session to continue. Without it, pi starts a new one and reports it.
 	SessionFile string
 	Name        string
 	Model       string
@@ -47,18 +45,13 @@ func (s Spec) args() []string {
 	return args
 }
 
-// Event is one of the types below.
 type Event any
 
 type (
 	SessionFile struct{ Path string }
-	// PromptAccepted says what became of the prompt: it started a run, was queued in the one in
-	// progress, or was handled by an extension, in which case no run follows.
 	PromptAccepted struct{ Disposition string }
 	PromptRejected struct{ Reason string }
-	// QueueCleared returns the prompts that an abort kept from the model.
 	QueueCleared struct{ Prompts []string }
-	// Started begins a run. Extensions can start one without a prompt.
 	Started     struct{}
 	ToolStarted struct{ Name string }
 	ToolEnded   struct{}
@@ -69,9 +62,7 @@ type (
 		InputTokens  int64
 		OutputTokens int64
 	}
-	// Settled ends a run: pi will not continue on its own.
 	Settled struct{ Aborted bool }
-	// Exited is the last event.
 	Exited struct{ Reason string }
 )
 
@@ -96,7 +87,6 @@ func Start(spec Spec) (*Process, error) {
 	stdout, output := io.Pipe()
 	stderr := &tail{}
 	cmd.Stdout, cmd.Stderr = output, stderr
-	// Commands that a worker left running in the background can hold these open after pi exits.
 	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -130,19 +120,15 @@ func Start(spec Spec) (*Process, error) {
 
 func (p *Process) Events() <-chan Event { return p.events }
 
-// Prompt starts a run, or steers the one in progress. Each call yields one PromptAccepted or
-// PromptRejected.
 func (p *Process) Prompt(text string) {
 	p.send(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "steer"})
 }
 
-// Abort ends the run in progress. It yields QueueCleared, and Settled once pi has stopped.
 func (p *Process) Abort() {
 	p.send(map[string]any{"type": "clear_queue"})
 	p.send(map[string]any{"type": "abort"})
 }
 
-// Stop ends the process, waits for it and discards the events that are left.
 func (p *Process) Stop() {
 	go func() {
 		for range p.events {
@@ -160,7 +146,6 @@ func (p *Process) Stop() {
 	}
 }
 
-// send ignores write errors: they mean the process is gone, which Exited reports.
 func (p *Process) send(command map[string]any) {
 	line, err := json.Marshal(command)
 	if err != nil {
@@ -182,8 +167,6 @@ func (p *Process) read(stdout io.Reader) {
 	}
 }
 
-// Most of the stream is message_update deltas and full-history records. Skipping those by their
-// prefix saves decoding them.
 var skipped = [][]byte{
 	[]byte(`{"type":"message_update"`), []byte(`{"type":"message_start"`), []byte(`{"type":"turn_end"`),
 	[]byte(`{"type":"agent_end"`), []byte(`{"type":"tool_execution_update"`),
@@ -227,7 +210,6 @@ func (p *Process) handle(line []byte) {
 			p.events <- SessionFile{Path: record.Data.SessionFile}
 		}
 	case "extension_ui_request":
-		// Nobody is there to answer a worker's dialog, and it blocks until it gets an answer.
 		switch record.Method {
 		case "select", "confirm", "input", "editor":
 			go p.send(map[string]any{"type": "extension_ui_response", "id": record.ID, "cancelled": true})
@@ -282,7 +264,6 @@ func parseReply(raw json.RawMessage) (Reply, bool) {
 	}, true
 }
 
-// tail keeps the end of what is written to it.
 type tail struct{ data []byte }
 
 func (t *tail) Write(p []byte) (int, error) {

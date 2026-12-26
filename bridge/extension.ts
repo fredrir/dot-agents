@@ -13,11 +13,9 @@ const NAME = "dot-agents";
 export default function dotAgents(pi: ExtensionAPI): void {
   let kernel: Kernel | undefined;
   let workers: Worker[] = [];
-  /** Messages for the lead that pi has not taken yet. */
   let unread: string[] = [];
   let running = false;
   let waiting = false;
-  /** True from the moment a message comes in until the model gets to see it. */
   let input = false;
   let sent: Promise<unknown> = Promise.resolve();
 
@@ -55,8 +53,6 @@ export default function dotAgents(pi: ExtensionAPI): void {
     input = false;
   });
 
-  // A message in pi's own queue is lost if the user presses Esc, and pi delivers only one per
-  // turn. So messages wait here until pi can add them to the session at once.
   pi.on("agent_start", () => setRunning(true));
   pi.on("turn_end", (event) => {
     const content = takeUnread();
@@ -108,8 +104,6 @@ export default function dotAgents(pi: ExtensionAPI): void {
       description: tool.description,
       parameters: JSON.parse(tool.parametersJson) as TSchema,
       execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
-        // pi runs the calls of one reply in parallel, but they build on each other. Marking the
-        // tools as sequential would also hold up other tools in that reply, such as bash.
         const before = sent;
         const send = async () => {
           await before;
@@ -143,7 +137,6 @@ export default function dotAgents(pi: ExtensionAPI): void {
   ) {
     let reply = { text: "", isError: false };
     if (!unread.length && !input && !ctx.hasPendingMessages()) {
-      // Waking keeps the reply, and any message in it. Canceling the call could lose one.
       signal?.addEventListener("abort", wake, { once: true });
       waiting = true;
       try {
@@ -247,7 +240,6 @@ export default function dotAgents(pi: ExtensionAPI): void {
   }
 }
 
-/** Copies the session up to, but not including, the message with this tool call. */
 function copySession(
   ctx: ExtensionContext,
   toolCallId: string,

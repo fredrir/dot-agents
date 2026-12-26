@@ -25,10 +25,8 @@ type Tool struct {
 type Call struct {
 	Tool      string
 	Arguments json.RawMessage
-	// Model and Thinking are what the calling agent uses now.
 	Model    string
 	Thinking string
-	// ForkSessionFile is a copy of the caller's session, for subagent_fork.
 	ForkSessionFile string
 }
 
@@ -77,8 +75,6 @@ func object(params ...param) json.RawMessage {
 	return schema
 }
 
-// Tools lists what an agent may call. Agents at maxDepth cannot start workers, so they have none
-// to interrupt either.
 func (k *Kernel) Tools(id string) ([]Tool, error) {
 	a, err := k.agent(id)
 	if err != nil {
@@ -97,7 +93,6 @@ func (k *Kernel) Tools(id string) ([]Tool, error) {
 	return allowed, nil
 }
 
-// SessionDir is where forked sessions belong.
 func (k *Kernel) SessionDir() string { return k.opts.SessionDir }
 
 func (k *Kernel) CallTool(ctx context.Context, id string, call Call) (string, error) {
@@ -216,8 +211,6 @@ func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call Call) (st
 	return "Interrupting " + strings.Join(names, ", ") + ".", nil
 }
 
-// waitAgent returns the messages that arrive, or why it stopped waiting. That is empty if
-// somebody ended the wait, which the caller of Wake can explain better.
 func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, error) {
 	var args struct {
 		TimeoutSeconds *float64 `json:"timeout_seconds"`
@@ -241,7 +234,6 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, er
 		k.signal()
 	}()
 	a.status = Waiting
-	// A worker that waits calls no model, so another one can run in the meantime.
 	k.releaseSlot(a)
 	k.signal()
 	reason := k.awaitMessage(ctx, a, timeout)
@@ -252,7 +244,7 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, er
 			k.sleep(ctx, nil)
 		}
 	}
-	if a.status != Idle { // the run may have ended in the meantime
+	if a.status != Idle {
 		a.status = Running
 	}
 	if err := ctx.Err(); err != nil {
@@ -264,7 +256,6 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, er
 	return reason, nil
 }
 
-// awaitMessage must be called with k.mu held.
 func (k *Kernel) awaitMessage(ctx context.Context, a *agent, timeout <-chan time.Time) string {
 	for {
 		switch {
