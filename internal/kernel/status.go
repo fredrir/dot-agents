@@ -36,9 +36,9 @@ func (u *statusUpdate) merge(next statusUpdate) {
 type statusWriter struct {
 	kernel *Kernel
 
-	mu    sync.Mutex
-	dirty map[string]statusUpdate
-	timer *time.Timer
+	mu         sync.Mutex
+	dirty      map[string]statusUpdate
+	timer      *time.Timer
 	generation uint64
 	stopped    bool
 	retry      time.Duration

@@ -12,7 +12,6 @@ type Spec struct {
 	ForwardDialogs bool
 	Model          string
 	Thinking       string
-	Mode           string
 	Extensions     []string
 	HasExtensions  bool
 	BridgeEntry    string
@@ -72,10 +71,6 @@ type Process interface {
 	Abort() error
 	AnswerDialog(requestID string, answer Answer) error
 	Stop(ctx context.Context) error
-}
-
-type ModeSetter interface {
-	SetMode(mode string) error
 }
 
 type Runtime interface {

@@ -21,10 +21,10 @@ const (
 )
 
 const (
-	DefaultSearchLimit = 50
-	MaxSearchLimit = 500
+	DefaultSearchLimit        = 50
+	MaxSearchLimit            = 500
 	DefaultSessionSearchLimit = 20
-	MaxSessionSearchLimit = 200
+	MaxSessionSearchLimit     = 200
 
 	MaxRankedMatches = 10000
 
@@ -35,9 +35,9 @@ const (
 )
 
 var (
-	ErrSearchQueryEmpty = errors.New("search query is empty")
+	ErrSearchQueryEmpty      = errors.New("search query is empty")
 	ErrSearchQueryTooComplex = errors.New("search query is too complex")
-	ErrSearchQueryInvalid = errors.New("invalid search query")
+	ErrSearchQueryInvalid    = errors.New("invalid search query")
 )
 
 type SearchHit struct {

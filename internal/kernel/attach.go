@@ -18,8 +18,8 @@ type AttachRequest struct {
 	Cwd         string
 	Model       string
 	Thinking    string
-	Root bool
-	RootToken string
+	Root        bool
+	RootToken   string
 }
 
 type AttachResult struct {

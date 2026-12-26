@@ -42,24 +42,6 @@ func GenerateRootToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-const (
-	ModeSmart  = "smart"
-	ModeNormal = "normal"
-	ModePlan   = "plan"
-	ModeAuto   = "auto"
-)
-
-func normalizeMode(mode string) (string, bool) {
-	switch mode {
-	case "", ModeSmart:
-		return ModeSmart, true
-	case ModeNormal, ModePlan, ModeAuto:
-		return mode, true
-	default:
-		return ModeSmart, false
-	}
-}
-
 type Launcher struct {
 	Command string
 	Args    []string
@@ -78,7 +60,6 @@ type Options struct {
 	NewRuntime   func(Launcher) runtime.Runtime
 	Logger       *slog.Logger
 	Now          func() time.Time
-	Mode         string
 }
 
 type Caller struct {
@@ -109,7 +90,6 @@ type Kernel struct {
 	settings     config.Settings
 	rt           runtime.Runtime
 	bridgeEntry  string
-	mode         string
 	rootAttached bool
 	slots        chan struct{}
 	live         map[string]*child
@@ -134,10 +114,6 @@ func New(opts Options) *Kernel {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	mode, valid := normalizeMode(opts.Mode)
-	if !valid {
-		logger.Warn("invalid team mode, using smart", "mode", opts.Mode)
-	}
 	settings, warnings := config.Parse(opts.SettingsJSON)
 	var rt runtime.Runtime
 	if opts.NewRuntime != nil {
@@ -160,7 +136,6 @@ func New(opts Options) *Kernel {
 		settings:    settings,
 		rt:          rt,
 		bridgeEntry: opts.BridgeEntry,
-		mode:        mode,
 		slots:       make(chan struct{}, settings.Concurrency),
 		live:        map[string]*child{},
 		scheduled:   map[string]bool{},
@@ -251,12 +226,6 @@ func (k *Kernel) ensureRoot(ctx context.Context, q *storedb.Queries, now int64) 
 	return id, nil
 }
 
-func (k *Kernel) Mode() string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.mode
-}
-
 func (k *Kernel) maxDepth() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -264,36 +233,6 @@ func (k *Kernel) maxDepth() int {
 }
 
 func canDelegate(depth, maxDepth int) bool { return depth < maxDepth }
-
-func (k *Kernel) SetMode(mode string) error {
-	normalized, valid := normalizeMode(mode)
-	if !valid {
-		return fmt.Errorf("unknown execution mode %q", mode)
-	}
-	k.mu.Lock()
-	changed := k.mode != normalized
-	k.mode = normalized
-	if changed {
-		for _, c := range k.live {
-			k.applyModeLocked(c, normalized)
-		}
-	}
-	k.mu.Unlock()
-	if changed {
-		k.journal(context.Background(), "", "mode_changed", map[string]any{"mode": normalized})
-	}
-	return nil
-}
-
-func (k *Kernel) applyModeLocked(c *child, mode string) {
-	setter, ok := c.proc.(runtime.ModeSetter)
-	if !ok {
-		return
-	}
-	if err := setter.SetMode(mode); err != nil {
-		k.log.Warn("set agent mode", "agent", c.id, "mode", mode, "err", err)
-	}
-}
 
 func (k *Kernel) Done() <-chan struct{} { return k.lifetime.Done() }
 

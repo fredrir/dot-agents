@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/fredrir/dot-agents/instructions"
-	"github.com/fredrir/dot-agents/internal/agent"
 	"github.com/fredrir/dot-agents/internal/domain"
 	"github.com/fredrir/dot-agents/internal/protocol"
 	"github.com/fredrir/dot-agents/internal/store/storedb"
@@ -55,9 +54,6 @@ func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error
 	if err := k.checkLease(ctx, call.Caller); err != nil {
 		return ToolResult{}, err
 	}
-	if blocked, ok := k.planBlocked(call); ok {
-		return blocked, nil
-	}
 	run, ok := k.handlers()[call.Name]
 	if !ok {
 		return ToolResult{Text: instructions.Render("tool.unknown_quoted", map[string]any{"Name": call.Name}), IsError: true}, nil
@@ -93,21 +89,6 @@ func (k *Kernel) capResult(agentID, tool string, result ToolResult) ToolResult {
 	}
 	result.Text = capped.Text
 	return result
-}
-
-func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
-	if k.Mode() != ModePlan {
-		return ToolResult{}, false
-	}
-	class := agent.ClassOf(call.Name)
-	if class == agent.ToolClassReadOnly {
-		return ToolResult{}, false
-	}
-	text := instructions.Render("policy.plan_blocked", map[string]any{
-		"Action": call.Name,
-		"Class":  class.String(),
-	})
-	return ToolResult{Text: text}, true
 }
 
 func decode[T any](raw json.RawMessage) (T, error) {
