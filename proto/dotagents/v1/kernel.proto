@@ -12,6 +12,8 @@ service KernelService {
   rpc CallTool(CallToolRequest) returns (CallToolResponse);
   // Ends the agent's wait_agent call, if one is running.
   rpc Wake(WakeRequest) returns (WakeResponse);
+  // Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+  rpc SetBusy(SetBusyRequest) returns (SetBusyResponse);
 }
 
 message AttachRequest {
@@ -67,3 +69,10 @@ message WakeRequest {
 }
 
 message WakeResponse {}
+
+message SetBusyRequest {
+  string agent_id = 1;
+  bool busy = 2;
+}
+
+message SetBusyResponse {}

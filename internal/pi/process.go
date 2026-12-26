@@ -25,21 +25,18 @@ type Spec struct {
 	Command    []string
 	Cwd        string
 	SessionDir string
-	// SessionID continues the session with this id, or creates it.
-	SessionID string
-	// SessionFile, if set, is used instead of SessionID.
+	// SessionFile is the session to continue. Without it, pi starts a new one and reports it.
 	SessionFile string
+	Name        string
 	Model       string
 	Thinking    string
 	Env         []string
 }
 
 func (s Spec) args() []string {
-	args := slices.Concat(s.Command[1:], []string{"--mode", "rpc", "--session-dir", s.SessionDir})
+	args := slices.Concat(s.Command[1:], []string{"--mode", "rpc", "--session-dir", s.SessionDir, "--name", s.Name})
 	if s.SessionFile != "" {
 		args = append(args, "--session", s.SessionFile)
-	} else {
-		args = append(args, "--session-id", s.SessionID)
 	}
 	if s.Model != "" {
 		args = append(args, "--model", s.Model)
@@ -54,12 +51,18 @@ func (s Spec) args() []string {
 type Event any
 
 type (
-	// PromptAccepted says whether the prompt started a run or joined the one in progress.
-	PromptAccepted struct{ Started bool }
+	SessionFile struct{ Path string }
+	// PromptAccepted says what became of the prompt: it started a run, was queued in the one in
+	// progress, or was handled by an extension, in which case no run follows.
+	PromptAccepted struct{ Disposition string }
 	PromptRejected struct{ Reason string }
-	ToolStarted    struct{ Name string }
-	ToolEnded      struct{}
-	Reply          struct {
+	// QueueCleared returns the prompts that an abort kept from the model.
+	QueueCleared struct{ Prompts []string }
+	// Started begins a run. Extensions can start one without a prompt.
+	Started     struct{}
+	ToolStarted struct{ Name string }
+	ToolEnded   struct{}
+	Reply       struct {
 		Text         string
 		StopReason   string
 		Error        string
@@ -99,6 +102,9 @@ func Start(spec Spec) (*Process, error) {
 		return nil, err
 	}
 	p := &Process{cmd: cmd, events: make(chan Event, 64), exited: make(chan struct{}), stdin: stdin}
+	if spec.SessionFile == "" {
+		p.send(map[string]any{"type": "get_state"})
+	}
 	read := make(chan struct{})
 	go func() {
 		p.read(stdout)
@@ -130,6 +136,7 @@ func (p *Process) Prompt(text string) {
 	p.send(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "steer"})
 }
 
+// Abort ends the run in progress. It yields QueueCleared, and Settled once pi has stopped.
 func (p *Process) Abort() {
 	p.send(map[string]any{"type": "clear_queue"})
 	p.send(map[string]any{"type": "abort"})
@@ -198,7 +205,9 @@ func (p *Process) handle(line []byte) {
 		ToolName string `json:"toolName"`
 		Aborted  bool   `json:"aborted"`
 		Data     struct {
-			Disposition string `json:"disposition"`
+			Disposition string   `json:"disposition"`
+			SessionFile string   `json:"sessionFile"`
+			Steering    []string `json:"steering"`
 		} `json:"data"`
 		Message json.RawMessage `json:"message"`
 	}
@@ -208,11 +217,14 @@ func (p *Process) handle(line []byte) {
 	switch record.Type {
 	case "response":
 		switch {
-		case record.Command != "prompt":
-		case record.Success:
-			p.events <- PromptAccepted{Started: record.Data.Disposition == "started"}
-		default:
+		case record.Command == "prompt" && record.Success:
+			p.events <- PromptAccepted{Disposition: record.Data.Disposition}
+		case record.Command == "prompt":
 			p.events <- PromptRejected{Reason: record.Error}
+		case record.Command == "clear_queue" && len(record.Data.Steering) > 0:
+			p.events <- QueueCleared{Prompts: record.Data.Steering}
+		case record.Command == "get_state" && record.Data.SessionFile != "":
+			p.events <- SessionFile{Path: record.Data.SessionFile}
 		}
 	case "extension_ui_request":
 		// Nobody is there to answer a worker's dialog, and it blocks until it gets an answer.
@@ -220,6 +232,8 @@ func (p *Process) handle(line []byte) {
 		case "select", "confirm", "input", "editor":
 			go p.send(map[string]any{"type": "extension_ui_response", "id": record.ID, "cancelled": true})
 		}
+	case "agent_start":
+		p.events <- Started{}
 	case "tool_execution_start":
 		p.events <- ToolStarted{Name: record.ToolName}
 	case "tool_execution_end":

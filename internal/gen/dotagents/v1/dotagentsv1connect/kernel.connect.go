@@ -41,6 +41,8 @@ const (
 	KernelServiceCallToolProcedure = "/dotagents.v1.KernelService/CallTool"
 	// KernelServiceWakeProcedure is the fully-qualified name of the KernelService's Wake RPC.
 	KernelServiceWakeProcedure = "/dotagents.v1.KernelService/Wake"
+	// KernelServiceSetBusyProcedure is the fully-qualified name of the KernelService's SetBusy RPC.
+	KernelServiceSetBusyProcedure = "/dotagents.v1.KernelService/SetBusy"
 )
 
 // KernelServiceClient is a client for the dotagents.v1.KernelService service.
@@ -51,6 +53,8 @@ type KernelServiceClient interface {
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
 	// Ends the agent's wait_agent call, if one is running.
 	Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error)
+	// Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+	SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error)
 }
 
 // NewKernelServiceClient constructs a client for the dotagents.v1.KernelService service. By
@@ -88,6 +92,12 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(kernelServiceMethods.ByName("Wake")),
 			connect.WithClientOptions(opts...),
 		),
+		setBusy: connect.NewClient[v1.SetBusyRequest, v1.SetBusyResponse](
+			httpClient,
+			baseURL+KernelServiceSetBusyProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("SetBusy")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -97,6 +107,7 @@ type kernelServiceClient struct {
 	events   *connect.Client[v1.EventsRequest, v1.EventsResponse]
 	callTool *connect.Client[v1.CallToolRequest, v1.CallToolResponse]
 	wake     *connect.Client[v1.WakeRequest, v1.WakeResponse]
+	setBusy  *connect.Client[v1.SetBusyRequest, v1.SetBusyResponse]
 }
 
 // Attach calls dotagents.v1.KernelService.Attach.
@@ -119,6 +130,11 @@ func (c *kernelServiceClient) Wake(ctx context.Context, req *connect.Request[v1.
 	return c.wake.CallUnary(ctx, req)
 }
 
+// SetBusy calls dotagents.v1.KernelService.SetBusy.
+func (c *kernelServiceClient) SetBusy(ctx context.Context, req *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error) {
+	return c.setBusy.CallUnary(ctx, req)
+}
+
 // KernelServiceHandler is an implementation of the dotagents.v1.KernelService service.
 type KernelServiceHandler interface {
 	Attach(context.Context, *connect.Request[v1.AttachRequest]) (*connect.Response[v1.AttachResponse], error)
@@ -127,6 +143,8 @@ type KernelServiceHandler interface {
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
 	// Ends the agent's wait_agent call, if one is running.
 	Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error)
+	// Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+	SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error)
 }
 
 // NewKernelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -160,6 +178,12 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(kernelServiceMethods.ByName("Wake")),
 		connect.WithHandlerOptions(opts...),
 	)
+	kernelServiceSetBusyHandler := connect.NewUnaryHandler(
+		KernelServiceSetBusyProcedure,
+		svc.SetBusy,
+		connect.WithSchema(kernelServiceMethods.ByName("SetBusy")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dotagents.v1.KernelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KernelServiceAttachProcedure:
@@ -170,6 +194,8 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 			kernelServiceCallToolHandler.ServeHTTP(w, r)
 		case KernelServiceWakeProcedure:
 			kernelServiceWakeHandler.ServeHTTP(w, r)
+		case KernelServiceSetBusyProcedure:
+			kernelServiceSetBusyHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -193,4 +219,8 @@ func (UnimplementedKernelServiceHandler) CallTool(context.Context, *connect.Requ
 
 func (UnimplementedKernelServiceHandler) Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Wake is not implemented"))
+}
+
+func (UnimplementedKernelServiceHandler) SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.SetBusy is not implemented"))
 }

@@ -1,163 +1,275 @@
 package kernel
 
 import (
-	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/pi"
 	"github.com/fredrir/dot-agents/internal/text"
 )
 
-// schedule queues a worker for its next work. It must be called with k.mu held.
-func (k *Kernel) schedule(a *agent) {
-	a.status = Queued
-	a.interrupted = false
-	a.ctx, a.cancel = context.WithCancel(k.ctx)
-	k.requestSlot(a)
+// interruptGrace is how long pi gets to end a run before its process is stopped instead.
+const interruptGrace = 5 * time.Second
+
+// worker is what the goroutine that looks after an agent knows about its pi process.
+type worker struct {
+	*Kernel
+	agent *agent
+
+	proc   *pi.Process
+	events <-chan pi.Event
+	// prompts counts the prompts pi has not responded to. running is true during a run.
+	prompts int
+	running bool
+	aborted bool
+	output  output
+	// deadline is set while an interrupt is pending, idle while there is nothing to do.
+	deadline <-chan time.Time
+	idle     <-chan time.Time
 }
 
-// live works off a worker's inbox and ends when it is empty.
+// live looks after a worker from its first message until its process is stopped. A later
+// message starts it again, and pi continues the same session.
 func (k *Kernel) live(a *agent) {
+	w := &worker{Kernel: k, agent: a}
 	for {
-		k.work(a.ctx, a)
-		k.mu.Lock()
-		a.cancel()
-		if len(a.inbox) == 0 || k.ctx.Err() != nil {
-			a.alive = false
-			k.mu.Unlock()
+		changed, more := w.next()
+		if !more {
 			return
 		}
-		k.schedule(a)
-		k.mu.Unlock()
+		select {
+		case <-w.ctx.Done():
+		case <-changed:
+		case event := <-w.events:
+			w.handle(event)
+		case <-w.deadline:
+			w.stop()
+			w.finish(instructions.Interrupted(a.name, w.shorten(a, w.output.text())))
+		case <-w.idle:
+			w.stop()
+		}
 	}
 }
 
-// work runs one pi process until it has nothing left to do. A later message starts a new
-// process, which continues the same pi session.
-func (k *Kernel) work(ctx context.Context, a *agent) {
-	defer k.releaseSlot(a)
-	if !k.acquireSlot(ctx, a) {
-		k.report(a, instructions.Interrupted(a.name, ""))
-		return
-	}
+// next does what can be done now. It returns a channel that closes when that may have changed,
+// and whether there is anything left to wait for.
+func (w *worker) next() (<-chan struct{}, bool) {
+	a := w.agent
+	for {
+		w.mu.Lock()
+		busy, changed := w.running || w.prompts > 0, w.changed
+		switch {
+		case w.ctx.Err() != nil:
+			w.releaseSlot(a)
+			w.mu.Unlock()
+			w.stop()
+			return nil, false
 
-	if err := os.MkdirAll(k.opts.SessionDir, 0o700); err != nil {
-		k.report(a, instructions.Failed(a.name, err.Error(), ""))
-		return
+		case a.interrupted && !busy: // it was still queued
+			w.mu.Unlock()
+			w.finish(instructions.Interrupted(a.name, ""))
+
+		case a.interrupted:
+			w.mu.Unlock()
+			if w.deadline == nil {
+				w.deadline = time.After(interruptGrace)
+			}
+			// pi ignores an abort that comes before it has started the run.
+			if !w.aborted && w.prompts == 0 {
+				w.aborted = true
+				w.proc.Abort()
+			}
+			return changed, true
+
+		case a.ready() && !a.waiting:
+			w.idle = nil
+			w.requestSlot(a)
+			if !a.hasSlot {
+				if a.status != Queued {
+					a.status = Queued
+					w.signal()
+				}
+				w.mu.Unlock()
+				return changed, true
+			}
+			a.status = Running
+			prompt := a.takeInbox()
+			w.signal()
+			w.mu.Unlock()
+			w.prompt(prompt)
+
+		case busy:
+			w.mu.Unlock()
+			return changed, true
+
+		default:
+			w.releaseSlot(a)
+			a.alive = w.proc != nil
+			w.mu.Unlock()
+			if w.proc == nil {
+				return nil, false
+			}
+			if w.idle == nil {
+				w.idle = time.After(time.Duration(w.opts.Config.IdleMinutes * float64(time.Minute)))
+			}
+			return changed, true
+		}
 	}
+}
+
+func (w *worker) prompt(text string) {
+	if w.proc == nil {
+		if err := w.start(); err != nil {
+			w.finish(instructions.Failed(w.agent.name, err.Error(), ""))
+			return
+		}
+	}
+	w.proc.Prompt(text)
+	w.prompts++
+}
+
+func (w *worker) start() error {
+	if err := os.MkdirAll(w.opts.SessionDir, 0o700); err != nil {
+		return err
+	}
+	a := w.agent
 	proc, err := pi.Start(pi.Spec{
-		Command: k.opts.Pi, Cwd: a.cwd,
-		SessionDir: k.opts.SessionDir, SessionID: a.sessionID, SessionFile: a.sessionFile,
+		Command: w.opts.Pi, Cwd: a.cwd, SessionDir: w.opts.SessionDir, SessionFile: a.sessionFile, Name: a.name,
 		Model: a.model, Thinking: a.thinking,
-		Env: []string{EnvSocket + "=" + k.opts.Socket, EnvAgent + "=" + a.id},
+		Env: []string{EnvSocket + "=" + w.opts.Socket, EnvAgent + "=" + a.id},
 	})
 	if err != nil {
-		k.report(a, instructions.Failed(a.name, err.Error(), ""))
-		return
+		return err
 	}
-	k.mu.Lock()
-	a.proc = proc
-	a.status = Running
-	k.mu.Unlock()
-	k.supervise(ctx, a, proc)
-
-	k.mu.Lock()
-	a.proc = nil
-	a.tool = ""
-	k.mu.Unlock()
-	k.releaseSlot(a)
-	proc.Stop()
+	w.proc, w.events = proc, proc.Events()
+	return nil
 }
 
-// supervise feeds the inbox to a process and reports the outcome of each of its runs.
-func (k *Kernel) supervise(ctx context.Context, a *agent, proc *pi.Process) {
-	var last pi.Reply
-	prompts, runs := 0, 0 // prompts without a response, and runs that have not settled
-	for {
-		if ctx.Err() != nil {
-			k.report(a, instructions.Interrupted(a.name, ""))
-			return
-		}
-		k.mu.Lock()
-		if len(a.inbox) > 0 && !a.waiting {
-			prompt := a.takeInbox()
-			k.mu.Unlock()
-			if !k.acquireSlot(ctx, a) {
-				continue
+func (w *worker) stop() {
+	if w.proc != nil {
+		w.proc.Stop()
+	}
+	w.proc, w.events, w.idle = nil, nil, nil
+	w.prompts, w.running = 0, false
+}
+
+func (w *worker) handle(event pi.Event) {
+	a := w.agent
+	switch event := event.(type) {
+	case pi.SessionFile:
+		w.update(func() { a.sessionFile = event.Path })
+	case pi.PromptAccepted:
+		w.prompts--
+		switch event.Disposition {
+		case "started":
+			w.begin()
+		case "handled":
+			if !w.running {
+				w.finish(instructions.NotRun(a.name))
 			}
-			proc.Prompt(prompt)
-			prompts++
-			continue
 		}
-		if prompts == 0 && runs == 0 {
-			k.mu.Unlock()
-			return
+	case pi.PromptRejected:
+		w.prompts--
+		if report := instructions.Failed(a.name, event.Reason, ""); w.running {
+			w.update(func() { w.deliver(a.parent, report) })
+		} else {
+			w.finish(report)
 		}
-		// pi ignores an abort that comes before it has started the run.
-		if a.interrupted && prompts == 0 {
+	case pi.QueueCleared:
+		w.update(func() { a.inbox = append(event.Prompts, a.inbox...) })
+	case pi.Started:
+		w.begin()
+	case pi.ToolStarted:
+		w.update(func() { a.tool = event.Name })
+	case pi.ToolEnded:
+		w.update(func() { a.tool = "" })
+	case pi.Reply:
+		w.output.add(event)
+		w.update(func() {
+			a.turns++
+			a.input += event.InputTokens
+			a.output += event.OutputTokens
+		})
+	case pi.Settled:
+		w.running = false
+		w.finish(w.outcome(event.Aborted))
+	case pi.Exited:
+		busy := w.running || w.prompts > 0
+		w.stop()
+		if busy {
+			w.finish(instructions.Failed(a.name, event.Reason, w.shorten(a, w.output.text())))
+		}
+	}
+}
+
+// begin notes that pi works on a run, which one of its extensions may have started.
+func (w *worker) begin() {
+	w.running = true
+	w.idle = nil
+	w.update(func() {
+		w.takeSlot(w.agent)
+		w.agent.status = Running
+	})
+}
+
+// finish tells the worker's parent how its work ended.
+func (w *worker) finish(report string) {
+	w.output = output{}
+	w.update(func() {
+		a := w.agent
+		if w.prompts == 0 { // otherwise another run follows, and an interrupt is meant for it too
 			a.interrupted = false
-			k.mu.Unlock()
-			proc.Abort()
-			continue
+			w.aborted, w.deadline = false, nil
 		}
-		changed := a.changed
-		k.mu.Unlock()
-
-		var event pi.Event
-		select {
-		case <-ctx.Done():
-			continue
-		case <-changed:
-			continue
-		case event = <-proc.Events():
-		}
-
-		switch event := event.(type) {
-		case pi.PromptAccepted:
-			prompts--
-			if event.Started {
-				runs++
-				k.update(func() { a.status = Running })
-			}
-		case pi.PromptRejected:
-			prompts--
-			k.report(a, instructions.Failed(a.name, event.Reason, ""))
-		case pi.ToolStarted:
-			k.update(func() { a.tool = event.Name })
-		case pi.ToolEnded:
-			k.update(func() { a.tool = "" })
-		case pi.Reply:
-			last = event
-			k.update(func() {
-				a.turns++
-				a.input += event.InputTokens
-				a.output += event.OutputTokens
-			})
-		case pi.Settled:
-			runs = max(0, runs-1)
-			k.report(a, k.outcome(a, last, event.Aborted))
-			last = pi.Reply{}
-		case pi.Exited:
-			k.report(a, instructions.Failed(a.name, event.Reason, k.shorten(a, last.Text)))
-			return
-		}
-	}
+		a.status, a.tool = Idle, ""
+		w.deliver(a.parent, report)
+	})
 }
 
-func (k *Kernel) outcome(a *agent, last pi.Reply, aborted bool) string {
-	answer := k.shorten(a, last.Text)
+func (w *worker) outcome(aborted bool) string {
+	name, last := w.agent.name, w.output.last
+	text := w.shorten(w.agent, w.output.text())
 	switch {
 	case aborted:
-		return instructions.Interrupted(a.name, answer)
+		return instructions.Interrupted(name, text)
 	case last.StopReason == "error":
-		return instructions.Failed(a.name, last.Error, answer)
+		return instructions.Failed(name, last.Error, text)
 	case last.StopReason == "length":
-		return instructions.Incomplete(a.name, answer)
+		return instructions.Incomplete(name, text)
 	default:
-		return instructions.Finished(a.name, answer)
+		return instructions.Finished(name, text)
 	}
+}
+
+// output collects what a run has to say. A message that arrives after the answer makes the
+// model answer again, and then both answers count.
+type output struct {
+	answers []string
+	// partial is the latest text that came with a tool call or before an error.
+	partial string
+	last    pi.Reply
+}
+
+func (o *output) add(reply pi.Reply) {
+	o.last = reply
+	switch text := strings.TrimSpace(reply.Text); {
+	case text == "":
+	case reply.StopReason == "stop":
+		o.answers = append(o.answers, text)
+		o.partial = ""
+	default:
+		o.partial = text
+	}
+}
+
+func (o *output) text() string {
+	parts := o.answers
+	if o.partial != "" {
+		parts = append(parts, o.partial)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (k *Kernel) shorten(a *agent, answer string) string {
@@ -171,19 +283,4 @@ func (k *Kernel) shorten(a *agent, answer string) string {
 		return answer // cutting it would lose the rest
 	}
 	return instructions.Shortened(strings.Count(answer, "\n")+1, len(answer), path) + "\n\n" + text.Shorten(answer, limit)
-}
-
-// report tells a worker's parent how its work ended.
-func (k *Kernel) report(a *agent, message string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	a.status = Idle
-	k.deliver(a.parent, message)
-}
-
-func (k *Kernel) update(change func()) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	change()
-	k.lead.signal()
 }

@@ -77,7 +77,8 @@ func object(params ...param) json.RawMessage {
 	return schema
 }
 
-// Tools lists what an agent may call. Agents at maxDepth cannot start workers.
+// Tools lists what an agent may call. Agents at maxDepth cannot start workers, so they have none
+// to interrupt either.
 func (k *Kernel) Tools(id string) ([]Tool, error) {
 	a, err := k.agent(id)
 	if err != nil {
@@ -85,8 +86,11 @@ func (k *Kernel) Tools(id string) ([]Tool, error) {
 	}
 	var allowed []Tool
 	for _, tool := range tools {
-		if strings.HasPrefix(tool.Name, "subagent") && a.depth >= k.opts.Config.MaxDepth {
-			continue
+		switch tool.Name {
+		case "subagent", "subagent_fork", "interrupt_agent":
+			if a.depth >= k.opts.Config.MaxDepth {
+				continue
+			}
 		}
 		allowed = append(allowed, tool)
 	}
@@ -171,6 +175,7 @@ func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (strin
 	case caller:
 		return "", errors.New("you cannot message yourself")
 	}
+	to.held = false
 	k.deliver(to, instructions.Message(caller.name, args.Message))
 	return "Sent to " + to.name + ".", nil
 }
@@ -196,113 +201,80 @@ func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call Call) (st
 		return "", err
 	}
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	target := k.byName[args.Agent]
-	idle := target != nil && target.status == Idle && len(target.inbox) == 0
-	k.mu.Unlock()
 	switch {
 	case target == nil:
 		return "", fmt.Errorf("no agent is named %q", args.Agent)
 	case !below(target, caller):
 		return "", fmt.Errorf("you did not start %s", target.name)
-	case idle:
+	}
+	names := k.interrupt(target)
+	if len(names) == 0 {
 		return target.name + " is not running.", nil
 	}
-	k.interrupt(target)
-	return "Interrupting " + target.name + ".", nil
+	return "Interrupting " + strings.Join(names, ", ") + ".", nil
 }
 
-func below(a, ancestor *agent) bool {
-	for a = a.parent; a != nil; a = a.parent {
-		if a == ancestor {
-			return true
-		}
-	}
-	return false
-}
-
+// waitAgent returns the messages that arrive, or why it stopped waiting. That is empty if
+// somebody ended the wait, which the caller of Wake can explain better.
 func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, error) {
 	var args struct {
-		TimeoutSeconds float64 `json:"timeout_seconds"`
+		TimeoutSeconds *float64 `json:"timeout_seconds"`
 	}
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
 		return "", err
 	}
 	var timeout <-chan time.Time
-	if args.TimeoutSeconds > 0 {
-		timeout = time.After(time.Duration(args.TimeoutSeconds * float64(time.Second)))
+	if args.TimeoutSeconds != nil {
+		timeout = time.After(time.Duration(*args.TimeoutSeconds * float64(time.Second)))
 	}
 
 	k.mu.Lock()
+	defer k.mu.Unlock()
 	if a.waiting {
-		k.mu.Unlock()
 		return "", errors.New("you are already waiting")
 	}
 	a.waiting, a.woken = true, false
-	k.mu.Unlock()
-	defer k.update(func() {
+	defer func() {
 		a.waiting = false
-		a.signal()
-	})
-	if a != k.lead {
-		// A worker that waits calls no model, so another one can run in the meantime.
-		k.update(func() { a.status = Waiting })
-		k.releaseSlot(a)
+		k.signal()
+	}()
+	a.status = Waiting
+	// A worker that waits calls no model, so another one can run in the meantime.
+	k.releaseSlot(a)
+	k.signal()
+	reason := k.awaitMessage(ctx, a, timeout)
+	for a != k.lead && !a.interrupted && !a.hasSlot && ctx.Err() == nil && k.ctx.Err() == nil {
+		k.requestSlot(a)
+		if !a.hasSlot {
+			a.status = Queued
+			k.sleep(ctx, nil)
+		}
 	}
-
-	reason := k.awaitInbox(ctx, a, timeout)
+	if a.status != Idle { // the run may have ended in the meantime
+		a.status = Running
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if a != k.lead && reason != wokenReason {
-		if !k.acquireSlot(ctx, a) {
-			return "", ctx.Err()
-		}
-		k.update(func() { a.status = Running })
-	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(a.inbox) > 0 {
+	if len(a.inbox) > 0 && !a.interrupted {
 		return a.takeInbox(), nil
 	}
 	return reason, nil
 }
 
-const wokenReason = "Stopped waiting."
-
-// awaitInbox returns when the inbox has something, or says why it stopped waiting.
-func (k *Kernel) awaitInbox(ctx context.Context, a *agent, timeout <-chan time.Time) string {
+// awaitMessage must be called with k.mu held.
+func (k *Kernel) awaitMessage(ctx context.Context, a *agent, timeout <-chan time.Time) string {
 	for {
-		k.mu.Lock()
-		pending, woken, changed := len(a.inbox) > 0, a.woken, a.changed
-		alone := a == k.lead && !k.anyBusy()
-		k.mu.Unlock()
 		switch {
-		case woken:
-			return wokenReason
-		case pending:
+		case len(a.inbox) > 0 || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
 			return ""
-		case alone:
-			return "No worker is running."
+		case !k.othersBusy(a):
+			return instructions.NobodyWorking
 		}
-		select {
-		case <-changed:
-		case <-timeout:
-			return "Nothing arrived in time."
-		case <-ctx.Done():
-			return ""
-		case <-k.ctx.Done():
-			return wokenReason
+		if k.sleep(ctx, timeout) {
+			return instructions.NothingInTime
 		}
 	}
-}
-
-// anyBusy must be called with k.mu held. A worker that only waits does not count: if the lead
-// waited for it too, nobody would ever continue.
-func (k *Kernel) anyBusy() bool {
-	for _, a := range k.agents[1:] {
-		if a.status == Queued || a.status == Running || len(a.inbox) > 0 {
-			return true
-		}
-	}
-	return false
 }

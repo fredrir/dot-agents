@@ -9,7 +9,7 @@
       "type": "string"
     },
     "concurrency": {
-      "description": "How many workers may run at the same time. The rest are queued. The lead is not counted, and neither is a worker in wait_agent.",
+      "description": "How many workers may run at the same time. The rest are queued. The lead is not counted, and neither is a worker in wait_agent. A worker that one of its own extensions sets to work starts at once, even if that is one too many.",
       "type": "integer",
       "minimum": 1,
       "default": 8
@@ -28,6 +28,12 @@
       "type": "integer",
       "minimum": 1,
       "default": 1
+    },
+    "idleMinutes": {
+      "description": "How long the pi process of an idle worker is kept. Until then, follow-ups start faster and extensions can finish background work. Each process uses about 90 MB. A stopped worker still continues its conversation when it gets a message.",
+      "type": "number",
+      "minimum": 0,
+      "default": 5
     },
     "answerLimit": {
       "description": "Longest worker answer, in bytes, that is passed on whole. A longer one is saved to a file and passed on as its start, its end and excerpts from the middle.",

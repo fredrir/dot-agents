@@ -8,8 +8,9 @@
   "scripts": {
     "gen": "buf generate",
     "build": "go build -o bin/dot-agents ./cmd/dot-agents",
-    "lint": "bun check && oxlint --type-aware index.ts bridge/*.ts && go tool -modfile=tools.mod golangci-lint run ./...",
-    "format": "prettier --write . && go tool -modfile=tools.mod golangci-lint fmt"
+    "lint": "bun check && oxlint --type-aware index.ts bridge/*.ts test/*.ts && go tool -modfile=tools.mod golangci-lint run ./...",
+    "format": "prettier --write . && go tool -modfile=tools.mod golangci-lint fmt",
+    "test": "bun run build && bun test"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",

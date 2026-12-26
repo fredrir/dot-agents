@@ -70,3 +70,11 @@ func (s service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) (
 	}
 	return connect.NewResponse(&v1.WakeResponse{}), nil
 }
+
+func (s service) SetBusy(_ context.Context, req *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error) {
+	if req.Msg.GetAgentId() != s.kernel.LeadID() {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only the lead reports this"))
+	}
+	s.kernel.SetLeadBusy(req.Msg.GetBusy())
+	return connect.NewResponse(&v1.SetBusyResponse{}), nil
+}

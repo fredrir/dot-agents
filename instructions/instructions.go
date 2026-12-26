@@ -1,4 +1,4 @@
-// Package instructions holds every word dot-agents says to a model.
+// Package instructions holds what dot-agents says to a model.
 package instructions
 
 import "fmt"
@@ -16,13 +16,16 @@ const (
 	SendMessageAgent = "Name from list_agents, or lead."
 	SendMessageText  = "The message."
 
-	WaitAgent        = "Wait for the next message or answer and return it. Returns early if the user writes or no worker is running."
-	WaitAgentTimeout = "Longest wait in seconds. Default: no limit."
+	WaitAgent        = "Wait for the next message or answer and return it. Returns early if the user writes or nobody else is working."
+	WaitAgentTimeout = "Longest wait in seconds. 0 only checks. Default: no limit."
 
 	ListAgents = "List all workers and their status."
 
-	InterruptAgent     = "Stop a worker you started. It keeps its conversation, so send_message can continue it."
+	InterruptAgent     = "Stop a worker you started, and the workers it started. Send it a message to continue."
 	InterruptAgentName = "Name from list_agents."
+
+	NothingInTime = "Nothing arrived in time."
+	NobodyWorking = "Nobody else is working."
 )
 
 func Task(name, parent, prompt string) string {
@@ -48,6 +51,10 @@ func Incomplete(name, answer string) string {
 
 func Interrupted(name, output string) string {
 	return withOutput(name+" was interrupted.", output)
+}
+
+func NotRun(name string) string {
+	return name + " did not run: another extension in its pi took the message."
 }
 
 func Failed(name, reason, output string) string {

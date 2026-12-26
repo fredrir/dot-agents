@@ -32,14 +32,14 @@ describes them and holds their defaults.
 
 ## Tools
 
-| Tool              | Does                                             |
-| ----------------- | ------------------------------------------------ |
-| `subagent`        | Starts a worker on a task                        |
-| `subagent_fork`   | Starts a worker with a copy of the conversation  |
-| `send_message`    | Messages any agent, also between workers         |
-| `wait_agent`      | Waits for the next message or answer             |
-| `list_agents`     | Lists the workers and their status               |
-| `interrupt_agent` | Stops a worker, which can be continued afterward |
+| Tool              | Does                                            |
+| ----------------- | ----------------------------------------------- |
+| `subagent`        | Starts a worker on a task                       |
+| `subagent_fork`   | Starts a worker with a copy of the conversation |
+| `send_message`    | Messages any agent, also between workers        |
+| `wait_agent`      | Waits for the next message or answer            |
+| `list_agents`     | Lists the workers and their status              |
+| `interrupt_agent` | Stops a worker and the workers below it         |
 
 `/dot-agents` lists, messages and interrupts workers by hand.
 
@@ -56,9 +56,19 @@ pi (lead) ── bridge/ ── socket ── kernel ── pi --mode rpc (worke
 | `internal/kernel` | Workers, messages and tools, all in memory until the lead's pi ends |
 | `internal/pi`     | One worker process, driven over pi's RPC mode                       |
 | `internal/text`   | Cleans and shortens what workers pass on                            |
-| `instructions/`   | Every word that dot-agents says to a model                          |
+| `instructions/`   | What dot-agents says to a model                                     |
 | `config/`         | Settings and their schema                                           |
+| `test/`           | End-to-end tests and their fake model                               |
 | `proto/`          | The calls between bridge and kernel; `bun run gen` after a change   |
 
-A worker's process runs only while it has work. A later message starts it again with its earlier
-conversation. Sessions and long answers are saved in `~/.pi/agent/dot-agents/<lead session>/`.
+An idle worker's process is stopped after `idleMinutes`. A later message starts it again with its
+earlier conversation. Sessions and long answers are saved in
+`~/.pi/agent/dot-agents/<lead session>/`.
+
+## Develop
+
+```sh
+bun run test   # real pi processes against a fake local model
+bun run lint
+bun run format
+```

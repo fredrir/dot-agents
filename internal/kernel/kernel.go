@@ -5,15 +5,15 @@ package kernel
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fredrir/dot-agents/config"
-	"github.com/fredrir/dot-agents/internal/pi"
 	"github.com/fredrir/dot-agents/internal/text"
 )
 
@@ -46,44 +46,36 @@ const (
 )
 
 type agent struct {
-	id, name    string
-	parent      *agent
-	depth       int
-	cwd         string
-	model       string
-	thinking    string
-	sessionID   string
-	sessionFile string
+	id, name string
+	parent   *agent
+	depth    int
+	cwd      string
+	model    string
+	thinking string
 
 	// The rest is guarded by Kernel.mu.
-	status  Status
-	tool    string
-	turns   int
-	input   int64
-	output  int64
-	answers int
-	inbox   []string
-	// changed is closed and replaced whenever something this agent may wait for has happened.
-	changed chan struct{}
-	// alive is true while a goroutine works off the inbox.
+	sessionFile string
+	status      Status
+	tool        string
+	turns       int
+	input       int64
+	output      int64
+	inbox       []string
+	// alive is true while a goroutine looks after this worker.
 	alive bool
-	// waiting is true while wait_agent owns the inbox.
+	// held keeps the inbox back after an interrupt, until somebody sends a message.
+	held bool
+	// interrupted is true from an interrupt until the work it should end has ended.
+	interrupted bool
+	// waiting is true while wait_agent owns the inbox. woken ends the wait.
 	waiting bool
 	woken   bool
-	// slot is nil if the worker has not asked for one, and closed once it has it.
-	slot chan struct{}
-	proc *pi.Process
-	// interrupted asks supervise to abort the current run.
-	interrupted bool
-	// ctx covers the work the agent is queued for or doing. cancel ends it before pi has started.
-	ctx    context.Context
-	cancel context.CancelFunc
+	// hasSlot is true while the worker may call models.
+	hasSlot bool
 }
 
-func (a *agent) signal() {
-	close(a.changed)
-	a.changed = make(chan struct{})
-}
+// ready says whether the agent has messages it should work on.
+func (a *agent) ready() bool { return len(a.inbox) > 0 && !a.held }
 
 func (a *agent) takeInbox() string {
 	messages := strings.Join(a.inbox, "\n\n")
@@ -98,12 +90,14 @@ type Kernel struct {
 	wg     sync.WaitGroup
 	lead   *agent
 
-	mu     sync.Mutex
-	byID   map[string]*agent
-	byName map[string]*agent
-	agents []*agent
-	free   int
-	queue  []*agent
+	mu sync.Mutex
+	// changed is closed and replaced whenever anything below has changed.
+	changed chan struct{}
+	byID    map[string]*agent
+	byName  map[string]*agent
+	agents  []*agent
+	free    int
+	queue   []*agent
 }
 
 func New(opts Options) *Kernel {
@@ -111,8 +105,9 @@ func New(opts Options) *Kernel {
 	k := &Kernel{
 		opts: opts, ctx: ctx, cancel: cancel,
 		byID: map[string]*agent{}, byName: map[string]*agent{}, free: opts.Config.Concurrency,
+		changed: make(chan struct{}),
 	}
-	k.lead = &agent{name: LeadName, cwd: opts.Cwd, status: Running}
+	k.lead = &agent{name: LeadName, cwd: opts.Cwd, status: Idle}
 	k.add(k.lead)
 	return k
 }
@@ -129,7 +124,6 @@ func (k *Kernel) Close() {
 
 func (k *Kernel) add(a *agent) {
 	a.id = rand.Text()
-	a.changed = make(chan struct{})
 	k.byID[a.id] = a
 	k.byName[a.name] = a
 	k.agents = append(k.agents, a)
@@ -164,39 +158,76 @@ func (k *Kernel) spawn(parent *agent, name string, worker *agent, task func(name
 		return "", fmt.Errorf("%s already exists; choose another name, or continue it with send_message", name)
 	}
 	worker.name, worker.parent, worker.depth, worker.status = name, parent, parent.depth+1, Idle
-	worker.sessionID = strings.ReplaceAll(name, "/", ".") + "-" + strings.ToLower(rand.Text()[:8])
 	k.add(worker)
 	k.deliver(worker, task(name))
 	return name, nil
 }
 
-// deliver puts a message in an agent's inbox and starts the agent if it is idle. It must be
-// called with k.mu held.
+// deliver puts a message in an agent's inbox and starts the agent if it is not running. It must
+// be called with k.mu held.
 func (k *Kernel) deliver(to *agent, message string) {
-	if k.ctx.Err() != nil {
-		return
-	}
 	to.inbox = append(to.inbox, text.Clean(message))
-	if to != k.lead && !to.alive {
+	if to != k.lead && !to.alive && to.ready() && k.ctx.Err() == nil {
 		to.alive = true
-		k.schedule(to)
 		k.wg.Go(func() { k.live(to) })
 	}
-	to.signal()
-	k.lead.signal()
+	k.signal()
 }
 
-func (k *Kernel) interrupt(a *agent) {
+// signal must be called with k.mu held.
+func (k *Kernel) signal() {
+	close(k.changed)
+	k.changed = make(chan struct{})
+}
+
+// sleep waits until something has changed, and reports whether the timeout came first. It must
+// be called with k.mu held, and lets go of it while it waits.
+func (k *Kernel) sleep(ctx context.Context, timeout <-chan time.Time) bool {
+	changed := k.changed
+	k.mu.Unlock()
+	defer k.mu.Lock()
+	select {
+	case <-changed:
+	case <-ctx.Done():
+	case <-k.ctx.Done():
+	case <-timeout:
+		return true
+	}
+	return false
+}
+
+func (k *Kernel) update(change func()) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	a.inbox = nil
-	a.woken = true
-	if a.proc != nil {
-		a.interrupted = true
-	} else {
-		a.cancel()
+	change()
+	k.signal()
+}
+
+// interrupt stops an agent and everyone below it, and returns the names of those that were
+// working. It must be called with k.mu held. Messages they have not seen stay in their inbox.
+func (k *Kernel) interrupt(target *agent) []string {
+	var names []string
+	for _, a := range k.agents {
+		if a != target && !below(a, target) {
+			continue
+		}
+		if a.status != Idle || a.ready() {
+			a.interrupted = true
+			names = append(names, a.name)
+		}
+		a.held = true
 	}
-	a.signal()
+	k.signal()
+	return names
+}
+
+func below(a, ancestor *agent) bool {
+	for a = a.parent; a != nil; a = a.parent {
+		if a == ancestor {
+			return true
+		}
+	}
+	return false
 }
 
 // Wake ends the agent's wait_agent call, if one is running.
@@ -205,18 +236,36 @@ func (k *Kernel) Wake(id string) error {
 	if err != nil {
 		return err
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	a.woken = true
-	a.signal()
+	k.update(func() { a.woken = true })
 	return nil
 }
 
+// SetLeadBusy says whether the lead is in a run.
+func (k *Kernel) SetLeadBusy(busy bool) {
+	k.update(func() {
+		k.lead.status = Idle
+		if busy {
+			k.lead.status = Running
+		}
+	})
+}
+
+// othersBusy says whether anyone else may still send this agent something. Agents that only
+// wait do not count, or they could wait for each other forever. It must be called with k.mu held.
+func (k *Kernel) othersBusy(than *agent) bool {
+	for _, a := range k.agents {
+		if a != than && (a.status == Queued || a.status == Running || a.ready()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (k *Kernel) saveAnswer(a *agent, answer string) (string, error) {
-	k.mu.Lock()
-	a.answers++
-	name := fmt.Sprintf("%s-answer-%d.md", a.sessionID, a.answers)
-	k.mu.Unlock()
-	path := filepath.Join(k.opts.SessionDir, name)
-	return path, os.WriteFile(path, []byte(answer), 0o600)
+	file, err := os.CreateTemp(k.opts.SessionDir, strings.ReplaceAll(a.name, "/", ".")+"-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = file.WriteString(answer)
+	return file.Name(), errors.Join(err, file.Close())
 }

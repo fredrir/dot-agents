@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dotagents/v1/kernel.proto.
  */
 export const file_dotagents_v1_kernel: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb3RhZ2VudHMvdjEva2VybmVsLnByb3RvEgxkb3RhZ2VudHMudjEiIQoNQXR0YWNoUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJICg5BdHRhY2hSZXNwb25zZRIhCgV0b29scxgBIAMoCzISLmRvdGFnZW50cy52MS5Ub29sEhMKC3Nlc3Npb25fZGlyGAIgASgJIlEKBFRvb2wSDAoEbmFtZRgBIAEoCRINCgVsYWJlbBgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIXCg9wYXJhbWV0ZXJzX2pzb24YBCABKAkiIQoNRXZlbnRzUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJJCg5FdmVudHNSZXNwb25zZRIQCghtZXNzYWdlcxgBIAMoCRIlCgd3b3JrZXJzGAIgAygLMhQuZG90YWdlbnRzLnYxLldvcmtlciJwCgZXb3JrZXISDAoEbmFtZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDAoEdG9vbBgDIAEoCRINCgV0dXJucxgEIAEoBRIUCgxpbnB1dF90b2tlbnMYBSABKAMSFQoNb3V0cHV0X3Rva2VucxgGIAEoAyKFAQoPQ2FsbFRvb2xSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSDQoFbW9kZWwYBCABKAkSEAoIdGhpbmtpbmcYBSABKAkSGQoRZm9ya19zZXNzaW9uX2ZpbGUYBiABKAkiMgoQQ2FsbFRvb2xSZXNwb25zZRIMCgR0ZXh0GAEgASgJEhAKCGlzX2Vycm9yGAIgASgIIh8KC1dha2VSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJIg4KDFdha2VSZXNwb25zZTKlAgoNS2VybmVsU2VydmljZRJDCgZBdHRhY2gSGy5kb3RhZ2VudHMudjEuQXR0YWNoUmVxdWVzdBocLmRvdGFnZW50cy52MS5BdHRhY2hSZXNwb25zZRJFCgZFdmVudHMSGy5kb3RhZ2VudHMudjEuRXZlbnRzUmVxdWVzdBocLmRvdGFnZW50cy52MS5FdmVudHNSZXNwb25zZTABEkkKCENhbGxUb29sEh0uZG90YWdlbnRzLnYxLkNhbGxUb29sUmVxdWVzdBoeLmRvdGFnZW50cy52MS5DYWxsVG9vbFJlc3BvbnNlEj0KBFdha2USGS5kb3RhZ2VudHMudjEuV2FrZVJlcXVlc3QaGi5kb3RhZ2VudHMudjEuV2FrZVJlc3BvbnNlQkVaQ2dpdGh1Yi5jb20vZnJlZHJpci9kb3QtYWdlbnRzL2ludGVybmFsL2dlbi9kb3RhZ2VudHMvdjE7ZG90YWdlbnRzdjFiBnByb3RvMw");
+  fileDesc("Chlkb3RhZ2VudHMvdjEva2VybmVsLnByb3RvEgxkb3RhZ2VudHMudjEiIQoNQXR0YWNoUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJICg5BdHRhY2hSZXNwb25zZRIhCgV0b29scxgBIAMoCzISLmRvdGFnZW50cy52MS5Ub29sEhMKC3Nlc3Npb25fZGlyGAIgASgJIlEKBFRvb2wSDAoEbmFtZRgBIAEoCRINCgVsYWJlbBgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIXCg9wYXJhbWV0ZXJzX2pzb24YBCABKAkiIQoNRXZlbnRzUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJJCg5FdmVudHNSZXNwb25zZRIQCghtZXNzYWdlcxgBIAMoCRIlCgd3b3JrZXJzGAIgAygLMhQuZG90YWdlbnRzLnYxLldvcmtlciJwCgZXb3JrZXISDAoEbmFtZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDAoEdG9vbBgDIAEoCRINCgV0dXJucxgEIAEoBRIUCgxpbnB1dF90b2tlbnMYBSABKAMSFQoNb3V0cHV0X3Rva2VucxgGIAEoAyKFAQoPQ2FsbFRvb2xSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSDQoFbW9kZWwYBCABKAkSEAoIdGhpbmtpbmcYBSABKAkSGQoRZm9ya19zZXNzaW9uX2ZpbGUYBiABKAkiMgoQQ2FsbFRvb2xSZXNwb25zZRIMCgR0ZXh0GAEgASgJEhAKCGlzX2Vycm9yGAIgASgIIh8KC1dha2VSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJIg4KDFdha2VSZXNwb25zZSIwCg5TZXRCdXN5UmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCRIMCgRidXN5GAIgASgIIhEKD1NldEJ1c3lSZXNwb25zZTLtAgoNS2VybmVsU2VydmljZRJDCgZBdHRhY2gSGy5kb3RhZ2VudHMudjEuQXR0YWNoUmVxdWVzdBocLmRvdGFnZW50cy52MS5BdHRhY2hSZXNwb25zZRJFCgZFdmVudHMSGy5kb3RhZ2VudHMudjEuRXZlbnRzUmVxdWVzdBocLmRvdGFnZW50cy52MS5FdmVudHNSZXNwb25zZTABEkkKCENhbGxUb29sEh0uZG90YWdlbnRzLnYxLkNhbGxUb29sUmVxdWVzdBoeLmRvdGFnZW50cy52MS5DYWxsVG9vbFJlc3BvbnNlEj0KBFdha2USGS5kb3RhZ2VudHMudjEuV2FrZVJlcXVlc3QaGi5kb3RhZ2VudHMudjEuV2FrZVJlc3BvbnNlEkYKB1NldEJ1c3kSHC5kb3RhZ2VudHMudjEuU2V0QnVzeVJlcXVlc3QaHS5kb3RhZ2VudHMudjEuU2V0QnVzeVJlc3BvbnNlQkVaQ2dpdGh1Yi5jb20vZnJlZHJpci9kb3QtYWdlbnRzL2ludGVybmFsL2dlbi9kb3RhZ2VudHMvdjE7ZG90YWdlbnRzdjFiBnByb3RvMw");
 
 /**
  * @generated from message dotagents.v1.AttachRequest
@@ -259,6 +259,41 @@ export const WakeResponseSchema: GenMessage<WakeResponse> = /*@__PURE__*/
   messageDesc(file_dotagents_v1_kernel, 9);
 
 /**
+ * @generated from message dotagents.v1.SetBusyRequest
+ */
+export type SetBusyRequest = Message<"dotagents.v1.SetBusyRequest"> & {
+  /**
+   * @generated from field: string agent_id = 1;
+   */
+  agentId: string;
+
+  /**
+   * @generated from field: bool busy = 2;
+   */
+  busy: boolean;
+};
+
+/**
+ * Describes the message dotagents.v1.SetBusyRequest.
+ * Use `create(SetBusyRequestSchema)` to create a new message.
+ */
+export const SetBusyRequestSchema: GenMessage<SetBusyRequest> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 10);
+
+/**
+ * @generated from message dotagents.v1.SetBusyResponse
+ */
+export type SetBusyResponse = Message<"dotagents.v1.SetBusyResponse"> & {
+};
+
+/**
+ * Describes the message dotagents.v1.SetBusyResponse.
+ * Use `create(SetBusyResponseSchema)` to create a new message.
+ */
+export const SetBusyResponseSchema: GenMessage<SetBusyResponse> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 11);
+
+/**
  * The agent id is a random secret known only to the kernel and that agent.
  *
  * @generated from service dotagents.v1.KernelService
@@ -299,6 +334,16 @@ export const KernelService: GenService<{
     methodKind: "unary";
     input: typeof WakeRequestSchema;
     output: typeof WakeResponseSchema;
+  },
+  /**
+   * Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+   *
+   * @generated from rpc dotagents.v1.KernelService.SetBusy
+   */
+  setBusy: {
+    methodKind: "unary";
+    input: typeof SetBusyRequestSchema;
+    output: typeof SetBusyResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dotagents_v1_kernel, 0);

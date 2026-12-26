@@ -13,6 +13,12 @@ const NAME = "dot-agents";
 export default function dotAgents(pi: ExtensionAPI): void {
   let kernel: Kernel | undefined;
   let workers: Worker[] = [];
+  /** Messages for the lead that pi has not taken yet. */
+  let unread: string[] = [];
+  let running = false;
+  let waiting = false;
+  /** True from the moment a message comes in until the model gets to see it. */
+  let input = false;
   let sent: Promise<unknown> = Promise.resolve();
 
   pi.on("session_start", async (_event, ctx) => {
@@ -32,10 +38,64 @@ export default function dotAgents(pi: ExtensionAPI): void {
     const closing = kernel;
     kernel = undefined;
     ctx.ui.setStatus(NAME, undefined);
+    const unfinished = workers.filter((worker) => worker.status !== "idle");
+    if (unfinished.length)
+      unread.push(
+        `The session was closed or reloaded, which stopped these workers before they finished: ${unfinished.map((worker) => worker.name).join(", ")}.`,
+      );
+    show(takeUnread(), false);
     await closing?.stop?.();
   });
 
-  pi.on("input", () => wake());
+  pi.on("input", () => {
+    input = true;
+    wake();
+  });
+  pi.on("turn_start", () => {
+    input = false;
+  });
+
+  // A message in pi's own queue is lost if the user presses Esc, and pi delivers only one per
+  // turn. So messages wait here until pi can add them to the session at once.
+  pi.on("agent_start", () => setRunning(true));
+  pi.on("turn_end", (event) => {
+    const content = takeUnread();
+    if (!content) return undefined;
+    return {
+      entries: [
+        ...event.entries,
+        { type: "custom_message", customType: NAME, content, display: true },
+      ],
+      continue: true,
+    };
+  });
+  pi.on("agent_settled", (event) => {
+    setRunning(false);
+    show(takeUnread(), !event.aborted);
+  });
+
+  function setRunning(busy: boolean): void {
+    running = busy;
+    const lead = kernel?.exited && kernel;
+    if (lead)
+      sent = sent
+        .then(() => lead.client.setBusy({ agentId: lead.agentId, busy }))
+        .catch(() => {});
+  }
+
+  function takeUnread(): string {
+    const content = unread.join("\n\n");
+    unread = [];
+    return content;
+  }
+
+  function show(content: string, triggerTurn: boolean): void {
+    if (content)
+      pi.sendMessage(
+        { customType: NAME, content, display: true },
+        { triggerTurn },
+      );
+  }
 
   function wake(): void {
     kernel?.client.wake({ agentId: kernel.agentId }).catch(() => {});
@@ -48,38 +108,53 @@ export default function dotAgents(pi: ExtensionAPI): void {
       description: tool.description,
       parameters: JSON.parse(tool.parametersJson) as TSchema,
       execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
-        if (tool.name === "wait_agent" && ctx.hasPendingMessages())
-          return {
-            content: [{ type: "text", text: "Stopped waiting." }],
-            details: undefined,
-          };
-        // Waking keeps the reply, and any message in it. Canceling the call could lose one.
-        signal?.addEventListener("abort", wake, { once: true });
-        try {
-          // pi runs the calls of one reply in parallel, but they build on each other. Marking
-          // the tools as sequential would also hold up other tools in that reply, such as bash.
-          const reply = sent.then(() =>
-            call(
-              tool.name,
-              params,
-              ctx,
-              tool.name === "subagent_fork"
-                ? copySession(ctx, toolCallId, sessionDir)
-                : undefined,
-            ),
-          );
-          if (tool.name !== "wait_agent") sent = reply.catch(() => {});
-          const { text, isError } = await reply;
-          return {
-            content: [{ type: "text", text }],
-            details: undefined,
-            isError,
-          };
-        } finally {
-          signal?.removeEventListener("abort", wake);
-        }
+        // pi runs the calls of one reply in parallel, but they build on each other. Marking the
+        // tools as sequential would also hold up other tools in that reply, such as bash.
+        const before = sent;
+        const send = async () => {
+          await before;
+          return tool.name === "wait_agent"
+            ? wait(params, signal, ctx)
+            : call(
+                tool.name,
+                params,
+                ctx,
+                tool.name === "subagent_fork"
+                  ? copySession(ctx, toolCallId, sessionDir)
+                  : undefined,
+              );
+        };
+        const reply = send();
+        if (tool.name !== "wait_agent") sent = reply.catch(() => {});
+        const { text, isError } = await reply;
+        return {
+          content: [{ type: "text", text }],
+          details: undefined,
+          isError,
+        };
       },
     });
+  }
+
+  async function wait(
+    params: unknown,
+    signal: AbortSignal | undefined,
+    ctx: ExtensionContext,
+  ) {
+    let reply = { text: "", isError: false };
+    if (!unread.length && !input && !ctx.hasPendingMessages()) {
+      // Waking keeps the reply, and any message in it. Canceling the call could lose one.
+      signal?.addEventListener("abort", wake, { once: true });
+      waiting = true;
+      try {
+        reply = await call("wait_agent", params, ctx);
+      } finally {
+        waiting = false;
+        signal?.removeEventListener("abort", wake);
+      }
+    }
+    const text = [takeUnread(), reply.text].filter(Boolean).join("\n\n");
+    return { text: text || "Stopped waiting.", isError: reply.isError };
   }
 
   async function call(
@@ -101,44 +176,41 @@ export default function dotAgents(pi: ExtensionAPI): void {
 
   async function follow(from: Kernel, ctx: ExtensionContext): Promise<void> {
     let status: string | undefined;
+    let problem = "";
     try {
-      for await (const update of from.client.events({
-        agentId: from.agentId,
-      })) {
+      const updates = from.client.events({ agentId: from.agentId });
+      for await (const update of updates) {
         if (kernel !== from) return;
         workers = update.workers;
         const next = summary(workers);
         if (next !== status) ctx.ui.setStatus(NAME, (status = next));
-        if (update.messages.length)
-          pi.sendMessage(
-            {
-              customType: NAME,
-              content: update.messages.join("\n\n"),
-              display: true,
-            },
-            { deliverAs: "steer", triggerTurn: true },
-          );
+        unread.push(...update.messages);
+        if (waiting && unread.length) wake();
+        else if (!running) show(takeUnread(), true);
       }
     } catch (error) {
-      if (kernel !== from) return;
-      const reason = (await from.exited) || message(error);
-      kernel = undefined;
-      ctx.ui.setStatus(NAME, undefined);
-      ctx.ui.notify(
-        `${NAME} stopped, and its workers with it: ${reason}`,
-        "error",
-      );
+      problem = message(error);
     }
+    if (kernel !== from) return;
+    kernel = undefined;
+    workers = [];
+    ctx.ui.setStatus(NAME, undefined);
+    const reason = (await from.exited) || problem || "it was told to";
+    ctx.ui.notify(
+      `${NAME} stopped, and its workers with it: ${reason}. /reload starts it again.`,
+      "error",
+    );
   }
 
   pi.registerCommand(NAME, {
     description: "List, message or interrupt workers",
     handler: async (args, ctx) => {
-      const [action, agent, ...words] = args.split(/\s+/).filter(Boolean);
+      const [, action, agent, text] =
+        /^\s*(\S*)\s*(\S*)\s*([\s\S]*)$/.exec(args) ?? [];
       try {
         if (!action) await pick(ctx);
-        else if (action === "message" && agent && words.length)
-          await act(ctx, "send_message", { agent, message: words.join(" ") });
+        else if (action === "message" && agent && text)
+          await act(ctx, "send_message", { agent, message: text });
         else if (action === "interrupt" && agent)
           await act(ctx, "interrupt_agent", { agent });
         else

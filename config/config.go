@@ -16,11 +16,12 @@ import (
 var schemaJSON []byte
 
 type Config struct {
-	Concurrency int    `json:"concurrency"`
-	Model       string `json:"model"`
-	Thinking    string `json:"thinking"`
-	MaxDepth    int    `json:"maxDepth"`
-	AnswerLimit int    `json:"answerLimit"`
+	Concurrency int     `json:"concurrency"`
+	Model       string  `json:"model"`
+	Thinking    string  `json:"thinking"`
+	MaxDepth    int     `json:"maxDepth"`
+	IdleMinutes float64 `json:"idleMinutes"`
+	AnswerLimit int     `json:"answerLimit"`
 }
 
 // Load reads the file at path. A missing file means all defaults.

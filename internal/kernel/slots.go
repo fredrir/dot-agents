@@ -1,57 +1,47 @@
 package kernel
 
-import (
-	"context"
-	"slices"
-)
+import "slices"
 
 // Only as many workers as there are slots may call models at the same time. Free slots go to
-// workers in the order they asked.
+// workers in the order they asked. All of this must be called with k.mu held.
 
-// requestSlot must be called with k.mu held.
 func (k *Kernel) requestSlot(a *agent) {
-	if a.slot != nil {
+	if a.hasSlot || slices.Contains(k.queue, a) {
 		return
 	}
-	a.slot = make(chan struct{})
 	k.queue = append(k.queue, a)
 	k.grantSlots()
 }
 
+// takeSlot is for work that has already started. It gives a slot even if none is free.
+func (k *Kernel) takeSlot(a *agent) {
+	if a.hasSlot {
+		return
+	}
+	k.leaveQueue(a)
+	a.hasSlot = true
+	k.free--
+}
+
+// releaseSlot gives up the slot, or the place in the queue.
+func (k *Kernel) releaseSlot(a *agent) {
+	k.leaveQueue(a)
+	if a.hasSlot {
+		a.hasSlot = false
+		k.free++
+		k.grantSlots()
+	}
+}
+
+func (k *Kernel) leaveQueue(a *agent) {
+	k.queue = slices.DeleteFunc(k.queue, func(queued *agent) bool { return queued == a })
+}
+
 func (k *Kernel) grantSlots() {
 	for k.free > 0 && len(k.queue) > 0 {
-		k.free--
-		close(k.queue[0].slot)
+		k.queue[0].hasSlot = true
 		k.queue = k.queue[1:]
+		k.free--
+		k.signal()
 	}
-}
-
-// acquireSlot waits until the worker may call models. It returns at once if it already may.
-func (k *Kernel) acquireSlot(ctx context.Context, a *agent) bool {
-	k.mu.Lock()
-	k.requestSlot(a)
-	granted := a.slot
-	k.mu.Unlock()
-	select {
-	case <-granted:
-		return ctx.Err() == nil
-	case <-ctx.Done():
-		return false
-	}
-}
-
-// releaseSlot gives the slot back, or the place in the queue.
-func (k *Kernel) releaseSlot(a *agent) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if a.slot == nil {
-		return
-	}
-	a.slot = nil
-	if i := slices.Index(k.queue, a); i >= 0 {
-		k.queue = slices.Delete(k.queue, i, i+1)
-		return
-	}
-	k.free++
-	k.grantSlots()
 }
