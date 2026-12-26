@@ -40,7 +40,7 @@ func (k *Kernel) live(a *agent) {
 			w.handle(event)
 		case <-w.deadline:
 			w.stop()
-			w.finish(instructions.Interrupted(a.name, w.shorten(a, w.output.text())))
+			w.finish(w.report(instructions.Interrupted, w.shorten(a, w.output.text())))
 		case <-w.idle:
 			w.stop()
 		}
@@ -61,7 +61,7 @@ func (w *worker) next() (<-chan struct{}, bool) {
 
 		case a.interrupted && !busy:
 			w.mu.Unlock()
-			w.finish(instructions.Interrupted(a.name, ""))
+			w.finish(w.report(instructions.Interrupted, ""))
 
 		case a.interrupted:
 			w.mu.Unlock()
@@ -113,7 +113,7 @@ func (w *worker) next() (<-chan struct{}, bool) {
 func (w *worker) prompt(text string) {
 	if w.proc == nil {
 		if err := w.start(); err != nil {
-			w.finish(instructions.Failed(w.agent.name, err.Error(), ""))
+			w.finish(w.report(instructions.Failed, "", "reason", err.Error()))
 			return
 		}
 	}
@@ -158,12 +158,12 @@ func (w *worker) handle(event pi.Event) {
 			w.begin()
 		case "handled":
 			if !w.running {
-				w.finish(instructions.NotRun(a.name))
+				w.finish(w.report(instructions.NotRun, ""))
 			}
 		}
 	case pi.PromptRejected:
 		w.prompts--
-		if report := instructions.Failed(a.name, event.Reason, ""); w.running {
+		if report := w.report(instructions.Failed, "", "reason", event.Reason); w.running {
 			w.update(func() { w.deliver(a.parent, report) })
 		} else {
 			w.finish(report)
@@ -190,7 +190,7 @@ func (w *worker) handle(event pi.Event) {
 		busy := w.running || w.prompts > 0
 		w.stop()
 		if busy {
-			w.finish(instructions.Failed(a.name, event.Reason, w.shorten(a, w.output.text())))
+			w.finish(w.report(instructions.Failed, w.shorten(a, w.output.text()), "reason", event.Reason))
 		}
 	}
 }
@@ -218,18 +218,28 @@ func (w *worker) finish(report string) {
 }
 
 func (w *worker) outcome(aborted bool) string {
-	name, last := w.agent.name, w.output.last
+	last := w.output.last
 	text := w.shorten(w.agent, w.output.text())
 	switch {
 	case aborted:
-		return instructions.Interrupted(name, text)
+		return w.report(instructions.Interrupted, text)
 	case last.StopReason == "error":
-		return instructions.Failed(name, last.Error, text)
+		return w.report(instructions.Failed, text, "reason", last.Error)
 	case last.StopReason == "length":
-		return instructions.Incomplete(name, text)
+		return w.report(instructions.Incomplete, text)
+	case text == "":
+		return w.report(instructions.FinishedEmpty, "")
 	default:
-		return instructions.Finished(name, text)
+		return w.report(instructions.Finished, "") + "\n\n" + text
 	}
+}
+
+func (w *worker) report(text, output string, values ...any) string {
+	report := instructions.Fill(text, append(values, "name", w.agent.name)...)
+	if output == "" {
+		return report
+	}
+	return report + " " + instructions.LastOutput + "\n\n" + output
 }
 
 type output struct {
@@ -268,5 +278,7 @@ func (k *Kernel) shorten(a *agent, answer string) string {
 	if err != nil {
 		return answer
 	}
-	return instructions.Shortened(strings.Count(answer, "\n")+1, len(answer), path) + "\n\n" + text.Shorten(answer, limit)
+	notice := instructions.Fill(instructions.Shortened,
+		"lines", strings.Count(answer, "\n")+1, "size", (len(answer)+1023)/1024, "path", path)
+	return notice + "\n\n" + text.Shorten(answer, limit)
 }
