@@ -41,7 +41,7 @@ class Sanitize {
   }
 
   parts(parts: readonly string[]): string[] {
-    return parts.map((part) => this.text(part));
+    return parts.map((part) => this.markdown(part));
   }
 }
 

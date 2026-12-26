@@ -39,7 +39,7 @@ function describe(agent: AgentView): string {
     agent.currentTool,
   ]
     .filter(Boolean)
-    .map(sanitize.text)
+    .map((part) => sanitize.text(part))
     .join("  ");
 }
 
