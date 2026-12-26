@@ -40,9 +40,16 @@ func Shorten(s string, limit int) string {
 		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
 			out.WriteByte('\n')
 		}
-		out.WriteString(instructions.Cut(pieces[start].line, pieces[i-1].line) + "\n")
+		out.WriteString(cut(pieces[start].line, pieces[i-1].line) + "\n")
 	}
 	return out.String()
+}
+
+func cut(first, last int) string {
+	if first == last {
+		return instructions.Fill(instructions.CutPart, "line", first)
+	}
+	return instructions.Fill(instructions.CutLines, "first", first, "last", last)
 }
 
 func take(pieces []piece, keep []bool, i, step, budget int) int {

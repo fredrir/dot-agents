@@ -129,7 +129,7 @@ func (k *Kernel) subagent(_ context.Context, caller *agent, call Call) (string, 
 		cwd:      cwd,
 		model:    cmp.Or(k.opts.Config.Model, call.Model),
 		thinking: cmp.Or(k.opts.Config.Thinking, call.Thinking),
-	}, func(name string) string { return instructions.Task(name, caller.name, args.Prompt) })
+	}, func(name string) string { return assignment(instructions.Task, name, caller, args.Prompt) })
 	if err != nil {
 		return "", err
 	}
@@ -146,11 +146,15 @@ func (k *Kernel) subagentFork(_ context.Context, caller *agent, call Call) (stri
 	}
 	name, err := k.spawn(caller, args.Name, &agent{
 		cwd: caller.cwd, model: call.Model, thinking: call.Thinking, sessionFile: call.ForkSessionFile,
-	}, func(name string) string { return instructions.ForkTask(name, caller.name, args.Prompt) })
+	}, func(name string) string { return assignment(instructions.ForkTask, name, caller, args.Prompt) })
 	if err != nil {
 		return "", err
 	}
 	return "Started " + name + ".", nil
+}
+
+func assignment(text, name string, parent *agent, prompt string) string {
+	return instructions.Fill(text, "name", name, "parent", parent.name) + "\n\n" + prompt
 }
 
 func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (string, error) {
@@ -171,7 +175,7 @@ func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (strin
 		return "", errors.New("you cannot message yourself")
 	}
 	to.held = false
-	k.deliver(to, instructions.Message(caller.name, args.Message))
+	k.deliver(to, instructions.Fill(instructions.Message, "name", caller.name)+"\n\n"+args.Message)
 	return "Sent to " + to.name + ".", nil
 }
 

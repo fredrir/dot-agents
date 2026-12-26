@@ -1,7 +1,5 @@
 package instructions
 
-import "fmt"
-
 const (
 	Subagent       = "Start a worker on its own task and return at once. Its answer arrives as a message when it finishes."
 	SubagentName   = "Unique short name for the worker, without spaces or slashes."
@@ -25,55 +23,20 @@ const (
 
 	NothingInTime = "Nothing arrived in time."
 	NobodyWorking = "Nobody else is working."
+
+	Task     = `You are "{name}", a worker started by "{parent}". Your last message is sent to "{parent}" as your answer.`
+	ForkTask = `You are now "{name}", a worker started by "{parent}" with a copy of its conversation. Your last message is sent to "{parent}" as your answer.`
+	Message  = "Message from {name}:"
+
+	Finished      = "{name} finished:"
+	FinishedEmpty = "{name} finished without an answer."
+	Incomplete    = "{name} reached its output token limit, so its answer is incomplete."
+	Interrupted   = "{name} was interrupted."
+	NotRun        = "{name} did not run: another extension in its pi took the message."
+	Failed        = "{name} failed: {reason}"
+	LastOutput    = "Its last output:"
+
+	Shortened = "[Shortened: this answer has {lines} lines ({size} KB). You see its start, its end and excerpts from the middle. Full answer: {path}]"
+	CutLines  = "[... lines {first}-{last} cut ...]"
+	CutPart   = "[... part of line {line} cut ...]"
 )
-
-func Task(name, parent, prompt string) string {
-	return fmt.Sprintf("You are %q, a worker started by %q. Your last message is sent to %q as your answer.\n\n%s", name, parent, parent, prompt)
-}
-
-func ForkTask(name, parent, prompt string) string {
-	return fmt.Sprintf("You are now %q, a worker started by %q with a copy of its conversation. Your last message is sent to %q as your answer.\n\n%s", name, parent, parent, prompt)
-}
-
-func Message(from, text string) string { return fmt.Sprintf("Message from %s:\n\n%s", from, text) }
-
-func Finished(name, answer string) string {
-	if answer == "" {
-		return name + " finished without an answer."
-	}
-	return fmt.Sprintf("%s finished:\n\n%s", name, answer)
-}
-
-func Incomplete(name, answer string) string {
-	return withOutput(name+" reached its output token limit, so its answer is incomplete.", answer)
-}
-
-func Interrupted(name, output string) string {
-	return withOutput(name+" was interrupted.", output)
-}
-
-func NotRun(name string) string {
-	return name + " did not run: another extension in its pi took the message."
-}
-
-func Failed(name, reason, output string) string {
-	return withOutput(fmt.Sprintf("%s failed: %s", name, reason), output)
-}
-
-func withOutput(text, output string) string {
-	if output == "" {
-		return text
-	}
-	return text + " Its last output:\n\n" + output
-}
-
-func Shortened(lines, bytes int, path string) string {
-	return fmt.Sprintf("[Shortened: this answer has %d lines (%d KB). You see its start, its end and excerpts from the middle. Full answer: %s]", lines, (bytes+1023)/1024, path)
-}
-
-func Cut(first, last int) string {
-	if first == last {
-		return fmt.Sprintf("[... part of line %d cut ...]", first)
-	}
-	return fmt.Sprintf("[... lines %d-%d cut ...]", first, last)
-}
