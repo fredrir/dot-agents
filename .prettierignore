@@ -1,5 +1,4 @@
 bridge/gen
 internal/gen
-internal/store/storedb
 bin
 bun.lock

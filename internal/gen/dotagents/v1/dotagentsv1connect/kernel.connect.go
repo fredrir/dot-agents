@@ -35,56 +35,26 @@ const (
 const (
 	// KernelServiceAttachProcedure is the fully-qualified name of the KernelService's Attach RPC.
 	KernelServiceAttachProcedure = "/dotagents.v1.KernelService/Attach"
-	// KernelServiceSubscribeProcedure is the fully-qualified name of the KernelService's Subscribe RPC.
-	KernelServiceSubscribeProcedure = "/dotagents.v1.KernelService/Subscribe"
-	// KernelServicePullInboxProcedure is the fully-qualified name of the KernelService's PullInbox RPC.
-	KernelServicePullInboxProcedure = "/dotagents.v1.KernelService/PullInbox"
-	// KernelServiceAckInboxProcedure is the fully-qualified name of the KernelService's AckInbox RPC.
-	KernelServiceAckInboxProcedure = "/dotagents.v1.KernelService/AckInbox"
+	// KernelServiceEventsProcedure is the fully-qualified name of the KernelService's Events RPC.
+	KernelServiceEventsProcedure = "/dotagents.v1.KernelService/Events"
 	// KernelServiceCallToolProcedure is the fully-qualified name of the KernelService's CallTool RPC.
 	KernelServiceCallToolProcedure = "/dotagents.v1.KernelService/CallTool"
-	// KernelServiceRecordRequestProcedure is the fully-qualified name of the KernelService's
-	// RecordRequest RPC.
-	KernelServiceRecordRequestProcedure = "/dotagents.v1.KernelService/RecordRequest"
-	// KernelServiceRecordUsageProcedure is the fully-qualified name of the KernelService's RecordUsage
-	// RPC.
-	KernelServiceRecordUsageProcedure = "/dotagents.v1.KernelService/RecordUsage"
-	// KernelServiceReportActivityProcedure is the fully-qualified name of the KernelService's
-	// ReportActivity RPC.
-	KernelServiceReportActivityProcedure = "/dotagents.v1.KernelService/ReportActivity"
-	// KernelServiceSnapshotProcedure is the fully-qualified name of the KernelService's Snapshot RPC.
-	KernelServiceSnapshotProcedure = "/dotagents.v1.KernelService/Snapshot"
-	// KernelServiceSendUserMessageProcedure is the fully-qualified name of the KernelService's
-	// SendUserMessage RPC.
-	KernelServiceSendUserMessageProcedure = "/dotagents.v1.KernelService/SendUserMessage"
-	// KernelServiceInterruptProcedure is the fully-qualified name of the KernelService's Interrupt RPC.
-	KernelServiceInterruptProcedure = "/dotagents.v1.KernelService/Interrupt"
-	// KernelServiceShutdownProcedure is the fully-qualified name of the KernelService's Shutdown RPC.
-	KernelServiceShutdownProcedure = "/dotagents.v1.KernelService/Shutdown"
-	// KernelServiceAppendTranscriptProcedure is the fully-qualified name of the KernelService's
-	// AppendTranscript RPC.
-	KernelServiceAppendTranscriptProcedure = "/dotagents.v1.KernelService/AppendTranscript"
-	// KernelServiceReadTranscriptProcedure is the fully-qualified name of the KernelService's
-	// ReadTranscript RPC.
-	KernelServiceReadTranscriptProcedure = "/dotagents.v1.KernelService/ReadTranscript"
+	// KernelServiceWakeProcedure is the fully-qualified name of the KernelService's Wake RPC.
+	KernelServiceWakeProcedure = "/dotagents.v1.KernelService/Wake"
+	// KernelServiceSetBusyProcedure is the fully-qualified name of the KernelService's SetBusy RPC.
+	KernelServiceSetBusyProcedure = "/dotagents.v1.KernelService/SetBusy"
 )
 
 // KernelServiceClient is a client for the dotagents.v1.KernelService service.
 type KernelServiceClient interface {
 	Attach(context.Context, *connect.Request[v1.AttachRequest]) (*connect.Response[v1.AttachResponse], error)
-	Subscribe(context.Context, *connect.Request[v1.SubscribeRequest]) (*connect.ServerStreamForClient[v1.SubscribeResponse], error)
-	PullInbox(context.Context, *connect.Request[v1.PullInboxRequest]) (*connect.Response[v1.PullInboxResponse], error)
-	AckInbox(context.Context, *connect.Request[v1.AckInboxRequest]) (*connect.Response[v1.AckInboxResponse], error)
+	// Messages and worker status for the lead. Workers get theirs over pi's RPC mode.
+	Events(context.Context, *connect.Request[v1.EventsRequest]) (*connect.ServerStreamForClient[v1.EventsResponse], error)
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
-	RecordRequest(context.Context, *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error)
-	RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error)
-	ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error)
-	Snapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
-	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
-	Interrupt(context.Context, *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error)
-	Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error)
-	AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error)
-	ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error)
+	// Ends the agent's wait_agent call, if one is running.
+	Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error)
+	// Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+	SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error)
 }
 
 // NewKernelServiceClient constructs a client for the dotagents.v1.KernelService service. By
@@ -104,22 +74,10 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(kernelServiceMethods.ByName("Attach")),
 			connect.WithClientOptions(opts...),
 		),
-		subscribe: connect.NewClient[v1.SubscribeRequest, v1.SubscribeResponse](
+		events: connect.NewClient[v1.EventsRequest, v1.EventsResponse](
 			httpClient,
-			baseURL+KernelServiceSubscribeProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("Subscribe")),
-			connect.WithClientOptions(opts...),
-		),
-		pullInbox: connect.NewClient[v1.PullInboxRequest, v1.PullInboxResponse](
-			httpClient,
-			baseURL+KernelServicePullInboxProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("PullInbox")),
-			connect.WithClientOptions(opts...),
-		),
-		ackInbox: connect.NewClient[v1.AckInboxRequest, v1.AckInboxResponse](
-			httpClient,
-			baseURL+KernelServiceAckInboxProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("AckInbox")),
+			baseURL+KernelServiceEventsProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("Events")),
 			connect.WithClientOptions(opts...),
 		),
 		callTool: connect.NewClient[v1.CallToolRequest, v1.CallToolResponse](
@@ -128,58 +86,16 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(kernelServiceMethods.ByName("CallTool")),
 			connect.WithClientOptions(opts...),
 		),
-		recordRequest: connect.NewClient[v1.RecordRequestRequest, v1.RecordRequestResponse](
+		wake: connect.NewClient[v1.WakeRequest, v1.WakeResponse](
 			httpClient,
-			baseURL+KernelServiceRecordRequestProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("RecordRequest")),
+			baseURL+KernelServiceWakeProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("Wake")),
 			connect.WithClientOptions(opts...),
 		),
-		recordUsage: connect.NewClient[v1.RecordUsageRequest, v1.RecordUsageResponse](
+		setBusy: connect.NewClient[v1.SetBusyRequest, v1.SetBusyResponse](
 			httpClient,
-			baseURL+KernelServiceRecordUsageProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("RecordUsage")),
-			connect.WithClientOptions(opts...),
-		),
-		reportActivity: connect.NewClient[v1.ReportActivityRequest, v1.ReportActivityResponse](
-			httpClient,
-			baseURL+KernelServiceReportActivityProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("ReportActivity")),
-			connect.WithClientOptions(opts...),
-		),
-		snapshot: connect.NewClient[v1.SnapshotRequest, v1.SnapshotResponse](
-			httpClient,
-			baseURL+KernelServiceSnapshotProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("Snapshot")),
-			connect.WithClientOptions(opts...),
-		),
-		sendUserMessage: connect.NewClient[v1.SendUserMessageRequest, v1.SendUserMessageResponse](
-			httpClient,
-			baseURL+KernelServiceSendUserMessageProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("SendUserMessage")),
-			connect.WithClientOptions(opts...),
-		),
-		interrupt: connect.NewClient[v1.InterruptRequest, v1.InterruptResponse](
-			httpClient,
-			baseURL+KernelServiceInterruptProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("Interrupt")),
-			connect.WithClientOptions(opts...),
-		),
-		shutdown: connect.NewClient[v1.ShutdownRequest, v1.ShutdownResponse](
-			httpClient,
-			baseURL+KernelServiceShutdownProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("Shutdown")),
-			connect.WithClientOptions(opts...),
-		),
-		appendTranscript: connect.NewClient[v1.AppendTranscriptRequest, v1.AppendTranscriptResponse](
-			httpClient,
-			baseURL+KernelServiceAppendTranscriptProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("AppendTranscript")),
-			connect.WithClientOptions(opts...),
-		),
-		readTranscript: connect.NewClient[v1.ReadTranscriptRequest, v1.ReadTranscriptResponse](
-			httpClient,
-			baseURL+KernelServiceReadTranscriptProcedure,
-			connect.WithSchema(kernelServiceMethods.ByName("ReadTranscript")),
+			baseURL+KernelServiceSetBusyProcedure,
+			connect.WithSchema(kernelServiceMethods.ByName("SetBusy")),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -187,20 +103,11 @@ func NewKernelServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // kernelServiceClient implements KernelServiceClient.
 type kernelServiceClient struct {
-	attach           *connect.Client[v1.AttachRequest, v1.AttachResponse]
-	subscribe        *connect.Client[v1.SubscribeRequest, v1.SubscribeResponse]
-	pullInbox        *connect.Client[v1.PullInboxRequest, v1.PullInboxResponse]
-	ackInbox         *connect.Client[v1.AckInboxRequest, v1.AckInboxResponse]
-	callTool         *connect.Client[v1.CallToolRequest, v1.CallToolResponse]
-	recordRequest    *connect.Client[v1.RecordRequestRequest, v1.RecordRequestResponse]
-	recordUsage      *connect.Client[v1.RecordUsageRequest, v1.RecordUsageResponse]
-	reportActivity   *connect.Client[v1.ReportActivityRequest, v1.ReportActivityResponse]
-	snapshot         *connect.Client[v1.SnapshotRequest, v1.SnapshotResponse]
-	sendUserMessage  *connect.Client[v1.SendUserMessageRequest, v1.SendUserMessageResponse]
-	interrupt        *connect.Client[v1.InterruptRequest, v1.InterruptResponse]
-	shutdown         *connect.Client[v1.ShutdownRequest, v1.ShutdownResponse]
-	appendTranscript *connect.Client[v1.AppendTranscriptRequest, v1.AppendTranscriptResponse]
-	readTranscript   *connect.Client[v1.ReadTranscriptRequest, v1.ReadTranscriptResponse]
+	attach   *connect.Client[v1.AttachRequest, v1.AttachResponse]
+	events   *connect.Client[v1.EventsRequest, v1.EventsResponse]
+	callTool *connect.Client[v1.CallToolRequest, v1.CallToolResponse]
+	wake     *connect.Client[v1.WakeRequest, v1.WakeResponse]
+	setBusy  *connect.Client[v1.SetBusyRequest, v1.SetBusyResponse]
 }
 
 // Attach calls dotagents.v1.KernelService.Attach.
@@ -208,19 +115,9 @@ func (c *kernelServiceClient) Attach(ctx context.Context, req *connect.Request[v
 	return c.attach.CallUnary(ctx, req)
 }
 
-// Subscribe calls dotagents.v1.KernelService.Subscribe.
-func (c *kernelServiceClient) Subscribe(ctx context.Context, req *connect.Request[v1.SubscribeRequest]) (*connect.ServerStreamForClient[v1.SubscribeResponse], error) {
-	return c.subscribe.CallServerStream(ctx, req)
-}
-
-// PullInbox calls dotagents.v1.KernelService.PullInbox.
-func (c *kernelServiceClient) PullInbox(ctx context.Context, req *connect.Request[v1.PullInboxRequest]) (*connect.Response[v1.PullInboxResponse], error) {
-	return c.pullInbox.CallUnary(ctx, req)
-}
-
-// AckInbox calls dotagents.v1.KernelService.AckInbox.
-func (c *kernelServiceClient) AckInbox(ctx context.Context, req *connect.Request[v1.AckInboxRequest]) (*connect.Response[v1.AckInboxResponse], error) {
-	return c.ackInbox.CallUnary(ctx, req)
+// Events calls dotagents.v1.KernelService.Events.
+func (c *kernelServiceClient) Events(ctx context.Context, req *connect.Request[v1.EventsRequest]) (*connect.ServerStreamForClient[v1.EventsResponse], error) {
+	return c.events.CallServerStream(ctx, req)
 }
 
 // CallTool calls dotagents.v1.KernelService.CallTool.
@@ -228,67 +125,26 @@ func (c *kernelServiceClient) CallTool(ctx context.Context, req *connect.Request
 	return c.callTool.CallUnary(ctx, req)
 }
 
-// RecordRequest calls dotagents.v1.KernelService.RecordRequest.
-func (c *kernelServiceClient) RecordRequest(ctx context.Context, req *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error) {
-	return c.recordRequest.CallUnary(ctx, req)
+// Wake calls dotagents.v1.KernelService.Wake.
+func (c *kernelServiceClient) Wake(ctx context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
+	return c.wake.CallUnary(ctx, req)
 }
 
-// RecordUsage calls dotagents.v1.KernelService.RecordUsage.
-func (c *kernelServiceClient) RecordUsage(ctx context.Context, req *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error) {
-	return c.recordUsage.CallUnary(ctx, req)
-}
-
-// ReportActivity calls dotagents.v1.KernelService.ReportActivity.
-func (c *kernelServiceClient) ReportActivity(ctx context.Context, req *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error) {
-	return c.reportActivity.CallUnary(ctx, req)
-}
-
-// Snapshot calls dotagents.v1.KernelService.Snapshot.
-func (c *kernelServiceClient) Snapshot(ctx context.Context, req *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
-	return c.snapshot.CallUnary(ctx, req)
-}
-
-// SendUserMessage calls dotagents.v1.KernelService.SendUserMessage.
-func (c *kernelServiceClient) SendUserMessage(ctx context.Context, req *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error) {
-	return c.sendUserMessage.CallUnary(ctx, req)
-}
-
-// Interrupt calls dotagents.v1.KernelService.Interrupt.
-func (c *kernelServiceClient) Interrupt(ctx context.Context, req *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error) {
-	return c.interrupt.CallUnary(ctx, req)
-}
-
-// Shutdown calls dotagents.v1.KernelService.Shutdown.
-func (c *kernelServiceClient) Shutdown(ctx context.Context, req *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error) {
-	return c.shutdown.CallUnary(ctx, req)
-}
-
-// AppendTranscript calls dotagents.v1.KernelService.AppendTranscript.
-func (c *kernelServiceClient) AppendTranscript(ctx context.Context, req *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error) {
-	return c.appendTranscript.CallUnary(ctx, req)
-}
-
-// ReadTranscript calls dotagents.v1.KernelService.ReadTranscript.
-func (c *kernelServiceClient) ReadTranscript(ctx context.Context, req *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error) {
-	return c.readTranscript.CallUnary(ctx, req)
+// SetBusy calls dotagents.v1.KernelService.SetBusy.
+func (c *kernelServiceClient) SetBusy(ctx context.Context, req *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error) {
+	return c.setBusy.CallUnary(ctx, req)
 }
 
 // KernelServiceHandler is an implementation of the dotagents.v1.KernelService service.
 type KernelServiceHandler interface {
 	Attach(context.Context, *connect.Request[v1.AttachRequest]) (*connect.Response[v1.AttachResponse], error)
-	Subscribe(context.Context, *connect.Request[v1.SubscribeRequest], *connect.ServerStream[v1.SubscribeResponse]) error
-	PullInbox(context.Context, *connect.Request[v1.PullInboxRequest]) (*connect.Response[v1.PullInboxResponse], error)
-	AckInbox(context.Context, *connect.Request[v1.AckInboxRequest]) (*connect.Response[v1.AckInboxResponse], error)
+	// Messages and worker status for the lead. Workers get theirs over pi's RPC mode.
+	Events(context.Context, *connect.Request[v1.EventsRequest], *connect.ServerStream[v1.EventsResponse]) error
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
-	RecordRequest(context.Context, *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error)
-	RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error)
-	ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error)
-	Snapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
-	SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error)
-	Interrupt(context.Context, *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error)
-	Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error)
-	AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error)
-	ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error)
+	// Ends the agent's wait_agent call, if one is running.
+	Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error)
+	// Tells the kernel whether the lead is in a run. Workers in wait_agent depend on it.
+	SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error)
 }
 
 // NewKernelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -304,22 +160,10 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(kernelServiceMethods.ByName("Attach")),
 		connect.WithHandlerOptions(opts...),
 	)
-	kernelServiceSubscribeHandler := connect.NewServerStreamHandler(
-		KernelServiceSubscribeProcedure,
-		svc.Subscribe,
-		connect.WithSchema(kernelServiceMethods.ByName("Subscribe")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServicePullInboxHandler := connect.NewUnaryHandler(
-		KernelServicePullInboxProcedure,
-		svc.PullInbox,
-		connect.WithSchema(kernelServiceMethods.ByName("PullInbox")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceAckInboxHandler := connect.NewUnaryHandler(
-		KernelServiceAckInboxProcedure,
-		svc.AckInbox,
-		connect.WithSchema(kernelServiceMethods.ByName("AckInbox")),
+	kernelServiceEventsHandler := connect.NewServerStreamHandler(
+		KernelServiceEventsProcedure,
+		svc.Events,
+		connect.WithSchema(kernelServiceMethods.ByName("Events")),
 		connect.WithHandlerOptions(opts...),
 	)
 	kernelServiceCallToolHandler := connect.NewUnaryHandler(
@@ -328,90 +172,30 @@ func NewKernelServiceHandler(svc KernelServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(kernelServiceMethods.ByName("CallTool")),
 		connect.WithHandlerOptions(opts...),
 	)
-	kernelServiceRecordRequestHandler := connect.NewUnaryHandler(
-		KernelServiceRecordRequestProcedure,
-		svc.RecordRequest,
-		connect.WithSchema(kernelServiceMethods.ByName("RecordRequest")),
+	kernelServiceWakeHandler := connect.NewUnaryHandler(
+		KernelServiceWakeProcedure,
+		svc.Wake,
+		connect.WithSchema(kernelServiceMethods.ByName("Wake")),
 		connect.WithHandlerOptions(opts...),
 	)
-	kernelServiceRecordUsageHandler := connect.NewUnaryHandler(
-		KernelServiceRecordUsageProcedure,
-		svc.RecordUsage,
-		connect.WithSchema(kernelServiceMethods.ByName("RecordUsage")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceReportActivityHandler := connect.NewUnaryHandler(
-		KernelServiceReportActivityProcedure,
-		svc.ReportActivity,
-		connect.WithSchema(kernelServiceMethods.ByName("ReportActivity")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceSnapshotHandler := connect.NewUnaryHandler(
-		KernelServiceSnapshotProcedure,
-		svc.Snapshot,
-		connect.WithSchema(kernelServiceMethods.ByName("Snapshot")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceSendUserMessageHandler := connect.NewUnaryHandler(
-		KernelServiceSendUserMessageProcedure,
-		svc.SendUserMessage,
-		connect.WithSchema(kernelServiceMethods.ByName("SendUserMessage")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceInterruptHandler := connect.NewUnaryHandler(
-		KernelServiceInterruptProcedure,
-		svc.Interrupt,
-		connect.WithSchema(kernelServiceMethods.ByName("Interrupt")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceShutdownHandler := connect.NewUnaryHandler(
-		KernelServiceShutdownProcedure,
-		svc.Shutdown,
-		connect.WithSchema(kernelServiceMethods.ByName("Shutdown")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceAppendTranscriptHandler := connect.NewUnaryHandler(
-		KernelServiceAppendTranscriptProcedure,
-		svc.AppendTranscript,
-		connect.WithSchema(kernelServiceMethods.ByName("AppendTranscript")),
-		connect.WithHandlerOptions(opts...),
-	)
-	kernelServiceReadTranscriptHandler := connect.NewUnaryHandler(
-		KernelServiceReadTranscriptProcedure,
-		svc.ReadTranscript,
-		connect.WithSchema(kernelServiceMethods.ByName("ReadTranscript")),
+	kernelServiceSetBusyHandler := connect.NewUnaryHandler(
+		KernelServiceSetBusyProcedure,
+		svc.SetBusy,
+		connect.WithSchema(kernelServiceMethods.ByName("SetBusy")),
 		connect.WithHandlerOptions(opts...),
 	)
 	return "/dotagents.v1.KernelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case KernelServiceAttachProcedure:
 			kernelServiceAttachHandler.ServeHTTP(w, r)
-		case KernelServiceSubscribeProcedure:
-			kernelServiceSubscribeHandler.ServeHTTP(w, r)
-		case KernelServicePullInboxProcedure:
-			kernelServicePullInboxHandler.ServeHTTP(w, r)
-		case KernelServiceAckInboxProcedure:
-			kernelServiceAckInboxHandler.ServeHTTP(w, r)
+		case KernelServiceEventsProcedure:
+			kernelServiceEventsHandler.ServeHTTP(w, r)
 		case KernelServiceCallToolProcedure:
 			kernelServiceCallToolHandler.ServeHTTP(w, r)
-		case KernelServiceRecordRequestProcedure:
-			kernelServiceRecordRequestHandler.ServeHTTP(w, r)
-		case KernelServiceRecordUsageProcedure:
-			kernelServiceRecordUsageHandler.ServeHTTP(w, r)
-		case KernelServiceReportActivityProcedure:
-			kernelServiceReportActivityHandler.ServeHTTP(w, r)
-		case KernelServiceSnapshotProcedure:
-			kernelServiceSnapshotHandler.ServeHTTP(w, r)
-		case KernelServiceSendUserMessageProcedure:
-			kernelServiceSendUserMessageHandler.ServeHTTP(w, r)
-		case KernelServiceInterruptProcedure:
-			kernelServiceInterruptHandler.ServeHTTP(w, r)
-		case KernelServiceShutdownProcedure:
-			kernelServiceShutdownHandler.ServeHTTP(w, r)
-		case KernelServiceAppendTranscriptProcedure:
-			kernelServiceAppendTranscriptHandler.ServeHTTP(w, r)
-		case KernelServiceReadTranscriptProcedure:
-			kernelServiceReadTranscriptHandler.ServeHTTP(w, r)
+		case KernelServiceWakeProcedure:
+			kernelServiceWakeHandler.ServeHTTP(w, r)
+		case KernelServiceSetBusyProcedure:
+			kernelServiceSetBusyHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -425,54 +209,18 @@ func (UnimplementedKernelServiceHandler) Attach(context.Context, *connect.Reques
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Attach is not implemented"))
 }
 
-func (UnimplementedKernelServiceHandler) Subscribe(context.Context, *connect.Request[v1.SubscribeRequest], *connect.ServerStream[v1.SubscribeResponse]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Subscribe is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) PullInbox(context.Context, *connect.Request[v1.PullInboxRequest]) (*connect.Response[v1.PullInboxResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.PullInbox is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) AckInbox(context.Context, *connect.Request[v1.AckInboxRequest]) (*connect.Response[v1.AckInboxResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.AckInbox is not implemented"))
+func (UnimplementedKernelServiceHandler) Events(context.Context, *connect.Request[v1.EventsRequest], *connect.ServerStream[v1.EventsResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Events is not implemented"))
 }
 
 func (UnimplementedKernelServiceHandler) CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.CallTool is not implemented"))
 }
 
-func (UnimplementedKernelServiceHandler) RecordRequest(context.Context, *connect.Request[v1.RecordRequestRequest]) (*connect.Response[v1.RecordRequestResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.RecordRequest is not implemented"))
+func (UnimplementedKernelServiceHandler) Wake(context.Context, *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Wake is not implemented"))
 }
 
-func (UnimplementedKernelServiceHandler) RecordUsage(context.Context, *connect.Request[v1.RecordUsageRequest]) (*connect.Response[v1.RecordUsageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.RecordUsage is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) ReportActivity(context.Context, *connect.Request[v1.ReportActivityRequest]) (*connect.Response[v1.ReportActivityResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.ReportActivity is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) Snapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Snapshot is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) SendUserMessage(context.Context, *connect.Request[v1.SendUserMessageRequest]) (*connect.Response[v1.SendUserMessageResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.SendUserMessage is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) Interrupt(context.Context, *connect.Request[v1.InterruptRequest]) (*connect.Response[v1.InterruptResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Interrupt is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) Shutdown(context.Context, *connect.Request[v1.ShutdownRequest]) (*connect.Response[v1.ShutdownResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.Shutdown is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) AppendTranscript(context.Context, *connect.Request[v1.AppendTranscriptRequest]) (*connect.Response[v1.AppendTranscriptResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.AppendTranscript is not implemented"))
-}
-
-func (UnimplementedKernelServiceHandler) ReadTranscript(context.Context, *connect.Request[v1.ReadTranscriptRequest]) (*connect.Response[v1.ReadTranscriptResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.ReadTranscript is not implemented"))
+func (UnimplementedKernelServiceHandler) SetBusy(context.Context, *connect.Request[v1.SetBusyRequest]) (*connect.Response[v1.SetBusyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dotagents.v1.KernelService.SetBusy is not implemented"))
 }

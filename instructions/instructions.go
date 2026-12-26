@@ -1,106 +1,79 @@
 package instructions
 
-import (
-	"embed"
-	"fmt"
-	"regexp"
-	"slices"
-	"strings"
-	"sync"
-	"text/template"
+import "fmt"
+
+const (
+	Subagent       = "Start a worker on its own task and return at once. Its answer arrives as a message when it finishes."
+	SubagentName   = "Unique short name for the worker, without spaces or slashes."
+	SubagentPrompt = "The full task. The worker sees nothing else of this conversation."
+	SubagentCwd    = "Working directory. Default: yours."
+
+	SubagentFork       = "Start a worker that begins with a copy of this conversation. Otherwise the same as subagent."
+	SubagentForkPrompt = "The task."
+
+	SendMessage      = "Send a message to another agent. A working agent sees it at its next step, an idle one starts working on it."
+	SendMessageAgent = "Name from list_agents, or lead."
+	SendMessageText  = "The message."
+
+	WaitAgent        = "Wait for the next message or answer and return it. Returns early if the user writes or nobody else is working."
+	WaitAgentTimeout = "Longest wait in seconds. 0 only checks. Default: no limit."
+
+	ListAgents = "List all workers and their status."
+
+	InterruptAgent     = "Stop a worker you started, and the workers it started. Send it a message to continue."
+	InterruptAgentName = "Name from list_agents."
+
+	NothingInTime = "Nothing arrived in time."
+	NobodyWorking = "Nobody else is working."
 )
 
-//go:embed *.md
-var files embed.FS
-
-var (
-	marker = regexp.MustCompile(`(?m)^[ \t]*<!--\s*key:\s*([A-Za-z0-9_.-]+)\s*-->[ \t]*$`)
-	values map[string]string
-	cache  sync.Map
-)
-
-func init() {
-	entries, err := files.ReadDir(".")
-	if err != nil {
-		panic(fmt.Sprintf("instructions: read embedded files: %v", err))
-	}
-	values = make(map[string]string)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") || entry.Name() == "README.md" {
-			continue
-		}
-		raw, err := files.ReadFile(entry.Name())
-		if err != nil {
-			panic(fmt.Sprintf("instructions: read %s: %v", entry.Name(), err))
-		}
-		parseFile(entry.Name(), string(raw))
-	}
-	if len(values) == 0 {
-		panic("instructions: no definitions found")
-	}
+func Task(name, parent, prompt string) string {
+	return fmt.Sprintf("You are %q, a worker started by %q. Your last message is sent to %q as your answer.\n\n%s", name, parent, parent, prompt)
 }
 
-func parseFile(name, content string) {
-	content = strings.TrimPrefix(content, "\ufeff")
-	matches := marker.FindAllStringSubmatchIndex(content, -1)
-	if len(matches) == 0 {
-		panic(fmt.Sprintf("instructions: %s has no <!-- key: ... --> definitions", name))
-	}
-	for i, match := range matches {
-		key := content[match[2]:match[3]]
-		end := len(content)
-		if i+1 < len(matches) {
-			end = matches[i+1][0]
-		}
-		body := strings.TrimSpace(content[match[1]:end])
-		if body == "" {
-			panic(fmt.Sprintf("instructions: %s: key %s is empty", name, key))
-		}
-		if _, duplicate := values[key]; duplicate {
-			panic(fmt.Sprintf("instructions: %s: duplicate key %s", name, key))
-		}
-		values[key] = body
-	}
+func ForkTask(name, parent, prompt string) string {
+	return fmt.Sprintf("You are now %q, a worker started by %q with a copy of its conversation. Your last message is sent to %q as your answer.\n\n%s", name, parent, parent, prompt)
 }
 
-func Has(key string) bool {
-	_, ok := values[key]
-	return ok
+func Message(from, text string) string { return fmt.Sprintf("Message from %s:\n\n%s", from, text) }
+
+func Finished(name, answer string) string {
+	if answer == "" {
+		return name + " finished without an answer."
+	}
+	return fmt.Sprintf("%s finished:\n\n%s", name, answer)
 }
 
-func Keys() []string {
-	out := make([]string, 0, len(values))
-	for key := range values {
-		out = append(out, key)
-	}
-	slices.Sort(out)
-	return out
+func Incomplete(name, answer string) string {
+	return withOutput(name+" reached its output token limit, so its answer is incomplete.", answer)
 }
 
-func Text(key string) string {
-	value, ok := values[key]
-	if !ok {
-		panic("instructions: unknown key " + key)
-	}
-	return value
+func Interrupted(name, output string) string {
+	return withOutput(name+" was interrupted.", output)
 }
 
-func Render(key string, data any) string {
-	value := Text(key)
-	var parsed *template.Template
-	if cached, ok := cache.Load(key); ok {
-		parsed = cached.(*template.Template)
-	} else {
-		var err error
-		parsed, err = template.New(key).Option("missingkey=error").Parse(value)
-		if err != nil {
-			panic(fmt.Sprintf("instructions: parse %s: %v", key, err))
-		}
-		cache.Store(key, parsed)
+func NotRun(name string) string {
+	return name + " did not run: another extension in its pi took the message."
+}
+
+func Failed(name, reason, output string) string {
+	return withOutput(fmt.Sprintf("%s failed: %s", name, reason), output)
+}
+
+func withOutput(text, output string) string {
+	if output == "" {
+		return text
 	}
-	var out strings.Builder
-	if err := parsed.Execute(&out, data); err != nil {
-		panic(fmt.Sprintf("instructions: render %s: %v", key, err))
+	return text + " Its last output:\n\n" + output
+}
+
+func Shortened(lines, bytes int, path string) string {
+	return fmt.Sprintf("[Shortened: this answer has %d lines (%d KB). You see its start, its end and excerpts from the middle. Full answer: %s]", lines, (bytes+1023)/1024, path)
+}
+
+func Cut(first, last int) string {
+	if first == last {
+		return fmt.Sprintf("[... part of line %d cut ...]", first)
 	}
-	return out.String()
+	return fmt.Sprintf("[... lines %d-%d cut ...]", first, last)
 }

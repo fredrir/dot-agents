@@ -1,139 +1,271 @@
 package kernel
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/fredrir/dot-agents/instructions"
-	"github.com/fredrir/dot-agents/internal/agent"
-	"github.com/fredrir/dot-agents/internal/domain"
-	"github.com/fredrir/dot-agents/internal/protocol"
-	"github.com/fredrir/dot-agents/internal/store/storedb"
 )
 
-type ToolCall struct {
-	Caller          Caller
-	CallID          string
-	Name            string
-	Arguments       json.RawMessage
+type Tool struct {
+	Name        string
+	Label       string
+	Description string
+	Parameters  json.RawMessage
+
+	run func(*Kernel, context.Context, *agent, Call) (string, error)
+}
+
+type Call struct {
+	Tool      string
+	Arguments json.RawMessage
+	Model    string
+	Thinking string
 	ForkSessionFile string
-	Model           string
-	Thinking        string
 }
 
-type ToolResult struct {
-	Text       string
-	Structured any
-	IsError    bool
+var tools = []Tool{
+	{"subagent", "Start worker", instructions.Subagent, object(
+		param{"name", "string", instructions.SubagentName, true},
+		param{"prompt", "string", instructions.SubagentPrompt, true},
+		param{"cwd", "string", instructions.SubagentCwd, false},
+	), (*Kernel).subagent},
+	{"subagent_fork", "Fork worker", instructions.SubagentFork, object(
+		param{"name", "string", instructions.SubagentName, true},
+		param{"prompt", "string", instructions.SubagentForkPrompt, true},
+	), (*Kernel).subagentFork},
+	{"send_message", "Send message", instructions.SendMessage, object(
+		param{"agent", "string", instructions.SendMessageAgent, true},
+		param{"message", "string", instructions.SendMessageText, true},
+	), (*Kernel).sendMessage},
+	{"wait_agent", "Wait", instructions.WaitAgent, object(
+		param{"timeout_seconds", "number", instructions.WaitAgentTimeout, false},
+	), (*Kernel).waitAgent},
+	{"list_agents", "List workers", instructions.ListAgents, object(), (*Kernel).listAgents},
+	{"interrupt_agent", "Interrupt worker", instructions.InterruptAgent, object(
+		param{"agent", "string", instructions.InterruptAgentName, true},
+	), (*Kernel).interruptAgent},
 }
 
-type handler func(ctx context.Context, caller storedb.Agent, call ToolCall) (ToolResult, error)
-
-func (k *Kernel) handlers() map[string]handler {
-	return map[string]handler{
-		protocol.ToolSubagent:       k.delegate(domain.ModeFresh),
-		protocol.ToolSubagentFork:   k.delegate(domain.ModeFork),
-		protocol.ToolSendMessage:    k.sendMessage,
-		protocol.ToolWaitAgent:      k.waitAgent,
-		protocol.ToolListAgents:     k.listAgents,
-		protocol.ToolInterruptAgent: k.interruptAgent,
-		protocol.ToolTaskCreate:     k.taskCreate,
-		protocol.ToolTaskList:       k.taskList,
-		protocol.ToolTaskGet:        k.taskGet,
-		protocol.ToolTaskUpdate:     k.taskUpdate,
-		protocol.ToolPin:            k.pin,
-		protocol.ToolUnpin:          k.unpin,
-		protocol.ToolAnswerDialog:   k.answerDialog,
-	}
+type param struct {
+	name, kind, description string
+	required                bool
 }
 
-func (k *Kernel) CallTool(ctx context.Context, call ToolCall) (ToolResult, error) {
-	if call.Caller.DialogID != 0 {
-		return modelFacing(k.callAsResponder(ctx, call))
+func object(params ...param) json.RawMessage {
+	properties, required := map[string]any{}, []string{}
+	for _, p := range params {
+		properties[p.name] = map[string]any{"type": p.kind, "description": p.description}
+		if p.required {
+			required = append(required, p.name)
+		}
 	}
-	if err := k.checkLease(ctx, call.Caller); err != nil {
-		return ToolResult{}, err
-	}
-	if blocked, ok := k.planBlocked(call); ok {
-		return blocked, nil
-	}
-	run, ok := k.handlers()[call.Name]
-	if !ok {
-		return ToolResult{Text: instructions.Render("tool.unknown_quoted", map[string]any{"Name": call.Name}), IsError: true}, nil
-	}
-	caller, err := k.agent(ctx, call.Caller.AgentID)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	result, err := run(ctx, caller, call)
-	if err != nil {
-		return modelFacing(result, err)
-	}
-	return k.capResult(caller.ID, call.Name, result), nil
-}
-
-func modelFacing(result ToolResult, err error) (ToolResult, error) {
-	if err == nil {
-		return result, nil
-	}
-	switch domain.CodeOf(err) {
-	case "", domain.CodeStaleLease, domain.CodeFenced:
-		return ToolResult{}, err
-	default:
-		return ToolResult{Text: err.Error(), IsError: true}, nil
-	}
-}
-
-func (k *Kernel) capResult(agentID, tool string, result ToolResult) ToolResult {
-	capped, err := k.spill.Cap(agentID+"-"+tool, result.Text)
-	if err != nil {
-		k.log.Warn("spill tool result", "tool", tool, "err", err)
-		return result
-	}
-	result.Text = capped.Text
-	return result
-}
-
-func (k *Kernel) planBlocked(call ToolCall) (ToolResult, bool) {
-	if k.Mode() != ModePlan {
-		return ToolResult{}, false
-	}
-	class := agent.ClassOf(call.Name)
-	if class == agent.ToolClassReadOnly {
-		return ToolResult{}, false
-	}
-	text := instructions.Render("policy.plan_blocked", map[string]any{
-		"Action": call.Name,
-		"Class":  class.String(),
+	schema, err := json.Marshal(map[string]any{
+		"type": "object", "properties": properties, "required": required, "additionalProperties": false,
 	})
-	return ToolResult{Text: text}, true
-}
-
-func decode[T any](raw json.RawMessage) (T, error) {
-	var args T
-	if len(raw) == 0 {
-		return args, nil
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return args, domain.Errorf(domain.CodeInvalidArgument, "%s",
-			instructions.Render("error.kernel.invalid_arguments", map[string]any{"Err": err}))
-	}
-	return args, nil
-}
-
-func jsonText(value any) (string, error) {
-	encoded, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("encode result: %w", err)
+		panic(err)
 	}
-	return string(encoded), nil
+	return schema
 }
 
-func structured(value any) (ToolResult, error) {
-	text, err := jsonText(value)
+func (k *Kernel) Tools(id string) ([]Tool, error) {
+	a, err := k.agent(id)
 	if err != nil {
-		return ToolResult{}, err
+		return nil, err
 	}
-	return ToolResult{Text: text, Structured: value}, nil
+	var allowed []Tool
+	for _, tool := range tools {
+		switch tool.Name {
+		case "subagent", "subagent_fork", "interrupt_agent":
+			if a.depth >= k.opts.Config.MaxDepth {
+				continue
+			}
+		}
+		allowed = append(allowed, tool)
+	}
+	return allowed, nil
+}
+
+func (k *Kernel) SessionDir() string { return k.opts.SessionDir }
+
+func (k *Kernel) CallTool(ctx context.Context, id string, call Call) (string, error) {
+	a, err := k.agent(id)
+	if err != nil {
+		return "", err
+	}
+	for _, tool := range tools {
+		if tool.Name == call.Tool {
+			return tool.run(k, ctx, a, call)
+		}
+	}
+	return "", fmt.Errorf("unknown tool %q", call.Tool)
+}
+
+type spawnArgs struct {
+	Name   string `json:"name"`
+	Prompt string `json:"prompt"`
+	Cwd    string `json:"cwd"`
+}
+
+func (k *Kernel) subagent(_ context.Context, caller *agent, call Call) (string, error) {
+	var args spawnArgs
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return "", err
+	}
+	cwd := caller.cwd
+	if filepath.IsAbs(args.Cwd) {
+		cwd = args.Cwd
+	} else if args.Cwd != "" {
+		cwd = filepath.Join(cwd, args.Cwd)
+	}
+	name, err := k.spawn(caller, args.Name, &agent{
+		cwd:      cwd,
+		model:    cmp.Or(k.opts.Config.Model, call.Model),
+		thinking: cmp.Or(k.opts.Config.Thinking, call.Thinking),
+	}, func(name string) string { return instructions.Task(name, caller.name, args.Prompt) })
+	if err != nil {
+		return "", err
+	}
+	return "Started " + name + ".", nil
+}
+
+func (k *Kernel) subagentFork(_ context.Context, caller *agent, call Call) (string, error) {
+	var args spawnArgs
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return "", err
+	}
+	if call.ForkSessionFile == "" {
+		return "", errors.New("this conversation cannot be copied, because it is not saved yet")
+	}
+	name, err := k.spawn(caller, args.Name, &agent{
+		cwd: caller.cwd, model: call.Model, thinking: call.Thinking, sessionFile: call.ForkSessionFile,
+	}, func(name string) string { return instructions.ForkTask(name, caller.name, args.Prompt) })
+	if err != nil {
+		return "", err
+	}
+	return "Started " + name + ".", nil
+}
+
+func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (string, error) {
+	var args struct {
+		Agent   string `json:"agent"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return "", err
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	to := k.byName[args.Agent]
+	switch to {
+	case nil:
+		return "", fmt.Errorf("no agent is named %q", args.Agent)
+	case caller:
+		return "", errors.New("you cannot message yourself")
+	}
+	to.held = false
+	k.deliver(to, instructions.Message(caller.name, args.Message))
+	return "Sent to " + to.name + ".", nil
+}
+
+func (k *Kernel) listAgents(context.Context, *agent, Call) (string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if len(k.agents) == 1 {
+		return "No workers.", nil
+	}
+	var lines []string
+	for _, a := range k.agents[1:] {
+		lines = append(lines, a.name+": "+string(a.status))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call Call) (string, error) {
+	var args struct {
+		Agent string `json:"agent"`
+	}
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return "", err
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	target := k.byName[args.Agent]
+	switch {
+	case target == nil:
+		return "", fmt.Errorf("no agent is named %q", args.Agent)
+	case !below(target, caller):
+		return "", fmt.Errorf("you did not start %s", target.name)
+	}
+	names := k.interrupt(target)
+	if len(names) == 0 {
+		return target.name + " is not running.", nil
+	}
+	return "Interrupting " + strings.Join(names, ", ") + ".", nil
+}
+
+func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, error) {
+	var args struct {
+		TimeoutSeconds *float64 `json:"timeout_seconds"`
+	}
+	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		return "", err
+	}
+	var timeout <-chan time.Time
+	if args.TimeoutSeconds != nil {
+		timeout = time.After(time.Duration(*args.TimeoutSeconds * float64(time.Second)))
+	}
+
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if a.waiting {
+		return "", errors.New("you are already waiting")
+	}
+	a.waiting, a.woken = true, false
+	defer func() {
+		a.waiting = false
+		k.signal()
+	}()
+	a.status = Waiting
+	k.releaseSlot(a)
+	k.signal()
+	reason := k.awaitMessage(ctx, a, timeout)
+	for a != k.lead && !a.interrupted && !a.hasSlot && ctx.Err() == nil && k.ctx.Err() == nil {
+		k.requestSlot(a)
+		if !a.hasSlot {
+			a.status = Queued
+			k.sleep(ctx, nil)
+		}
+	}
+	if a.status != Idle {
+		a.status = Running
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(a.inbox) > 0 && !a.interrupted {
+		return a.takeInbox(), nil
+	}
+	return reason, nil
+}
+
+func (k *Kernel) awaitMessage(ctx context.Context, a *agent, timeout <-chan time.Time) string {
+	for {
+		switch {
+		case len(a.inbox) > 0 || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
+			return ""
+		case !k.othersBusy(a):
+			return instructions.NobodyWorking
+		}
+		if k.sleep(ctx, timeout) {
+			return instructions.NothingInTime
+		}
+	}
 }
