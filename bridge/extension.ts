@@ -13,6 +13,7 @@ const NAME = "dot-agents";
 export default function dotAgents(pi: ExtensionAPI): void {
   let kernel: Kernel | undefined;
   let workers: Worker[] = [];
+  let sent: Promise<unknown> = Promise.resolve();
 
   pi.on("session_start", async (_event, ctx) => {
     try {
@@ -55,14 +56,20 @@ export default function dotAgents(pi: ExtensionAPI): void {
         // Waking keeps the reply, and any message in it. Canceling the call could lose one.
         signal?.addEventListener("abort", wake, { once: true });
         try {
-          const { text, isError } = await call(
-            tool.name,
-            params,
-            ctx,
-            tool.name === "subagent_fork"
-              ? copySession(ctx, toolCallId, sessionDir)
-              : undefined,
+          // pi runs the calls of one reply in parallel, but they build on each other. Marking
+          // the tools as sequential would also hold up other tools in that reply, such as bash.
+          const reply = sent.then(() =>
+            call(
+              tool.name,
+              params,
+              ctx,
+              tool.name === "subagent_fork"
+                ? copySession(ctx, toolCallId, sessionDir)
+                : undefined,
+            ),
           );
+          if (tool.name !== "wait_agent") sent = reply.catch(() => {});
+          const { text, isError } = await reply;
           return {
             content: [{ type: "text", text }],
             details: undefined,

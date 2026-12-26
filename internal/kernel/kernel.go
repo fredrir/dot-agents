@@ -70,9 +70,14 @@ type agent struct {
 	// waiting is true while wait_agent owns the inbox.
 	waiting bool
 	woken   bool
-	hasSlot bool
-	proc    *pi.Process
-	cancel  context.CancelFunc
+	// slot is nil if the worker has not asked for one, and closed once it has it.
+	slot chan struct{}
+	proc *pi.Process
+	// interrupted asks supervise to abort the current run.
+	interrupted bool
+	// ctx covers the work the agent is queued for or doing. cancel ends it before pi has started.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func (a *agent) signal() {
@@ -91,21 +96,21 @@ type Kernel struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-	slots  chan struct{}
 	lead   *agent
 
 	mu     sync.Mutex
 	byID   map[string]*agent
 	byName map[string]*agent
 	agents []*agent
+	free   int
+	queue  []*agent
 }
 
 func New(opts Options) *Kernel {
 	ctx, cancel := context.WithCancel(context.Background())
 	k := &Kernel{
 		opts: opts, ctx: ctx, cancel: cancel,
-		slots: make(chan struct{}, opts.Config.Concurrency),
-		byID:  map[string]*agent{}, byName: map[string]*agent{},
+		byID: map[string]*agent{}, byName: map[string]*agent{}, free: opts.Config.Concurrency,
 	}
 	k.lead = &agent{name: LeadName, cwd: opts.Cwd, status: Running}
 	k.add(k.lead)
@@ -174,7 +179,7 @@ func (k *Kernel) deliver(to *agent, message string) {
 	to.inbox = append(to.inbox, text.Clean(message))
 	if to != k.lead && !to.alive {
 		to.alive = true
-		to.status = Queued
+		k.schedule(to)
 		k.wg.Go(func() { k.live(to) })
 	}
 	to.signal()
@@ -183,17 +188,15 @@ func (k *Kernel) deliver(to *agent, message string) {
 
 func (k *Kernel) interrupt(a *agent) {
 	k.mu.Lock()
-	proc, cancel := a.proc, a.cancel
+	defer k.mu.Unlock()
 	a.inbox = nil
 	a.woken = true
-	a.signal()
-	k.mu.Unlock()
-	switch {
-	case proc != nil:
-		proc.Abort()
-	case cancel != nil:
-		cancel()
+	if a.proc != nil {
+		a.interrupted = true
+	} else {
+		a.cancel()
 	}
+	a.signal()
 }
 
 // Wake ends the agent's wait_agent call, if one is running.

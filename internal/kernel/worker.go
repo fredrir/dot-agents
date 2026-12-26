@@ -10,32 +10,38 @@ import (
 	"github.com/fredrir/dot-agents/internal/text"
 )
 
+// schedule queues a worker for its next work. It must be called with k.mu held.
+func (k *Kernel) schedule(a *agent) {
+	a.status = Queued
+	a.interrupted = false
+	a.ctx, a.cancel = context.WithCancel(k.ctx)
+	k.requestSlot(a)
+}
+
 // live works off a worker's inbox and ends when it is empty.
 func (k *Kernel) live(a *agent) {
 	for {
+		k.work(a.ctx, a)
 		k.mu.Lock()
+		a.cancel()
 		if len(a.inbox) == 0 || k.ctx.Err() != nil {
 			a.alive = false
 			k.mu.Unlock()
 			return
 		}
-		ctx, cancel := context.WithCancel(k.ctx)
-		a.cancel = cancel
-		a.status = Queued
+		k.schedule(a)
 		k.mu.Unlock()
-		k.work(ctx, a)
-		cancel()
 	}
 }
 
 // work runs one pi process until it has nothing left to do. A later message starts a new
 // process, which continues the same pi session.
 func (k *Kernel) work(ctx context.Context, a *agent) {
+	defer k.releaseSlot(a)
 	if !k.acquireSlot(ctx, a) {
 		k.report(a, instructions.Interrupted(a.name, ""))
 		return
 	}
-	defer k.releaseSlot(a)
 
 	if err := os.MkdirAll(k.opts.SessionDir, 0o700); err != nil {
 		k.report(a, instructions.Failed(a.name, err.Error(), ""))
@@ -88,6 +94,13 @@ func (k *Kernel) supervise(ctx context.Context, a *agent, proc *pi.Process) {
 		if prompts == 0 && runs == 0 {
 			k.mu.Unlock()
 			return
+		}
+		// pi ignores an abort that comes before it has started the run.
+		if a.interrupted && prompts == 0 {
+			a.interrupted = false
+			k.mu.Unlock()
+			proc.Abort()
+			continue
 		}
 		changed := a.changed
 		k.mu.Unlock()
@@ -173,32 +186,4 @@ func (k *Kernel) update(change func()) {
 	defer k.mu.Unlock()
 	change()
 	k.lead.signal()
-}
-
-// acquireSlot waits until the worker may call models. It does nothing if it already may.
-func (k *Kernel) acquireSlot(ctx context.Context, a *agent) bool {
-	k.mu.Lock()
-	hasSlot := a.hasSlot
-	k.mu.Unlock()
-	if hasSlot {
-		return true
-	}
-	select {
-	case k.slots <- struct{}{}:
-	case <-ctx.Done():
-		return false
-	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	a.hasSlot = true
-	return true
-}
-
-func (k *Kernel) releaseSlot(a *agent) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if a.hasSlot {
-		a.hasSlot = false
-		<-k.slots
-	}
 }
