@@ -186,11 +186,7 @@ func New(ctx context.Context, deps Deps) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
-	var onboard tea.Cmd
-	if m.deps.ConfigErr == nil && m.configNeeded() {
-		onboard = m.openOnboardingModal()
-	}
-	return tea.Batch(tea.RequestBackgroundColor, m.open(m.deps.Team, m.deps.Model, m.deps.Thinking), onboard)
+	return tea.Batch(tea.RequestBackgroundColor, m.open(m.deps.Team, m.deps.Model, m.deps.Thinking))
 }
 
 func (m *Model) open(team, model, thinking string) tea.Cmd {

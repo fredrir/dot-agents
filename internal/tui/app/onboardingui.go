@@ -47,7 +47,10 @@ func (o *onboardingModal) Cursor(env overlay.Env) (overlay.Cursor, bool) {
 
 func (o *onboardingModal) Handle(msg tea.Msg) (overlay.Event, tea.Cmd, bool) {
 	event, cmd, handled := o.wizard.Handle(msg)
-	if event.Kind == "save" {
+	switch event.Kind {
+	case "close":
+		o.wizard.Close()
+	case "save":
 		event.Kind = "onboarding-save"
 	}
 	return event, o.wrapCommand(cmd), handled

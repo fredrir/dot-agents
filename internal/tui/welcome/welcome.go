@@ -65,6 +65,12 @@ func block(t *theme.Theme, st Status, width int) []string {
 	if status := statusLine(t, st, width); status != "" {
 		lines = append(lines, status)
 	}
+	if problem := strings.TrimSpace(st.Problem); problem != "" {
+		lines = append(lines, "", t.Warning.Render("! ")+t.Muted.Render(problem))
+	}
+	if !st.Configured {
+		lines = append(lines, t.Faint.Render("press ctrl+, or run /init to configure a provider"))
+	}
 	return lines
 }
 
