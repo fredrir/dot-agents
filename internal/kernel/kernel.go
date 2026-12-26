@@ -1,361 +1,219 @@
+// Package kernel runs one lead's workers and passes messages between them. All state is in
+// memory and ends with the lead's session.
 package kernel
 
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
-	"time"
 
-	"github.com/google/uuid"
-
-	"github.com/fredrir/dot-agents/instructions"
-	"github.com/fredrir/dot-agents/internal/bus"
-	"github.com/fredrir/dot-agents/internal/config"
-	"github.com/fredrir/dot-agents/internal/domain"
-	"github.com/fredrir/dot-agents/internal/paths"
-	"github.com/fredrir/dot-agents/internal/runtime"
-	"github.com/fredrir/dot-agents/internal/spill"
-	"github.com/fredrir/dot-agents/internal/store"
-	"github.com/fredrir/dot-agents/internal/store/storedb"
+	"github.com/fredrir/dot-agents/config"
+	"github.com/fredrir/dot-agents/internal/pi"
+	"github.com/fredrir/dot-agents/internal/text"
 )
 
 const (
-	busCapacity     = 512
-	shutdownTimeout = 10 * time.Second
+	LeadName = "lead"
 
-	RootTokenHeader = "X-Dot-Agents-Root-Token"
-	rootTokenBytes  = 32
-
-	ProtocolVersion = 1
+	EnvSocket = "DOT_AGENTS_SOCKET"
+	EnvAgent  = "DOT_AGENTS_AGENT"
 )
 
-func GenerateRootToken() (string, error) {
-	raw := make([]byte, rootTokenBytes)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("root token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
-}
-
-type Launcher struct {
-	Command string
-	Args    []string
-}
-
 type Options struct {
-	Team         string
-	Cwd          string
-	Socket       string
-	Store        *store.Store
-	Layout       paths.Layout
-	RootToken    string
-	SettingsJSON []byte
-	BridgeEntry  string
-	Launcher     Launcher
-	NewRuntime   func(Launcher) runtime.Runtime
-	Logger       *slog.Logger
-	Now          func() time.Time
+	Config config.Config
+	// Pi is the command that starts pi. Its settings load the dot-agents extension in workers too.
+	Pi  []string
+	Cwd string
+	// SessionDir holds the workers' pi sessions and their long answers.
+	SessionDir string
+	Socket     string
 }
 
-type Caller struct {
-	AgentID  string
-	Epoch    int64
-	DialogID int64
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+type Status string
+
+const (
+	Queued  Status = "queued"
+	Running Status = "running"
+	Waiting Status = "waiting"
+	Idle    Status = "idle"
+)
+
+type agent struct {
+	id, name    string
+	parent      *agent
+	depth       int
+	cwd         string
+	model       string
+	thinking    string
+	sessionID   string
+	sessionFile string
+
+	// The rest is guarded by Kernel.mu.
+	status  Status
+	tool    string
+	turns   int
+	input   int64
+	output  int64
+	answers int
+	inbox   []string
+	// changed is closed and replaced whenever something this agent may wait for has happened.
+	changed chan struct{}
+	// alive is true while a goroutine works off the inbox.
+	alive bool
+	// waiting is true while wait_agent owns the inbox.
+	waiting bool
+	woken   bool
+	hasSlot bool
+	proc    *pi.Process
+	cancel  context.CancelFunc
+}
+
+func (a *agent) signal() {
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
+
+func (a *agent) takeInbox() string {
+	messages := strings.Join(a.inbox, "\n\n")
+	a.inbox = nil
+	return messages
 }
 
 type Kernel struct {
-	team        string
-	cwd         string
-	socket      string
-	store       *store.Store
-	layout      paths.Layout
-	log         *slog.Logger
-	now         func() time.Time
-	bus         *bus.Bus[Event]
-	spill       *spill.Spiller
-	noticeSpill *spill.Spiller
-	status      *statusWriter
-	rootKey     string
-	warn        []string
+	opts   Options
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	slots  chan struct{}
+	lead   *agent
 
-	epoch  int64
-	rootID string
-
-	mu           sync.Mutex
-	settings     config.Settings
-	rt           runtime.Runtime
-	bridgeEntry  string
-	rootAttached bool
-	slots        chan struct{}
-	live         map[string]*child
-	scheduled    map[string]bool
-	signals      map[string]chan struct{}
-	responders   map[int64]*responder
-	dialogTimer  map[int64]*time.Timer
-	rootRunning  bool
-	closed       bool
-
-	lifetime context.Context
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	mu     sync.Mutex
+	byID   map[string]*agent
+	byName map[string]*agent
+	agents []*agent
 }
 
 func New(opts Options) *Kernel {
-	now := opts.Now
-	if now == nil {
-		now = time.Now
-	}
-	logger := opts.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	settings, warnings := config.Parse(opts.SettingsJSON)
-	var rt runtime.Runtime
-	if opts.NewRuntime != nil {
-		rt = opts.NewRuntime(opts.Launcher)
-	}
-	lifetime, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	k := &Kernel{
-		team:        opts.Team,
-		cwd:         opts.Cwd,
-		socket:      opts.Socket,
-		store:       opts.Store,
-		layout:      opts.Layout,
-		log:         logger,
-		now:         now,
-		bus:         bus.New[Event](busCapacity),
-		spill:       spill.New(opts.Layout.Spill(opts.Team), spill.DefaultMaxBytes, spill.DefaultMaxLines),
-		noticeSpill: spill.New(opts.Layout.Spill(opts.Team), noticeCapBytes, noticeCapLines),
-		rootKey:     opts.RootToken,
-		warn:        warnings,
-		settings:    settings,
-		rt:          rt,
-		bridgeEntry: opts.BridgeEntry,
-		slots:       make(chan struct{}, settings.Concurrency),
-		live:        map[string]*child{},
-		scheduled:   map[string]bool{},
-		signals:     map[string]chan struct{}{},
-		responders:  map[int64]*responder{},
-		dialogTimer: map[int64]*time.Timer{},
-		lifetime:    lifetime,
-		cancel:      cancel,
+		opts: opts, ctx: ctx, cancel: cancel,
+		slots: make(chan struct{}, opts.Config.Concurrency),
+		byID:  map[string]*agent{}, byName: map[string]*agent{},
 	}
-	k.status = newStatusWriter(k)
+	k.lead = &agent{name: LeadName, cwd: opts.Cwd, status: Running}
+	k.add(k.lead)
 	return k
 }
 
-func (k *Kernel) Start(ctx context.Context) error {
-	now := k.nowMS()
-	err := k.store.Tx(ctx, func(q *storedb.Queries) error {
-		if err := q.UpsertTeam(ctx, storedb.UpsertTeamParams{ID: k.team, Cwd: k.cwd, Now: now}); err != nil {
-			return fmt.Errorf("upsert team: %w", err)
-		}
-		team, err := q.GetTeam(ctx, k.team)
-		if err != nil {
-			return fmt.Errorf("read team: %w", err)
-		}
-		switch {
-		case team.Cwd != "":
-			k.cwd = team.Cwd
-		case k.cwd != "":
-			if err := q.SetTeamCwd(ctx, storedb.SetTeamCwdParams{ID: k.team, Cwd: k.cwd, Now: now}); err != nil {
-				return fmt.Errorf("set team cwd: %w", err)
-			}
-		}
-		if err := k.backfillTranscriptMetadata(ctx, q); err != nil {
-			return err
-		}
-		epoch, err := q.BumpKernelEpoch(ctx, storedb.BumpKernelEpochParams{ID: k.team, Now: now})
-		if err != nil {
-			return fmt.Errorf("kernel lease: %w", err)
-		}
-		k.epoch = epoch
-		root, err := k.ensureRoot(ctx, q, now)
-		if err != nil {
-			return err
-		}
-		k.rootID = root
-		if err := q.StopLiveChildren(ctx, storedb.StopLiveChildrenParams{TeamID: k.team, Now: now}); err != nil {
-			return fmt.Errorf("stop stale children: %w", err)
-		}
-		agents, err := q.ListAgents(ctx, k.team)
-		if err != nil {
-			return fmt.Errorf("list agents: %w", err)
-		}
-		for _, agent := range agents {
-			if agent.ID == k.rootID {
-				continue
-			}
-			if _, err := q.BumpAgentEpoch(ctx, storedb.BumpAgentEpochParams{ID: agent.ID, Now: now}); err != nil {
-				return fmt.Errorf("agent lease: %w", err)
-			}
-		}
-		if err := q.CancelTeamDialogs(ctx, storedb.CancelTeamDialogsParams{TeamID: k.team, Now: now}); err != nil {
-			return fmt.Errorf("cancel stale dialogs: %w", err)
-		}
-		return q.InterruptTeamWaits(ctx, storedb.InterruptTeamWaitsParams{TeamID: k.team, Now: now})
-	})
+func (k *Kernel) LeadID() string { return k.lead.id }
+
+// Close stops all workers and waits for them.
+func (k *Kernel) Close() {
+	k.mu.Lock()
+	k.cancel()
+	k.mu.Unlock()
+	k.wg.Wait()
+}
+
+func (k *Kernel) add(a *agent) {
+	a.id = rand.Text()
+	a.changed = make(chan struct{})
+	k.byID[a.id] = a
+	k.byName[a.name] = a
+	k.agents = append(k.agents, a)
+}
+
+func (k *Kernel) agent(id string) (*agent, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if a := k.byID[id]; a != nil {
+		return a, nil
+	}
+	return nil, fmt.Errorf("unknown agent id")
+}
+
+// spawn adds a worker below parent and gives it its first message.
+func (k *Kernel) spawn(parent *agent, name string, worker *agent, task func(name string) string) (string, error) {
+	if !validName.MatchString(name) || name == LeadName {
+		return "", fmt.Errorf("invalid name %q: use letters, digits, - and _, and not %q", name, LeadName)
+	}
+	if parent.depth >= k.opts.Config.MaxDepth {
+		return "", fmt.Errorf("you cannot start workers: maxDepth is %d", k.opts.Config.MaxDepth)
+	}
+	if info, err := os.Stat(worker.cwd); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("cwd is not a directory: %s", worker.cwd)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if parent != k.lead {
+		name = parent.name + "/" + name
+	}
+	if k.byName[name] != nil {
+		return "", fmt.Errorf("%s already exists; choose another name, or continue it with send_message", name)
+	}
+	worker.name, worker.parent, worker.depth, worker.status = name, parent, parent.depth+1, Idle
+	worker.sessionID = strings.ReplaceAll(name, "/", ".") + "-" + strings.ToLower(rand.Text()[:8])
+	k.add(worker)
+	k.deliver(worker, task(name))
+	return name, nil
+}
+
+// deliver puts a message in an agent's inbox and starts the agent if it is idle. It must be
+// called with k.mu held.
+func (k *Kernel) deliver(to *agent, message string) {
+	if k.ctx.Err() != nil {
+		return
+	}
+	to.inbox = append(to.inbox, text.Clean(message))
+	if to != k.lead && !to.alive {
+		to.alive = true
+		to.status = Queued
+		k.wg.Go(func() { k.live(to) })
+	}
+	to.signal()
+	k.lead.signal()
+}
+
+func (k *Kernel) interrupt(a *agent) {
+	k.mu.Lock()
+	proc, cancel := a.proc, a.cancel
+	a.inbox = nil
+	a.woken = true
+	a.signal()
+	k.mu.Unlock()
+	switch {
+	case proc != nil:
+		proc.Abort()
+	case cancel != nil:
+		cancel()
+	}
+}
+
+// Wake ends the agent's wait_agent call, if one is running.
+func (k *Kernel) Wake(id string) error {
+	a, err := k.agent(id)
 	if err != nil {
 		return err
 	}
-	k.journal(ctx, "", "kernel_started", map[string]any{"epoch": k.epoch})
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	a.woken = true
+	a.signal()
 	return nil
 }
 
-func (k *Kernel) ensureRoot(ctx context.Context, q *storedb.Queries, now int64) (string, error) {
-	row, err := q.GetAgentByPath(ctx, storedb.GetAgentByPathParams{TeamID: k.team, Path: ""})
-	if err == nil {
-		return row.ID, nil
-	}
-	if !store.NotFound(err) {
-		return "", fmt.Errorf("root agent: %w", err)
-	}
-	id := newID()
-	err = q.InsertAgent(ctx, storedb.InsertAgentParams{
-		ID: id, TeamID: k.team, Name: "", Path: "", Description: instructions.Text("agent.root_description"), Depth: 0,
-		Mode: string(domain.ModeRoot), Status: string(domain.StatusIdle), Cwd: k.cwd, Now: now,
-	})
-	if err != nil {
-		return "", fmt.Errorf("insert root agent: %w", err)
-	}
-	return id, nil
-}
-
-func (k *Kernel) maxDepth() int {
+func (k *Kernel) saveAnswer(a *agent, answer string) (string, error) {
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.settings.MaxDepth
-}
-
-func canDelegate(depth, maxDepth int) bool { return depth < maxDepth }
-
-func (k *Kernel) Done() <-chan struct{} { return k.lifetime.Done() }
-
-func (k *Kernel) Shutdown(ctx context.Context) {
-	k.mu.Lock()
-	if k.closed {
-		k.mu.Unlock()
-		return
-	}
-	k.closed = true
-	children := make([]*child, 0, len(k.live))
-	for _, c := range k.live {
-		children = append(children, c)
-	}
-	timers := k.dialogTimer
-	k.dialogTimer = map[int64]*time.Timer{}
+	a.answers++
+	name := fmt.Sprintf("%s-answer-%d.md", a.sessionID, a.answers)
 	k.mu.Unlock()
-	k.cancel()
-	k.status.stop()
-	for _, timer := range timers {
-		timer.Stop()
-	}
-	if err := k.tx(ctx, func(q *storedb.Queries) error {
-		return q.CancelTeamDialogs(ctx, storedb.CancelTeamDialogsParams{TeamID: k.team, Now: k.nowMS()})
-	}); err != nil {
-		k.log.Warn("cancel dialogs", "err", err)
-	}
-	k.stopResponders(ctx)
-
-	stopCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
-	defer cancel()
-	var stopping sync.WaitGroup
-	for _, c := range children {
-		stopping.Go(func() { k.stopChild(stopCtx, c, true) })
-	}
-	stopping.Wait()
-	now := k.nowMS()
-	if err := k.tx(ctx, func(q *storedb.Queries) error {
-		return q.InterruptTeamWaits(ctx, storedb.InterruptTeamWaitsParams{TeamID: k.team, Now: now})
-	}); err != nil {
-		k.log.Warn("interrupt waits", "err", err)
-	}
-	k.wg.Wait()
-	k.status.flush(context.WithoutCancel(ctx))
-	k.journal(ctx, "", "kernel_stopped", map[string]any{"epoch": k.epoch})
-	k.bus.Close()
+	path := filepath.Join(k.opts.SessionDir, name)
+	return path, os.WriteFile(path, []byte(answer), 0o600)
 }
-
-func (k *Kernel) tx(ctx context.Context, fn func(q *storedb.Queries) error) error {
-	return k.store.FencedTx(ctx, k.team, k.epoch, fn)
-}
-
-func (k *Kernel) leasedTx(ctx context.Context, caller Caller, fn func(q *storedb.Queries) error) error {
-	return k.tx(ctx, func(q *storedb.Queries) error {
-		if err := store.CheckLease(ctx, q, caller.AgentID, caller.Epoch); err != nil {
-			return err
-		}
-		return fn(q)
-	})
-}
-
-func (k *Kernel) checkLease(ctx context.Context, caller Caller) error {
-	return store.CheckLease(ctx, k.store.Q(), caller.AgentID, caller.Epoch)
-}
-
-func (k *Kernel) nowMS() int64 { return k.now().UnixMilli() }
-
-func (k *Kernel) journal(ctx context.Context, agentID, kind string, data any) {
-	if err := k.tx(ctx, func(q *storedb.Queries) error {
-		return appendJournal(ctx, q, k.team, agentID, kind, data, k.nowMS())
-	}); err != nil {
-		k.log.Warn("journal append", "kind", kind, "err", err)
-	}
-}
-
-func appendJournal(ctx context.Context, q *storedb.Queries, team, agentID, kind string, data any, now int64) error {
-	encoded, err := json.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("encode journal %s: %w", kind, err)
-	}
-	return q.AppendJournal(ctx, storedb.AppendJournalParams{
-		TeamID: team, AgentID: agentID, Now: now, Kind: kind, Data: string(encoded),
-	})
-}
-
-func (k *Kernel) agent(ctx context.Context, id string) (storedb.Agent, error) {
-	row, err := k.store.Q().GetAgent(ctx, id)
-	if store.NotFound(err) {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_not_found", map[string]any{"ID": id}))
-	}
-	if err != nil {
-		return storedb.Agent{}, fmt.Errorf("get agent: %w", err)
-	}
-	if row.TeamID != k.team {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_not_found", map[string]any{"ID": id}))
-	}
-	return row, nil
-}
-
-func (k *Kernel) agentByAddress(ctx context.Context, address string) (storedb.Agent, error) {
-	row, err := k.store.Q().GetAgentByPath(ctx, storedb.GetAgentByPathParams{TeamID: k.team, Path: domain.PathOf(address)})
-	if store.NotFound(err) {
-		return storedb.Agent{}, domain.Errorf(domain.CodeNotFound, "%s", instructions.Render("error.kernel.agent_address_not_found", map[string]any{"Address": address}))
-	}
-	if err != nil {
-		return storedb.Agent{}, fmt.Errorf("get agent: %w", err)
-	}
-	return row, nil
-}
-
-func (k *Kernel) setStatus(ctx context.Context, id string, status domain.Status) {
-	k.status.queue(ctx, id, statusUpdate{Status: string(status)})
-}
-
-func parentID(row storedb.Agent) string {
-	if row.ParentID.Valid {
-		return row.ParentID.String
-	}
-	return ""
-}
-
-func nullString(value string) sql.NullString {
-	return sql.NullString{String: value, Valid: value != ""}
-}
-
-func newID() string { return uuid.Must(uuid.NewV7()).String() }

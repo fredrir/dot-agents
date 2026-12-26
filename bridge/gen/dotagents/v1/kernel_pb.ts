@@ -10,122 +10,16 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dotagents/v1/kernel.proto.
  */
 export const file_dotagents_v1_kernel: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb3RhZ2VudHMvdjEva2VybmVsLnByb3RvEgxkb3RhZ2VudHMudjEiQgoGQ2FsbGVyEhAKCGFnZW50X2lkGAEgASgJEhMKC2xlYXNlX2Vwb2NoGAIgASgDEhEKCWRpYWxvZ19pZBgDIAEoAyIpCghMYXVuY2hlchIPCgdjb21tYW5kGAEgASgJEgwKBGFyZ3MYAiADKAkiYwoKUm9vdEF0dGFjaBIVCg1zZXR0aW5nc19qc29uGAEgASgJEhQKDGJyaWRnZV9lbnRyeRgCIAEoCRIoCghsYXVuY2hlchgDIAEoCzIWLmRvdGFnZW50cy52MS5MYXVuY2hlciK1AQoNQXR0YWNoUmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEhQKDHNlc3Npb25fZmlsZRgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEgsKA2N3ZBgEIAEoCRINCgVtb2RlbBgFIAEoCRIQCgh0aGlua2luZxgGIAEoCRImCgRyb290GAcgASgLMhguZG90YWdlbnRzLnYxLlJvb3RBdHRhY2gijgEKDlRvb2xEZWZpbml0aW9uEgwKBG5hbWUYASABKAkSDQoFbGFiZWwYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSFwoPcGFyYW1ldGVyc19qc29uGAQgASgJEhoKEm91dHB1dF9zY2hlbWFfanNvbhgFIAEoCRIVCg1mb3JrX3NuYXBzaG90GAYgASgIIsEBCg5BdHRhY2hSZXNwb25zZRIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEgwKBG5hbWUYAiABKAkSKwoFdG9vbHMYAyADKAsyHC5kb3RhZ2VudHMudjEuVG9vbERlZmluaXRpb24SFQoNc3lzdGVtX3Byb21wdBgEIAEoCRIQCghpZGVudGl0eRgFIAEoCRIQCgh3YXJuaW5ncxgGIAMoCRITCgtzZXNzaW9uX2RpchgHIAEoCSJGChBTdWJzY3JpYmVSZXF1ZXN0EiQKBmNhbGxlchgBIAEoCzIULmRvdGFnZW50cy52MS5DYWxsZXISDAoEdGVhbRgCIAEoCCJeCgVVc2FnZRINCgVpbnB1dBgBIAEoAxIOCgZvdXRwdXQYAiABKAMSEgoKY2FjaGVfcmVhZBgDIAEoAxITCgtjYWNoZV93cml0ZRgEIAEoAxINCgV0b3RhbBgFIAEoAyLQAgoJQWdlbnRWaWV3EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGcGFyZW50GAMgASgJEg4KBnN0YXR1cxgEIAEoCRITCgtkZXNjcmlwdGlvbhgFIAEoCRIUCgxjdXJyZW50X3Rvb2wYBiABKAkSDQoFdHVybnMYByABKAMSEgoKdG9vbF9jYWxscxgIIAEoAxIiCgV1c2FnZRgJIAEoCzITLmRvdGFnZW50cy52MS5Vc2FnZRIWCg5jb250ZXh0X3Rva2VucxgKIAEoAxIVCg1zdGFydGVkX2F0X21zGAsgASgDEhUKDXVwZGF0ZWRfYXRfbXMYDCABKAMSEgoKbGFzdF9lcnJvchgNIAEoCRIYChBsYXN0X3N0b3BfcmVhc29uGA4gASgJEg0KBWRlcHRoGA8gASgFEhQKDHNlc3Npb25fZmlsZRgQIAEoCSIMCgpJbmJveFJlYWR5IjYKDEFnZW50Q2hhbmdlZBImCgVhZ2VudBgBIAEoCzIXLmRvdGFnZW50cy52MS5BZ2VudFZpZXciMQoGUmVzeW5jEicKBmFnZW50cxgBIAMoCzIXLmRvdGFnZW50cy52MS5BZ2VudFZpZXciqQEKEVN1YnNjcmliZVJlc3BvbnNlEi8KC2luYm94X3JlYWR5GAEgASgLMhguZG90YWdlbnRzLnYxLkluYm94UmVhZHlIABIzCg1hZ2VudF9jaGFuZ2VkGAIgASgLMhouZG90YWdlbnRzLnYxLkFnZW50Q2hhbmdlZEgAEiYKBnJlc3luYxgDIAEoCzIULmRvdGFnZW50cy52MS5SZXN5bmNIAEIGCgRraW5kIkgKDEluYm94TWVzc2FnZRILCgNzZXEYASABKAMSDAoEa2luZBgCIAEoCRIOCgZzZW5kZXIYAyABKAkSDQoFcGFydHMYBCADKAkiOAoQUHVsbEluYm94UmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyIkEKEVB1bGxJbmJveFJlc3BvbnNlEiwKCG1lc3NhZ2VzGAEgAygLMhouZG90YWdlbnRzLnYxLkluYm94TWVzc2FnZSJFCg9BY2tJbmJveFJlcXVlc3QSJAoGY2FsbGVyGAEgASgLMhQuZG90YWdlbnRzLnYxLkNhbGxlchIMCgRzZXFzGAIgAygDIhIKEEFja0luYm94UmVzcG9uc2UirwEKD0NhbGxUb29sUmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEhQKDHRvb2xfY2FsbF9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhYKDmFyZ3VtZW50c19qc29uGAQgASgJEhkKEWZvcmtfc2Vzc2lvbl9maWxlGAUgASgJEg0KBW1vZGVsGAYgASgJEhAKCHRoaW5raW5nGAcgASgJIksKEENhbGxUb29sUmVzcG9uc2USDAoEdGV4dBgBIAEoCRIXCg9zdHJ1Y3R1cmVkX2pzb24YAiABKAkSEAoIaXNfZXJyb3IYAyABKAgiKgoLQ29udGV4dEZpbGUSDAoEcGF0aBgBIAEoCRINCgVjaGFycxgCIAEoAyKUAQoUUmVjb3JkUmVxdWVzdFJlcXVlc3QSJAoGY2FsbGVyGAEgASgLMhQuZG90YWdlbnRzLnYxLkNhbGxlchIUCgxwYXlsb2FkX2pzb24YAiABKAkSMAoNY29udGV4dF9maWxlcxgDIAMoCzIZLmRvdGFnZW50cy52MS5Db250ZXh0RmlsZRIOCgZza2lsbHMYBCADKAkiFwoVUmVjb3JkUmVxdWVzdFJlc3BvbnNlInYKElJlY29yZFVzYWdlUmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEiIKBXVzYWdlGAIgASgLMhMuZG90YWdlbnRzLnYxLlVzYWdlEhYKDmNvbnRleHRfdG9rZW5zGAMgASgDIhUKE1JlY29yZFVzYWdlUmVzcG9uc2UiNwoPU25hcHNob3RSZXF1ZXN0EiQKBmNhbGxlchgBIAEoCzIULmRvdGFnZW50cy52MS5DYWxsZXIiOwoQU25hcHNob3RSZXNwb25zZRInCgZhZ2VudHMYASADKAsyFy5kb3RhZ2VudHMudjEuQWdlbnRWaWV3IlsKFlNlbmRVc2VyTWVzc2FnZVJlcXVlc3QSJAoGY2FsbGVyGAEgASgLMhQuZG90YWdlbnRzLnYxLkNhbGxlchINCgVhZ2VudBgCIAEoCRIMCgR0ZXh0GAMgASgJIhkKF1NlbmRVc2VyTWVzc2FnZVJlc3BvbnNlIkcKEEludGVycnVwdFJlcXVlc3QSJAoGY2FsbGVyGAEgASgLMhQuZG90YWdlbnRzLnYxLkNhbGxlchINCgVhZ2VudBgCIAEoCSITChFJbnRlcnJ1cHRSZXNwb25zZSI3Cg9TaHV0ZG93blJlcXVlc3QSJAoGY2FsbGVyGAEgASgLMhQuZG90YWdlbnRzLnYxLkNhbGxlciISChBTaHV0ZG93blJlc3BvbnNlIk4KFVJlcG9ydEFjdGl2aXR5UmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEg8KB3J1bm5pbmcYAiABKAgiGAoWUmVwb3J0QWN0aXZpdHlSZXNwb25zZSI0Cg9UcmFuc2NyaXB0RW50cnkSCwoDc2VxGAEgASgDEhQKDG1lc3NhZ2VfanNvbhgCIAEoCSJnChdBcHBlbmRUcmFuc2NyaXB0UmVxdWVzdBIkCgZjYWxsZXIYASABKAsyFC5kb3RhZ2VudHMudjEuQ2FsbGVyEg8KB3Nlc3Npb24YAiABKAkSFQoNbWVzc2FnZXNfanNvbhgDIAMoCSIsChhBcHBlbmRUcmFuc2NyaXB0UmVzcG9uc2USEAoIbGFzdF9zZXEYASABKAMiYQoVUmVhZFRyYW5zY3JpcHRSZXF1ZXN0EiQKBmNhbGxlchgBIAEoCzIULmRvdGFnZW50cy52MS5DYWxsZXISDwoHc2Vzc2lvbhgCIAEoCRIRCglhZnRlcl9zZXEYAyABKAMiSAoWUmVhZFRyYW5zY3JpcHRSZXNwb25zZRIuCgdlbnRyaWVzGAEgAygLMh0uZG90YWdlbnRzLnYxLlRyYW5zY3JpcHRFbnRyeTKXCQoNS2VybmVsU2VydmljZRJDCgZBdHRhY2gSGy5kb3RhZ2VudHMudjEuQXR0YWNoUmVxdWVzdBocLmRvdGFnZW50cy52MS5BdHRhY2hSZXNwb25zZRJOCglTdWJzY3JpYmUSHi5kb3RhZ2VudHMudjEuU3Vic2NyaWJlUmVxdWVzdBofLmRvdGFnZW50cy52MS5TdWJzY3JpYmVSZXNwb25zZTABEkwKCVB1bGxJbmJveBIeLmRvdGFnZW50cy52MS5QdWxsSW5ib3hSZXF1ZXN0Gh8uZG90YWdlbnRzLnYxLlB1bGxJbmJveFJlc3BvbnNlEkkKCEFja0luYm94Eh0uZG90YWdlbnRzLnYxLkFja0luYm94UmVxdWVzdBoeLmRvdGFnZW50cy52MS5BY2tJbmJveFJlc3BvbnNlEkkKCENhbGxUb29sEh0uZG90YWdlbnRzLnYxLkNhbGxUb29sUmVxdWVzdBoeLmRvdGFnZW50cy52MS5DYWxsVG9vbFJlc3BvbnNlElgKDVJlY29yZFJlcXVlc3QSIi5kb3RhZ2VudHMudjEuUmVjb3JkUmVxdWVzdFJlcXVlc3QaIy5kb3RhZ2VudHMudjEuUmVjb3JkUmVxdWVzdFJlc3BvbnNlElIKC1JlY29yZFVzYWdlEiAuZG90YWdlbnRzLnYxLlJlY29yZFVzYWdlUmVxdWVzdBohLmRvdGFnZW50cy52MS5SZWNvcmRVc2FnZVJlc3BvbnNlElsKDlJlcG9ydEFjdGl2aXR5EiMuZG90YWdlbnRzLnYxLlJlcG9ydEFjdGl2aXR5UmVxdWVzdBokLmRvdGFnZW50cy52MS5SZXBvcnRBY3Rpdml0eVJlc3BvbnNlEkkKCFNuYXBzaG90Eh0uZG90YWdlbnRzLnYxLlNuYXBzaG90UmVxdWVzdBoeLmRvdGFnZW50cy52MS5TbmFwc2hvdFJlc3BvbnNlEl4KD1NlbmRVc2VyTWVzc2FnZRIkLmRvdGFnZW50cy52MS5TZW5kVXNlck1lc3NhZ2VSZXF1ZXN0GiUuZG90YWdlbnRzLnYxLlNlbmRVc2VyTWVzc2FnZVJlc3BvbnNlEkwKCUludGVycnVwdBIeLmRvdGFnZW50cy52MS5JbnRlcnJ1cHRSZXF1ZXN0Gh8uZG90YWdlbnRzLnYxLkludGVycnVwdFJlc3BvbnNlEkkKCFNodXRkb3duEh0uZG90YWdlbnRzLnYxLlNodXRkb3duUmVxdWVzdBoeLmRvdGFnZW50cy52MS5TaHV0ZG93blJlc3BvbnNlEmEKEEFwcGVuZFRyYW5zY3JpcHQSJS5kb3RhZ2VudHMudjEuQXBwZW5kVHJhbnNjcmlwdFJlcXVlc3QaJi5kb3RhZ2VudHMudjEuQXBwZW5kVHJhbnNjcmlwdFJlc3BvbnNlElsKDlJlYWRUcmFuc2NyaXB0EiMuZG90YWdlbnRzLnYxLlJlYWRUcmFuc2NyaXB0UmVxdWVzdBokLmRvdGFnZW50cy52MS5SZWFkVHJhbnNjcmlwdFJlc3BvbnNlQkVaQ2dpdGh1Yi5jb20vZnJlZHJpci9kb3QtYWdlbnRzL2ludGVybmFsL2dlbi9kb3RhZ2VudHMvdjE7ZG90YWdlbnRzdjFiBnByb3RvMw");
-
-/**
- * @generated from message dotagents.v1.Caller
- */
-export type Caller = Message<"dotagents.v1.Caller"> & {
-  /**
-   * @generated from field: string agent_id = 1;
-   */
-  agentId: string;
-
-  /**
-   * @generated from field: int64 lease_epoch = 2;
-   */
-  leaseEpoch: bigint;
-
-  /**
-   * @generated from field: int64 dialog_id = 3;
-   */
-  dialogId: bigint;
-};
-
-/**
- * Describes the message dotagents.v1.Caller.
- * Use `create(CallerSchema)` to create a new message.
- */
-export const CallerSchema: GenMessage<Caller> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 0);
-
-/**
- * @generated from message dotagents.v1.Launcher
- */
-export type Launcher = Message<"dotagents.v1.Launcher"> & {
-  /**
-   * @generated from field: string command = 1;
-   */
-  command: string;
-
-  /**
-   * @generated from field: repeated string args = 2;
-   */
-  args: string[];
-};
-
-/**
- * Describes the message dotagents.v1.Launcher.
- * Use `create(LauncherSchema)` to create a new message.
- */
-export const LauncherSchema: GenMessage<Launcher> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 1);
-
-/**
- * @generated from message dotagents.v1.RootAttach
- */
-export type RootAttach = Message<"dotagents.v1.RootAttach"> & {
-  /**
-   * @generated from field: string settings_json = 1;
-   */
-  settingsJson: string;
-
-  /**
-   * @generated from field: string bridge_entry = 2;
-   */
-  bridgeEntry: string;
-
-  /**
-   * @generated from field: dotagents.v1.Launcher launcher = 3;
-   */
-  launcher?: Launcher | undefined;
-};
-
-/**
- * Describes the message dotagents.v1.RootAttach.
- * Use `create(RootAttachSchema)` to create a new message.
- */
-export const RootAttachSchema: GenMessage<RootAttach> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 2);
+  fileDesc("Chlkb3RhZ2VudHMvdjEva2VybmVsLnByb3RvEgxkb3RhZ2VudHMudjEiIQoNQXR0YWNoUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJICg5BdHRhY2hSZXNwb25zZRIhCgV0b29scxgBIAMoCzISLmRvdGFnZW50cy52MS5Ub29sEhMKC3Nlc3Npb25fZGlyGAIgASgJIlEKBFRvb2wSDAoEbmFtZRgBIAEoCRINCgVsYWJlbBgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIXCg9wYXJhbWV0ZXJzX2pzb24YBCABKAkiIQoNRXZlbnRzUmVxdWVzdBIQCghhZ2VudF9pZBgBIAEoCSJJCg5FdmVudHNSZXNwb25zZRIQCghtZXNzYWdlcxgBIAMoCRIlCgd3b3JrZXJzGAIgAygLMhQuZG90YWdlbnRzLnYxLldvcmtlciJwCgZXb3JrZXISDAoEbmFtZRgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDAoEdG9vbBgDIAEoCRINCgV0dXJucxgEIAEoBRIUCgxpbnB1dF90b2tlbnMYBSABKAMSFQoNb3V0cHV0X3Rva2VucxgGIAEoAyKFAQoPQ2FsbFRvb2xSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSDQoFbW9kZWwYBCABKAkSEAoIdGhpbmtpbmcYBSABKAkSGQoRZm9ya19zZXNzaW9uX2ZpbGUYBiABKAkiMgoQQ2FsbFRvb2xSZXNwb25zZRIMCgR0ZXh0GAEgASgJEhAKCGlzX2Vycm9yGAIgASgIIh8KC1dha2VSZXF1ZXN0EhAKCGFnZW50X2lkGAEgASgJIg4KDFdha2VSZXNwb25zZTKlAgoNS2VybmVsU2VydmljZRJDCgZBdHRhY2gSGy5kb3RhZ2VudHMudjEuQXR0YWNoUmVxdWVzdBocLmRvdGFnZW50cy52MS5BdHRhY2hSZXNwb25zZRJFCgZFdmVudHMSGy5kb3RhZ2VudHMudjEuRXZlbnRzUmVxdWVzdBocLmRvdGFnZW50cy52MS5FdmVudHNSZXNwb25zZTABEkkKCENhbGxUb29sEh0uZG90YWdlbnRzLnYxLkNhbGxUb29sUmVxdWVzdBoeLmRvdGFnZW50cy52MS5DYWxsVG9vbFJlc3BvbnNlEj0KBFdha2USGS5kb3RhZ2VudHMudjEuV2FrZVJlcXVlc3QaGi5kb3RhZ2VudHMudjEuV2FrZVJlc3BvbnNlQkVaQ2dpdGh1Yi5jb20vZnJlZHJpci9kb3QtYWdlbnRzL2ludGVybmFsL2dlbi9kb3RhZ2VudHMvdjE7ZG90YWdlbnRzdjFiBnByb3RvMw");
 
 /**
  * @generated from message dotagents.v1.AttachRequest
  */
 export type AttachRequest = Message<"dotagents.v1.AttachRequest"> & {
   /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
+   * @generated from field: string agent_id = 1;
    */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string session_file = 2;
-   */
-  sessionFile: string;
-
-  /**
-   * @generated from field: string session_id = 3;
-   */
-  sessionId: string;
-
-  /**
-   * @generated from field: string cwd = 4;
-   */
-  cwd: string;
-
-  /**
-   * @generated from field: string model = 5;
-   */
-  model: string;
-
-  /**
-   * @generated from field: string thinking = 6;
-   */
-  thinking: string;
-
-  /**
-   * @generated from field: dotagents.v1.RootAttach root = 7;
-   */
-  root?: RootAttach | undefined;
+  agentId: string;
 };
 
 /**
@@ -133,12 +27,34 @@ export type AttachRequest = Message<"dotagents.v1.AttachRequest"> & {
  * Use `create(AttachRequestSchema)` to create a new message.
  */
 export const AttachRequestSchema: GenMessage<AttachRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 3);
+  messageDesc(file_dotagents_v1_kernel, 0);
 
 /**
- * @generated from message dotagents.v1.ToolDefinition
+ * @generated from message dotagents.v1.AttachResponse
  */
-export type ToolDefinition = Message<"dotagents.v1.ToolDefinition"> & {
+export type AttachResponse = Message<"dotagents.v1.AttachResponse"> & {
+  /**
+   * @generated from field: repeated dotagents.v1.Tool tools = 1;
+   */
+  tools: Tool[];
+
+  /**
+   * @generated from field: string session_dir = 2;
+   */
+  sessionDir: string;
+};
+
+/**
+ * Describes the message dotagents.v1.AttachResponse.
+ * Use `create(AttachResponseSchema)` to create a new message.
+ */
+export const AttachResponseSchema: GenMessage<AttachResponse> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 1);
+
+/**
+ * @generated from message dotagents.v1.Tool
+ */
+export type Tool = Message<"dotagents.v1.Tool"> & {
   /**
    * @generated from field: string name = 1;
    */
@@ -158,444 +74,129 @@ export type ToolDefinition = Message<"dotagents.v1.ToolDefinition"> & {
    * @generated from field: string parameters_json = 4;
    */
   parametersJson: string;
-
-  /**
-   * @generated from field: string output_schema_json = 5;
-   */
-  outputSchemaJson: string;
-
-  /**
-   * @generated from field: bool fork_snapshot = 6;
-   */
-  forkSnapshot: boolean;
 };
 
 /**
- * Describes the message dotagents.v1.ToolDefinition.
- * Use `create(ToolDefinitionSchema)` to create a new message.
+ * Describes the message dotagents.v1.Tool.
+ * Use `create(ToolSchema)` to create a new message.
  */
-export const ToolDefinitionSchema: GenMessage<ToolDefinition> = /*@__PURE__*/
+export const ToolSchema: GenMessage<Tool> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 2);
+
+/**
+ * @generated from message dotagents.v1.EventsRequest
+ */
+export type EventsRequest = Message<"dotagents.v1.EventsRequest"> & {
+  /**
+   * @generated from field: string agent_id = 1;
+   */
+  agentId: string;
+};
+
+/**
+ * Describes the message dotagents.v1.EventsRequest.
+ * Use `create(EventsRequestSchema)` to create a new message.
+ */
+export const EventsRequestSchema: GenMessage<EventsRequest> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 3);
+
+/**
+ * @generated from message dotagents.v1.EventsResponse
+ */
+export type EventsResponse = Message<"dotagents.v1.EventsResponse"> & {
+  /**
+   * @generated from field: repeated string messages = 1;
+   */
+  messages: string[];
+
+  /**
+   * @generated from field: repeated dotagents.v1.Worker workers = 2;
+   */
+  workers: Worker[];
+};
+
+/**
+ * Describes the message dotagents.v1.EventsResponse.
+ * Use `create(EventsResponseSchema)` to create a new message.
+ */
+export const EventsResponseSchema: GenMessage<EventsResponse> = /*@__PURE__*/
   messageDesc(file_dotagents_v1_kernel, 4);
 
 /**
- * @generated from message dotagents.v1.AttachResponse
+ * @generated from message dotagents.v1.Worker
  */
-export type AttachResponse = Message<"dotagents.v1.AttachResponse"> & {
+export type Worker = Message<"dotagents.v1.Worker"> & {
   /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string name = 2;
+   * @generated from field: string name = 1;
    */
   name: string;
 
   /**
-   * @generated from field: repeated dotagents.v1.ToolDefinition tools = 3;
-   */
-  tools: ToolDefinition[];
-
-  /**
-   * @generated from field: string system_prompt = 4;
-   */
-  systemPrompt: string;
-
-  /**
-   * @generated from field: string identity = 5;
-   */
-  identity: string;
-
-  /**
-   * @generated from field: repeated string warnings = 6;
-   */
-  warnings: string[];
-
-  /**
-   * @generated from field: string session_dir = 7;
-   */
-  sessionDir: string;
-};
-
-/**
- * Describes the message dotagents.v1.AttachResponse.
- * Use `create(AttachResponseSchema)` to create a new message.
- */
-export const AttachResponseSchema: GenMessage<AttachResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 5);
-
-/**
- * @generated from message dotagents.v1.SubscribeRequest
- */
-export type SubscribeRequest = Message<"dotagents.v1.SubscribeRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: bool team = 2;
-   */
-  team: boolean;
-};
-
-/**
- * Describes the message dotagents.v1.SubscribeRequest.
- * Use `create(SubscribeRequestSchema)` to create a new message.
- */
-export const SubscribeRequestSchema: GenMessage<SubscribeRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 6);
-
-/**
- * @generated from message dotagents.v1.Usage
- */
-export type Usage = Message<"dotagents.v1.Usage"> & {
-  /**
-   * @generated from field: int64 input = 1;
-   */
-  input: bigint;
-
-  /**
-   * @generated from field: int64 output = 2;
-   */
-  output: bigint;
-
-  /**
-   * @generated from field: int64 cache_read = 3;
-   */
-  cacheRead: bigint;
-
-  /**
-   * @generated from field: int64 cache_write = 4;
-   */
-  cacheWrite: bigint;
-
-  /**
-   * @generated from field: int64 total = 5;
-   */
-  total: bigint;
-};
-
-/**
- * Describes the message dotagents.v1.Usage.
- * Use `create(UsageSchema)` to create a new message.
- */
-export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 7);
-
-/**
- * @generated from message dotagents.v1.AgentView
- */
-export type AgentView = Message<"dotagents.v1.AgentView"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * @generated from field: string name = 2;
-   */
-  name: string;
-
-  /**
-   * @generated from field: string parent = 3;
-   */
-  parent: string;
-
-  /**
-   * @generated from field: string status = 4;
+   * @generated from field: string status = 2;
    */
   status: string;
 
   /**
-   * @generated from field: string description = 5;
+   * @generated from field: string tool = 3;
    */
-  description: string;
+  tool: string;
 
   /**
-   * @generated from field: string current_tool = 6;
+   * @generated from field: int32 turns = 4;
    */
-  currentTool: string;
+  turns: number;
 
   /**
-   * @generated from field: int64 turns = 7;
+   * @generated from field: int64 input_tokens = 5;
    */
-  turns: bigint;
+  inputTokens: bigint;
 
   /**
-   * @generated from field: int64 tool_calls = 8;
+   * @generated from field: int64 output_tokens = 6;
    */
-  toolCalls: bigint;
-
-  /**
-   * @generated from field: dotagents.v1.Usage usage = 9;
-   */
-  usage?: Usage | undefined;
-
-  /**
-   * @generated from field: int64 context_tokens = 10;
-   */
-  contextTokens: bigint;
-
-  /**
-   * @generated from field: int64 started_at_ms = 11;
-   */
-  startedAtMs: bigint;
-
-  /**
-   * @generated from field: int64 updated_at_ms = 12;
-   */
-  updatedAtMs: bigint;
-
-  /**
-   * @generated from field: string last_error = 13;
-   */
-  lastError: string;
-
-  /**
-   * @generated from field: string last_stop_reason = 14;
-   */
-  lastStopReason: string;
-
-  /**
-   * @generated from field: int32 depth = 15;
-   */
-  depth: number;
-
-  /**
-   * @generated from field: string session_file = 16;
-   */
-  sessionFile: string;
+  outputTokens: bigint;
 };
 
 /**
- * Describes the message dotagents.v1.AgentView.
- * Use `create(AgentViewSchema)` to create a new message.
+ * Describes the message dotagents.v1.Worker.
+ * Use `create(WorkerSchema)` to create a new message.
  */
-export const AgentViewSchema: GenMessage<AgentView> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 8);
-
-/**
- * @generated from message dotagents.v1.InboxReady
- */
-export type InboxReady = Message<"dotagents.v1.InboxReady"> & {
-};
-
-/**
- * Describes the message dotagents.v1.InboxReady.
- * Use `create(InboxReadySchema)` to create a new message.
- */
-export const InboxReadySchema: GenMessage<InboxReady> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 9);
-
-/**
- * @generated from message dotagents.v1.AgentChanged
- */
-export type AgentChanged = Message<"dotagents.v1.AgentChanged"> & {
-  /**
-   * @generated from field: dotagents.v1.AgentView agent = 1;
-   */
-  agent?: AgentView | undefined;
-};
-
-/**
- * Describes the message dotagents.v1.AgentChanged.
- * Use `create(AgentChangedSchema)` to create a new message.
- */
-export const AgentChangedSchema: GenMessage<AgentChanged> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 10);
-
-/**
- * @generated from message dotagents.v1.Resync
- */
-export type Resync = Message<"dotagents.v1.Resync"> & {
-  /**
-   * @generated from field: repeated dotagents.v1.AgentView agents = 1;
-   */
-  agents: AgentView[];
-};
-
-/**
- * Describes the message dotagents.v1.Resync.
- * Use `create(ResyncSchema)` to create a new message.
- */
-export const ResyncSchema: GenMessage<Resync> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 11);
-
-/**
- * @generated from message dotagents.v1.SubscribeResponse
- */
-export type SubscribeResponse = Message<"dotagents.v1.SubscribeResponse"> & {
-  /**
-   * @generated from oneof dotagents.v1.SubscribeResponse.kind
-   */
-  kind: {
-    /**
-     * @generated from field: dotagents.v1.InboxReady inbox_ready = 1;
-     */
-    value: InboxReady;
-    case: "inboxReady";
-  } | {
-    /**
-     * @generated from field: dotagents.v1.AgentChanged agent_changed = 2;
-     */
-    value: AgentChanged;
-    case: "agentChanged";
-  } | {
-    /**
-     * @generated from field: dotagents.v1.Resync resync = 3;
-     */
-    value: Resync;
-    case: "resync";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message dotagents.v1.SubscribeResponse.
- * Use `create(SubscribeResponseSchema)` to create a new message.
- */
-export const SubscribeResponseSchema: GenMessage<SubscribeResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 12);
-
-/**
- * @generated from message dotagents.v1.InboxMessage
- */
-export type InboxMessage = Message<"dotagents.v1.InboxMessage"> & {
-  /**
-   * @generated from field: int64 seq = 1;
-   */
-  seq: bigint;
-
-  /**
-   * @generated from field: string kind = 2;
-   */
-  kind: string;
-
-  /**
-   * @generated from field: string sender = 3;
-   */
-  sender: string;
-
-  /**
-   * @generated from field: repeated string parts = 4;
-   */
-  parts: string[];
-};
-
-/**
- * Describes the message dotagents.v1.InboxMessage.
- * Use `create(InboxMessageSchema)` to create a new message.
- */
-export const InboxMessageSchema: GenMessage<InboxMessage> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 13);
-
-/**
- * @generated from message dotagents.v1.PullInboxRequest
- */
-export type PullInboxRequest = Message<"dotagents.v1.PullInboxRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-};
-
-/**
- * Describes the message dotagents.v1.PullInboxRequest.
- * Use `create(PullInboxRequestSchema)` to create a new message.
- */
-export const PullInboxRequestSchema: GenMessage<PullInboxRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 14);
-
-/**
- * @generated from message dotagents.v1.PullInboxResponse
- */
-export type PullInboxResponse = Message<"dotagents.v1.PullInboxResponse"> & {
-  /**
-   * @generated from field: repeated dotagents.v1.InboxMessage messages = 1;
-   */
-  messages: InboxMessage[];
-};
-
-/**
- * Describes the message dotagents.v1.PullInboxResponse.
- * Use `create(PullInboxResponseSchema)` to create a new message.
- */
-export const PullInboxResponseSchema: GenMessage<PullInboxResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 15);
-
-/**
- * @generated from message dotagents.v1.AckInboxRequest
- */
-export type AckInboxRequest = Message<"dotagents.v1.AckInboxRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: repeated int64 seqs = 2;
-   */
-  seqs: bigint[];
-};
-
-/**
- * Describes the message dotagents.v1.AckInboxRequest.
- * Use `create(AckInboxRequestSchema)` to create a new message.
- */
-export const AckInboxRequestSchema: GenMessage<AckInboxRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 16);
-
-/**
- * @generated from message dotagents.v1.AckInboxResponse
- */
-export type AckInboxResponse = Message<"dotagents.v1.AckInboxResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.AckInboxResponse.
- * Use `create(AckInboxResponseSchema)` to create a new message.
- */
-export const AckInboxResponseSchema: GenMessage<AckInboxResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 17);
+export const WorkerSchema: GenMessage<Worker> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 5);
 
 /**
  * @generated from message dotagents.v1.CallToolRequest
  */
 export type CallToolRequest = Message<"dotagents.v1.CallToolRequest"> & {
   /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
+   * @generated from field: string agent_id = 1;
    */
-  caller?: Caller | undefined;
+  agentId: string;
 
   /**
-   * @generated from field: string tool_call_id = 2;
-   */
-  toolCallId: string;
-
-  /**
-   * @generated from field: string name = 3;
+   * @generated from field: string name = 2;
    */
   name: string;
 
   /**
-   * @generated from field: string arguments_json = 4;
+   * @generated from field: string arguments_json = 3;
    */
   argumentsJson: string;
 
   /**
-   * @generated from field: string fork_session_file = 5;
-   */
-  forkSessionFile: string;
-
-  /**
-   * @generated from field: string model = 6;
+   * @generated from field: string model = 4;
    */
   model: string;
 
   /**
-   * @generated from field: string thinking = 7;
+   * @generated from field: string thinking = 5;
    */
   thinking: string;
+
+  /**
+   * @generated from field: string fork_session_file = 6;
+   */
+  forkSessionFile: string;
 };
 
 /**
@@ -603,7 +204,7 @@ export type CallToolRequest = Message<"dotagents.v1.CallToolRequest"> & {
  * Use `create(CallToolRequestSchema)` to create a new message.
  */
 export const CallToolRequestSchema: GenMessage<CallToolRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 18);
+  messageDesc(file_dotagents_v1_kernel, 6);
 
 /**
  * @generated from message dotagents.v1.CallToolResponse
@@ -615,12 +216,7 @@ export type CallToolResponse = Message<"dotagents.v1.CallToolResponse"> & {
   text: string;
 
   /**
-   * @generated from field: string structured_json = 2;
-   */
-  structuredJson: string;
-
-  /**
-   * @generated from field: bool is_error = 3;
+   * @generated from field: bool is_error = 2;
    */
   isError: boolean;
 };
@@ -630,400 +226,41 @@ export type CallToolResponse = Message<"dotagents.v1.CallToolResponse"> & {
  * Use `create(CallToolResponseSchema)` to create a new message.
  */
 export const CallToolResponseSchema: GenMessage<CallToolResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 19);
+  messageDesc(file_dotagents_v1_kernel, 7);
 
 /**
- * @generated from message dotagents.v1.ContextFile
+ * @generated from message dotagents.v1.WakeRequest
  */
-export type ContextFile = Message<"dotagents.v1.ContextFile"> & {
+export type WakeRequest = Message<"dotagents.v1.WakeRequest"> & {
   /**
-   * @generated from field: string path = 1;
+   * @generated from field: string agent_id = 1;
    */
-  path: string;
-
-  /**
-   * @generated from field: int64 chars = 2;
-   */
-  chars: bigint;
+  agentId: string;
 };
 
 /**
- * Describes the message dotagents.v1.ContextFile.
- * Use `create(ContextFileSchema)` to create a new message.
+ * Describes the message dotagents.v1.WakeRequest.
+ * Use `create(WakeRequestSchema)` to create a new message.
  */
-export const ContextFileSchema: GenMessage<ContextFile> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 20);
+export const WakeRequestSchema: GenMessage<WakeRequest> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 8);
 
 /**
- * @generated from message dotagents.v1.RecordRequestRequest
+ * @generated from message dotagents.v1.WakeResponse
  */
-export type RecordRequestRequest = Message<"dotagents.v1.RecordRequestRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string payload_json = 2;
-   */
-  payloadJson: string;
-
-  /**
-   * @generated from field: repeated dotagents.v1.ContextFile context_files = 3;
-   */
-  contextFiles: ContextFile[];
-
-  /**
-   * @generated from field: repeated string skills = 4;
-   */
-  skills: string[];
+export type WakeResponse = Message<"dotagents.v1.WakeResponse"> & {
 };
 
 /**
- * Describes the message dotagents.v1.RecordRequestRequest.
- * Use `create(RecordRequestRequestSchema)` to create a new message.
+ * Describes the message dotagents.v1.WakeResponse.
+ * Use `create(WakeResponseSchema)` to create a new message.
  */
-export const RecordRequestRequestSchema: GenMessage<RecordRequestRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 21);
+export const WakeResponseSchema: GenMessage<WakeResponse> = /*@__PURE__*/
+  messageDesc(file_dotagents_v1_kernel, 9);
 
 /**
- * @generated from message dotagents.v1.RecordRequestResponse
- */
-export type RecordRequestResponse = Message<"dotagents.v1.RecordRequestResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.RecordRequestResponse.
- * Use `create(RecordRequestResponseSchema)` to create a new message.
- */
-export const RecordRequestResponseSchema: GenMessage<RecordRequestResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 22);
-
-/**
- * @generated from message dotagents.v1.RecordUsageRequest
- */
-export type RecordUsageRequest = Message<"dotagents.v1.RecordUsageRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: dotagents.v1.Usage usage = 2;
-   */
-  usage?: Usage | undefined;
-
-  /**
-   * @generated from field: int64 context_tokens = 3;
-   */
-  contextTokens: bigint;
-};
-
-/**
- * Describes the message dotagents.v1.RecordUsageRequest.
- * Use `create(RecordUsageRequestSchema)` to create a new message.
- */
-export const RecordUsageRequestSchema: GenMessage<RecordUsageRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 23);
-
-/**
- * @generated from message dotagents.v1.RecordUsageResponse
- */
-export type RecordUsageResponse = Message<"dotagents.v1.RecordUsageResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.RecordUsageResponse.
- * Use `create(RecordUsageResponseSchema)` to create a new message.
- */
-export const RecordUsageResponseSchema: GenMessage<RecordUsageResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 24);
-
-/**
- * @generated from message dotagents.v1.SnapshotRequest
- */
-export type SnapshotRequest = Message<"dotagents.v1.SnapshotRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-};
-
-/**
- * Describes the message dotagents.v1.SnapshotRequest.
- * Use `create(SnapshotRequestSchema)` to create a new message.
- */
-export const SnapshotRequestSchema: GenMessage<SnapshotRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 25);
-
-/**
- * @generated from message dotagents.v1.SnapshotResponse
- */
-export type SnapshotResponse = Message<"dotagents.v1.SnapshotResponse"> & {
-  /**
-   * @generated from field: repeated dotagents.v1.AgentView agents = 1;
-   */
-  agents: AgentView[];
-};
-
-/**
- * Describes the message dotagents.v1.SnapshotResponse.
- * Use `create(SnapshotResponseSchema)` to create a new message.
- */
-export const SnapshotResponseSchema: GenMessage<SnapshotResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 26);
-
-/**
- * @generated from message dotagents.v1.SendUserMessageRequest
- */
-export type SendUserMessageRequest = Message<"dotagents.v1.SendUserMessageRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string agent = 2;
-   */
-  agent: string;
-
-  /**
-   * @generated from field: string text = 3;
-   */
-  text: string;
-};
-
-/**
- * Describes the message dotagents.v1.SendUserMessageRequest.
- * Use `create(SendUserMessageRequestSchema)` to create a new message.
- */
-export const SendUserMessageRequestSchema: GenMessage<SendUserMessageRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 27);
-
-/**
- * @generated from message dotagents.v1.SendUserMessageResponse
- */
-export type SendUserMessageResponse = Message<"dotagents.v1.SendUserMessageResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.SendUserMessageResponse.
- * Use `create(SendUserMessageResponseSchema)` to create a new message.
- */
-export const SendUserMessageResponseSchema: GenMessage<SendUserMessageResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 28);
-
-/**
- * @generated from message dotagents.v1.InterruptRequest
- */
-export type InterruptRequest = Message<"dotagents.v1.InterruptRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string agent = 2;
-   */
-  agent: string;
-};
-
-/**
- * Describes the message dotagents.v1.InterruptRequest.
- * Use `create(InterruptRequestSchema)` to create a new message.
- */
-export const InterruptRequestSchema: GenMessage<InterruptRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 29);
-
-/**
- * @generated from message dotagents.v1.InterruptResponse
- */
-export type InterruptResponse = Message<"dotagents.v1.InterruptResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.InterruptResponse.
- * Use `create(InterruptResponseSchema)` to create a new message.
- */
-export const InterruptResponseSchema: GenMessage<InterruptResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 30);
-
-/**
- * @generated from message dotagents.v1.ShutdownRequest
- */
-export type ShutdownRequest = Message<"dotagents.v1.ShutdownRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-};
-
-/**
- * Describes the message dotagents.v1.ShutdownRequest.
- * Use `create(ShutdownRequestSchema)` to create a new message.
- */
-export const ShutdownRequestSchema: GenMessage<ShutdownRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 31);
-
-/**
- * @generated from message dotagents.v1.ShutdownResponse
- */
-export type ShutdownResponse = Message<"dotagents.v1.ShutdownResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.ShutdownResponse.
- * Use `create(ShutdownResponseSchema)` to create a new message.
- */
-export const ShutdownResponseSchema: GenMessage<ShutdownResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 32);
-
-/**
- * @generated from message dotagents.v1.ReportActivityRequest
- */
-export type ReportActivityRequest = Message<"dotagents.v1.ReportActivityRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: bool running = 2;
-   */
-  running: boolean;
-};
-
-/**
- * Describes the message dotagents.v1.ReportActivityRequest.
- * Use `create(ReportActivityRequestSchema)` to create a new message.
- */
-export const ReportActivityRequestSchema: GenMessage<ReportActivityRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 33);
-
-/**
- * @generated from message dotagents.v1.ReportActivityResponse
- */
-export type ReportActivityResponse = Message<"dotagents.v1.ReportActivityResponse"> & {
-};
-
-/**
- * Describes the message dotagents.v1.ReportActivityResponse.
- * Use `create(ReportActivityResponseSchema)` to create a new message.
- */
-export const ReportActivityResponseSchema: GenMessage<ReportActivityResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 34);
-
-/**
- * @generated from message dotagents.v1.TranscriptEntry
- */
-export type TranscriptEntry = Message<"dotagents.v1.TranscriptEntry"> & {
-  /**
-   * @generated from field: int64 seq = 1;
-   */
-  seq: bigint;
-
-  /**
-   * @generated from field: string message_json = 2;
-   */
-  messageJson: string;
-};
-
-/**
- * Describes the message dotagents.v1.TranscriptEntry.
- * Use `create(TranscriptEntrySchema)` to create a new message.
- */
-export const TranscriptEntrySchema: GenMessage<TranscriptEntry> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 35);
-
-/**
- * @generated from message dotagents.v1.AppendTranscriptRequest
- */
-export type AppendTranscriptRequest = Message<"dotagents.v1.AppendTranscriptRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string session = 2;
-   */
-  session: string;
-
-  /**
-   * @generated from field: repeated string messages_json = 3;
-   */
-  messagesJson: string[];
-};
-
-/**
- * Describes the message dotagents.v1.AppendTranscriptRequest.
- * Use `create(AppendTranscriptRequestSchema)` to create a new message.
- */
-export const AppendTranscriptRequestSchema: GenMessage<AppendTranscriptRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 36);
-
-/**
- * @generated from message dotagents.v1.AppendTranscriptResponse
- */
-export type AppendTranscriptResponse = Message<"dotagents.v1.AppendTranscriptResponse"> & {
-  /**
-   * @generated from field: int64 last_seq = 1;
-   */
-  lastSeq: bigint;
-};
-
-/**
- * Describes the message dotagents.v1.AppendTranscriptResponse.
- * Use `create(AppendTranscriptResponseSchema)` to create a new message.
- */
-export const AppendTranscriptResponseSchema: GenMessage<AppendTranscriptResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 37);
-
-/**
- * @generated from message dotagents.v1.ReadTranscriptRequest
- */
-export type ReadTranscriptRequest = Message<"dotagents.v1.ReadTranscriptRequest"> & {
-  /**
-   * @generated from field: dotagents.v1.Caller caller = 1;
-   */
-  caller?: Caller | undefined;
-
-  /**
-   * @generated from field: string session = 2;
-   */
-  session: string;
-
-  /**
-   * @generated from field: int64 after_seq = 3;
-   */
-  afterSeq: bigint;
-};
-
-/**
- * Describes the message dotagents.v1.ReadTranscriptRequest.
- * Use `create(ReadTranscriptRequestSchema)` to create a new message.
- */
-export const ReadTranscriptRequestSchema: GenMessage<ReadTranscriptRequest> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 38);
-
-/**
- * @generated from message dotagents.v1.ReadTranscriptResponse
- */
-export type ReadTranscriptResponse = Message<"dotagents.v1.ReadTranscriptResponse"> & {
-  /**
-   * @generated from field: repeated dotagents.v1.TranscriptEntry entries = 1;
-   */
-  entries: TranscriptEntry[];
-};
-
-/**
- * Describes the message dotagents.v1.ReadTranscriptResponse.
- * Use `create(ReadTranscriptResponseSchema)` to create a new message.
- */
-export const ReadTranscriptResponseSchema: GenMessage<ReadTranscriptResponse> = /*@__PURE__*/
-  messageDesc(file_dotagents_v1_kernel, 39);
-
-/**
+ * The agent id is a random secret known only to the kernel and that agent.
+ *
  * @generated from service dotagents.v1.KernelService
  */
 export const KernelService: GenService<{
@@ -1036,28 +273,14 @@ export const KernelService: GenService<{
     output: typeof AttachResponseSchema;
   },
   /**
-   * @generated from rpc dotagents.v1.KernelService.Subscribe
+   * Messages and worker status for the lead. Workers get theirs over pi's RPC mode.
+   *
+   * @generated from rpc dotagents.v1.KernelService.Events
    */
-  subscribe: {
+  events: {
     methodKind: "server_streaming";
-    input: typeof SubscribeRequestSchema;
-    output: typeof SubscribeResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.PullInbox
-   */
-  pullInbox: {
-    methodKind: "unary";
-    input: typeof PullInboxRequestSchema;
-    output: typeof PullInboxResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.AckInbox
-   */
-  ackInbox: {
-    methodKind: "unary";
-    input: typeof AckInboxRequestSchema;
-    output: typeof AckInboxResponseSchema;
+    input: typeof EventsRequestSchema;
+    output: typeof EventsResponseSchema;
   },
   /**
    * @generated from rpc dotagents.v1.KernelService.CallTool
@@ -1068,76 +291,14 @@ export const KernelService: GenService<{
     output: typeof CallToolResponseSchema;
   },
   /**
-   * @generated from rpc dotagents.v1.KernelService.RecordRequest
+   * Ends the agent's wait_agent call, if one is running.
+   *
+   * @generated from rpc dotagents.v1.KernelService.Wake
    */
-  recordRequest: {
+  wake: {
     methodKind: "unary";
-    input: typeof RecordRequestRequestSchema;
-    output: typeof RecordRequestResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.RecordUsage
-   */
-  recordUsage: {
-    methodKind: "unary";
-    input: typeof RecordUsageRequestSchema;
-    output: typeof RecordUsageResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.ReportActivity
-   */
-  reportActivity: {
-    methodKind: "unary";
-    input: typeof ReportActivityRequestSchema;
-    output: typeof ReportActivityResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.Snapshot
-   */
-  snapshot: {
-    methodKind: "unary";
-    input: typeof SnapshotRequestSchema;
-    output: typeof SnapshotResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.SendUserMessage
-   */
-  sendUserMessage: {
-    methodKind: "unary";
-    input: typeof SendUserMessageRequestSchema;
-    output: typeof SendUserMessageResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.Interrupt
-   */
-  interrupt: {
-    methodKind: "unary";
-    input: typeof InterruptRequestSchema;
-    output: typeof InterruptResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.Shutdown
-   */
-  shutdown: {
-    methodKind: "unary";
-    input: typeof ShutdownRequestSchema;
-    output: typeof ShutdownResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.AppendTranscript
-   */
-  appendTranscript: {
-    methodKind: "unary";
-    input: typeof AppendTranscriptRequestSchema;
-    output: typeof AppendTranscriptResponseSchema;
-  },
-  /**
-   * @generated from rpc dotagents.v1.KernelService.ReadTranscript
-   */
-  readTranscript: {
-    methodKind: "unary";
-    input: typeof ReadTranscriptRequestSchema;
-    output: typeof ReadTranscriptResponseSchema;
+    input: typeof WakeRequestSchema;
+    output: typeof WakeResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dotagents_v1_kernel, 0);

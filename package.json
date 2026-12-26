@@ -6,27 +6,23 @@
   "main": "index.ts",
   "private": true,
   "scripts": {
-    "gen": "buf generate && go tool -modfile=tools.mod sqlc generate",
+    "gen": "buf generate",
     "build": "go build -o bin/dot-agents ./cmd/dot-agents",
-    "lint": "oxlint --type-aware index.ts bridge/*.ts && bun check && go tool -modfile=tools.mod golangci-lint run ./...",
+    "lint": "bun check && oxlint --type-aware index.ts bridge/*.ts && go tool -modfile=tools.mod golangci-lint run ./...",
     "format": "prettier --write . && go tool -modfile=tools.mod golangci-lint fmt"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@connectrpc/connect": "^2.3.0",
-    "@connectrpc/connect-node": "^2.3.0",
-    "es-toolkit": "^1.53.2",
-    "regexp-util": "^2.1.0",
-    "strip-ansi": "^8.0.0",
-    "unicode-regex": "^4.3.0"
+    "@connectrpc/connect-node": "^2.3.0"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.75.0",
     "@bufbuild/protoc-gen-es": "^2.17.0",
-    "@earendil-works/pi-agent-core": "^1.5.0",
-    "@earendil-works/pi-ai": "^1.5.0",
-    "@earendil-works/pi-coding-agent": "^1.5.0",
-    "@earendil-works/pi-tui": "^1.5.0",
+    "@earendil-works/pi-agent-core": "^1.12.0",
+    "@earendil-works/pi-ai": "^1.12.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
+    "@earendil-works/pi-tui": "^1.12.0",
     "@types/bun": "^1.4.4",
     "@types/node": "26.6.6",
     "oxlint": "^1.91.0",
@@ -36,6 +32,6 @@
     "typescript": "^7.0.2"
   },
   "peerDependencies": {
-    "typescript": "^7"
+    "@earendil-works/pi-coding-agent": "*"
   }
 }

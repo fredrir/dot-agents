@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dot-agents",
+  "description": "Settings for dot-agents, read from dot-agents.json in pi's agent directory (~/.pi/agent). Every default is in this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "concurrency": {
+      "description": "How many workers may run at the same time. The rest are queued. The lead is not counted, and neither is a worker in wait_agent.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 8
+    },
+    "model": {
+      "description": "Model for new workers, as provider/id. Leave it out to use the model of the agent that starts the worker. Forks always do.",
+      "type": "string",
+      "pattern": "^[^/]+/.+$"
+    },
+    "thinking": {
+      "description": "Thinking level for new workers. Leave it out to use the level of the agent that starts the worker. Forks always do.",
+      "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    "maxDepth": {
+      "description": "1: only the lead starts workers. 2: its workers may start workers too, and so on.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "answerLimit": {
+      "description": "Longest worker answer, in bytes, that is passed on whole. A longer one is saved to a file and passed on as its start, its end and excerpts from the middle.",
+      "type": "integer",
+      "minimum": 1000,
+      "default": 16000
+    }
+  }
+}
