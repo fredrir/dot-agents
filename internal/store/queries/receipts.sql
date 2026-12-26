@@ -1,3 +1,4 @@
+-- name: UpsertReceipt :exec
 INSERT INTO receipts (
     agent_id, request_count, captured_at, payload_path, payload_bytes, breakdown, context_files, skills
 ) VALUES (
@@ -14,6 +15,8 @@ ON CONFLICT (agent_id) DO UPDATE SET
     input_tokens = 0,
     cache_read = 0;
 
+-- name: SetReceiptUsage :exec
 UPDATE receipts SET input_tokens = @input_tokens, cache_read = @cache_read WHERE agent_id = @agent_id;
 
+-- name: GetReceipt :one
 SELECT * FROM receipts WHERE agent_id = @agent_id;
