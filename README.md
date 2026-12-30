@@ -28,6 +28,17 @@ pi install .
 
 `dot-agents mcp` provides a MCP opening up using dot-agents agents in other harnesses.
 
+## Tools
+
+| Tool | Does |
+| --- | --- |
+| `subagent` | Starts a worker on a task, optionally on a given `model` and `thinking` |
+| `subagent_fork` | Starts a worker with a copy of the conversation |
+| `send_message` | Messages any agent, also between workers |
+| `wait_agent` | Waits for the next message or answer |
+| `list_agents` | Lists the workers and their status |
+| `interrupt_agent` | Stops a worker and the workers below it |
+
 ### Claude Code CLI
 
 ```sh

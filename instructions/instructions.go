@@ -1,11 +1,14 @@
 package instructions
 
 const (
-	Subagent       = "Start a worker on its own task and return at once. Its answer arrives as a message when it finishes."
-	SubagentMCP    = "Start a worker on its own task and return at once. If the call becomes a background task, the answer is that task's result. If not, wait_agent returns it."
-	SubagentName   = "Unique short name for the worker, without spaces or slashes."
-	SubagentPrompt = "The full task. The worker sees nothing else of this conversation."
-	SubagentCwd    = "Working directory. Default: yours."
+	Subagent         = "Start a worker on its own task and return at once. Its answer arrives as a message when it finishes."
+	SubagentMCP      = "Start a worker on its own task and return at once. If the call becomes a background task, the answer is that task's result. If not, wait_agent returns it."
+	SubagentName     = "Unique short name for the worker, without spaces or slashes."
+	SubagentPrompt   = "The full task. The worker sees nothing else of this conversation."
+	SubagentCwd      = "Working directory. Default: yours."
+	SubagentModel    = "Model, provider/id or ID. Default: configured, or yours."
+	SubagentThinking = "Thinking level: off, minimal, low, medium, high, xhigh, max. Default: configured, or yours."
+	ModelsAvailable  = "Available: {models}."
 
 	SubagentFork       = "Start a worker that begins with a copy of this conversation. Otherwise the same as subagent."
 	SubagentForkPrompt = "The task."
@@ -42,6 +45,7 @@ const (
 	Interrupted   = "{name} was interrupted."
 	Stopped       = "{name} was interrupted when dot-agents stopped. Its conversation is saved, and a message continues it."
 	Elsewhere     = "{name}: interrupted, from an earlier or another session"
+	ModelNotAgent = "start one with subagent model {model}"
 	NotRun        = "{name} did not run: another extension in its pi took the message."
 	AlreadyRead   = "The answer of {name} was already delivered."
 	Failed        = "{name} failed: {reason}"

@@ -115,6 +115,8 @@ type Kernel struct {
 	lead   *agent
 
 	mu      sync.Mutex
+	modelsM sync.Mutex
+	models  []string
 	changed chan struct{}
 	byID    map[string]*agent
 	byName  map[string]*agent

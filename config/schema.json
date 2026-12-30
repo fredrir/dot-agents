@@ -15,12 +15,12 @@
       "default": 8
     },
     "model": {
-      "description": "Model for new workers, as provider/id. Leave it out to use the model of the agent that starts the worker. Forks always do.",
+      "description": "Default model for new workers, as provider/id, when subagent does not pass model. Leave it out to use the model of the agent that starts the worker. Forks always use the caller's model.",
       "type": "string",
       "pattern": "^[^/]+/.+$"
     },
     "thinking": {
-      "description": "Thinking level for new workers. Leave it out to use the level of the agent that starts the worker. Forks always do.",
+      "description": "Default thinking level for new workers, when subagent does not pass thinking. Leave it out to use the level of the agent that starts the worker. Forks always use the caller's level.",
       "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
     },
     "maxDepth": {

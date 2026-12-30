@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/fredrir/dot-agents/instructions"
+	"github.com/fredrir/dot-agents/internal/pi"
 )
 
 type Tool struct {
@@ -38,6 +40,8 @@ var tools = []Tool{
 		param{"name", "string", instructions.SubagentName, true},
 		param{"prompt", "string", instructions.SubagentPrompt, true},
 		param{"cwd", "string", instructions.SubagentCwd, false},
+		param{"model", "string", instructions.SubagentModel, false},
+		param{"thinking", "string", instructions.SubagentThinking, false},
 	), (*Kernel).subagent},
 	{"subagent_fork", "Fork worker", instructions.SubagentFork, object(
 		param{"name", "string", instructions.SubagentName, true},
@@ -91,6 +95,9 @@ func (k *Kernel) Tools(id string) ([]Tool, error) {
 				continue
 			}
 		}
+		if tool.Name == "subagent" {
+			tool.Parameters = withModelDescription(tool.Parameters, k.modelDescription())
+		}
 		allowed = append(allowed, tool)
 	}
 	return allowed, nil
@@ -112,9 +119,71 @@ func (k *Kernel) CallTool(ctx context.Context, id string, call *Call) (string, e
 }
 
 type spawnArgs struct {
-	Name   string `json:"name"`
-	Prompt string `json:"prompt"`
-	Cwd    string `json:"cwd"`
+	Name     string `json:"name"`
+	Prompt   string `json:"prompt"`
+	Cwd      string `json:"cwd"`
+	Model    string `json:"model"`
+	Thinking string `json:"thinking"`
+}
+
+func (k *Kernel) Models() []string {
+	k.modelsM.Lock()
+	defer k.modelsM.Unlock()
+	if k.models != nil {
+		return k.models
+	}
+	dir := k.opts.Cwd
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir = ""
+	}
+	models, err := pi.Models(context.Background(), k.opts.Pi, dir)
+	if err != nil {
+		return nil
+	}
+	k.models = models
+	return k.models
+}
+
+func (k *Kernel) modelDescription() string {
+	models := k.Models()
+	if len(models) == 0 {
+		return instructions.SubagentModel
+	}
+	return instructions.SubagentModel + " " + instructions.Fill(instructions.ModelsAvailable, "models", strings.Join(models, ", "))
+}
+
+func (k *Kernel) findError(name string, err error) error {
+	if errors.Is(err, errTaken) {
+		return err
+	}
+	for _, model := range k.Models() {
+		_, id, _ := strings.Cut(model, "/")
+		if model == name || id == name {
+			return fmt.Errorf("%w: %s", err, instructions.Fill(instructions.ModelNotAgent, "model", model))
+		}
+	}
+	return err
+}
+
+func withModelDescription(schema json.RawMessage, description string) json.RawMessage {
+	var parsed map[string]any
+	if json.Unmarshal(schema, &parsed) != nil {
+		return schema
+	}
+	props, ok := parsed["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	model, ok := props["model"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	model["description"] = description
+	out, err := json.Marshal(parsed)
+	if err != nil {
+		return schema
+	}
+	return out
 }
 
 func (k *Kernel) subagent(_ context.Context, caller *agent, call *Call) (string, error) {
@@ -130,8 +199,8 @@ func (k *Kernel) subagent(_ context.Context, caller *agent, call *Call) (string,
 	}
 	worker := &agent{job: job{
 		Cwd:      cwd,
-		Model:    cmp.Or(k.opts.Config.Model, call.Model),
-		Thinking: cmp.Or(k.opts.Config.Thinking, call.Thinking),
+		Model:    cmp.Or(args.Model, k.opts.Config.Model, call.Model),
+		Thinking: cmp.Or(args.Thinking, k.opts.Config.Thinking, call.Thinking),
 	}}
 	if call.Tasks {
 		worker.task, call.Task = 1, taskID(args.Name, 1)
@@ -139,6 +208,9 @@ func (k *Kernel) subagent(_ context.Context, caller *agent, call *Call) (string,
 	name, err := k.spawn(caller, args.Name, worker, func(name string) string { return assignment(instructions.Task, name, caller, args.Prompt) })
 	if err != nil {
 		return "", err
+	}
+	if worker.Model != "" {
+		return "Started " + name + " (" + worker.Model + ").", nil
 	}
 	return "Started " + name + ".", nil
 }
@@ -173,11 +245,12 @@ func (k *Kernel) sendMessage(_ context.Context, caller *agent, call *Call) (stri
 		return "", err
 	}
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	to, err := k.find(args.Agent)
 	if err != nil {
-		return "", err
+		k.mu.Unlock()
+		return "", k.findError(args.Agent, err)
 	}
+	defer k.mu.Unlock()
 	if to == caller {
 		return "", errors.New("you cannot message yourself")
 	}
@@ -196,7 +269,11 @@ func (k *Kernel) listAgents(context.Context, *agent, *Call) (string, error) {
 	k.mu.Lock()
 	lines := make([]string, 0, len(k.agents))
 	for _, a := range k.agents[1:] {
-		lines = append(lines, a.Name+": "+string(a.Status))
+		line := a.Name + ": " + string(a.Status)
+		if a.Model != "" {
+			line += " (" + a.Model + ")"
+		}
+		lines = append(lines, line)
 	}
 	k.mu.Unlock()
 	for _, name := range k.stopped() {
@@ -216,11 +293,12 @@ func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call *Call) (s
 		return "", err
 	}
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	target, err := k.find(args.Agent)
 	if err != nil {
-		return "", err
+		k.mu.Unlock()
+		return "", k.findError(args.Agent, err)
 	}
+	defer k.mu.Unlock()
 	if !below(target, caller) {
 		return "", fmt.Errorf("you did not start %s", target.Name)
 	}
