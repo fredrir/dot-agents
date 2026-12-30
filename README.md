@@ -24,6 +24,50 @@ pi install .
 }
 ```
 
+## MCP
+
+`dot-agents mcp` provides a MCP opening up using dot-agents agents in other harnesses.
+
+### Claude Code CLI
+
+```sh
+claude mcp add --scope user dot-agents -- /path/to/dot-agents/bin/dot-agents mcp
+claude mcp add --scope user dot-agents-channel -- /path/to/dot-agents/bin/dot-agents channel
+```
+
+Optionally
+```sh
+claude --dangerously-load-development-channels server:dot-agents-channel
+```
+
+### Codex
+
+`~/.codex/config.toml`
+
+```toml
+# 
+[mcp_servers.dot-agents]
+command = "/path/to/dot-agents/bin/dot-agents"
+args = ["mcp"]
+tool_timeout_sec = 86400
+```
+
+### Gemini
+
+`~/.gemini/config/mcp_config.json`
+
+```json
+{
+  "mcpServers": {
+    "dot-agents": {
+      "command": "/path/to/dot-agents/bin/dot-agents",
+      "args": ["mcp"],
+      "timeoutSeconds": -1
+    }
+  }
+}
+```
+
 ## Tools
 
 | Tool | Does |

@@ -21,9 +21,9 @@ const (
 )
 
 type Spec struct {
-	Command    []string
-	Cwd        string
-	SessionDir string
+	Command     []string
+	Cwd         string
+	SessionDir  string
 	SessionFile string
 	Name        string
 	Model       string
@@ -48,14 +48,15 @@ func (s Spec) args() []string {
 type Event any
 
 type (
-	SessionFile struct{ Path string }
+	SessionFile    struct{ Path string }
 	PromptAccepted struct{ Disposition string }
 	PromptRejected struct{ Reason string }
-	QueueCleared struct{ Prompts []string }
-	Started     struct{}
-	ToolStarted struct{ Name string }
-	ToolEnded   struct{}
-	Reply       struct {
+	QueueCleared   struct{ Prompts []string }
+	Received       struct{}
+	Started        struct{}
+	ToolStarted    struct{ Name string }
+	ToolEnded      struct{}
+	Reply          struct {
 		Text         string
 		StopReason   string
 		Error        string
@@ -63,7 +64,7 @@ type (
 		OutputTokens int64
 	}
 	Settled struct{ Aborted bool }
-	Exited struct{ Reason string }
+	Exited  struct{ Reason string }
 )
 
 type Process struct {
@@ -221,20 +222,23 @@ func (p *Process) handle(line []byte) {
 	case "tool_execution_end":
 		p.events <- ToolEnded{}
 	case "message_end":
-		if reply, ok := parseReply(record.Message); ok {
-			p.events <- reply
+		if event := parseMessage(record.Message); event != nil {
+			p.events <- event
 		}
 	case "agent_settled":
 		p.events <- Settled{Aborted: record.Aborted}
 	}
 }
 
-func parseReply(raw json.RawMessage) (Reply, bool) {
+func parseMessage(raw json.RawMessage) Event {
 	var role struct {
 		Role string `json:"role"`
 	}
-	if json.Unmarshal(raw, &role) != nil || role.Role != "assistant" {
-		return Reply{}, false
+	if json.Unmarshal(raw, &role) != nil || role.Role != "assistant" && role.Role != "user" {
+		return nil
+	}
+	if role.Role == "user" {
+		return Received{}
 	}
 	var message struct {
 		StopReason   string `json:"stopReason"`
@@ -250,7 +254,7 @@ func parseReply(raw json.RawMessage) (Reply, bool) {
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &message); err != nil {
-		return Reply{StopReason: "error", Error: fmt.Sprintf("unreadable reply from pi: %v", err)}, true
+		return Reply{StopReason: "error", Error: fmt.Sprintf("unreadable reply from pi: %v", err)}
 	}
 	var parts []string
 	for _, block := range message.Content {
@@ -261,7 +265,7 @@ func parseReply(raw json.RawMessage) (Reply, bool) {
 	return Reply{
 		Text: strings.Join(parts, "\n"), StopReason: message.StopReason, Error: message.ErrorMessage,
 		InputTokens: message.Usage.Input + message.Usage.CacheRead, OutputTokens: message.Usage.Output,
-	}, true
+	}
 }
 
 type tail struct{ data []byte }

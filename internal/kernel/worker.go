@@ -1,7 +1,7 @@
 package kernel
 
 import (
-	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,12 +16,12 @@ type worker struct {
 	*Kernel
 	agent *agent
 
-	proc   *pi.Process
-	events <-chan pi.Event
-	prompts int
-	running bool
-	aborted bool
-	output  output
+	proc     *pi.Process
+	events   <-chan pi.Event
+	prompts  int
+	running  bool
+	aborted  bool
+	output   output
 	deadline <-chan time.Time
 	idle     <-chan time.Time
 }
@@ -40,7 +40,7 @@ func (k *Kernel) live(a *agent) {
 			w.handle(event)
 		case <-w.deadline:
 			w.stop()
-			w.finish(w.report(instructions.Interrupted, w.shorten(a, w.output.text())))
+			w.finish(w.report(instructions.Interrupted, w.shorten(a, w.output.text())), true)
 		case <-w.idle:
 			w.stop()
 		}
@@ -61,7 +61,7 @@ func (w *worker) next() (<-chan struct{}, bool) {
 
 		case a.interrupted && !busy:
 			w.mu.Unlock()
-			w.finish(w.report(instructions.Interrupted, ""))
+			w.finish(w.report(instructions.Interrupted, ""), true)
 
 		case a.interrupted:
 			w.mu.Unlock()
@@ -78,15 +78,16 @@ func (w *worker) next() (<-chan struct{}, bool) {
 			w.idle = nil
 			w.requestSlot(a)
 			if !a.hasSlot {
-				if a.status != Queued {
-					a.status = Queued
+				if a.Status != Queued {
+					a.enter(Queued)
 					w.signal()
 				}
 				w.mu.Unlock()
 				return changed, true
 			}
-			a.status = Running
+			a.enter(Running)
 			prompt := a.takeInbox()
+			a.sent = append(a.sent, Message{Text: prompt})
 			w.signal()
 			w.mu.Unlock()
 			w.prompt(prompt)
@@ -113,7 +114,7 @@ func (w *worker) next() (<-chan struct{}, bool) {
 func (w *worker) prompt(text string) {
 	if w.proc == nil {
 		if err := w.start(); err != nil {
-			w.finish(w.report(instructions.Failed, "", "reason", err.Error()))
+			w.finish(w.report(instructions.Failed, "", "reason", err.Error()), true)
 			return
 		}
 	}
@@ -122,13 +123,10 @@ func (w *worker) prompt(text string) {
 }
 
 func (w *worker) start() error {
-	if err := os.MkdirAll(w.opts.SessionDir, 0o700); err != nil {
-		return err
-	}
 	a := w.agent
 	proc, err := pi.Start(pi.Spec{
-		Command: w.opts.Pi, Cwd: a.cwd, SessionDir: w.opts.SessionDir, SessionFile: a.sessionFile, Name: a.name,
-		Model: a.model, Thinking: a.thinking,
+		Command: w.opts.Pi, Cwd: a.Cwd, SessionDir: w.dir(a.Name), SessionFile: a.SessionFile, Name: a.Name,
+		Model: a.Model, Thinking: a.Thinking,
 		Env: []string{EnvSocket + "=" + w.opts.Socket, EnvAgent + "=" + a.id},
 	})
 	if err != nil {
@@ -150,7 +148,7 @@ func (w *worker) handle(event pi.Event) {
 	a := w.agent
 	switch event := event.(type) {
 	case pi.SessionFile:
-		w.update(func() { a.sessionFile = event.Path })
+		w.update(func() { a.SessionFile = event.Path })
 	case pi.PromptAccepted:
 		w.prompts--
 		switch event.Disposition {
@@ -158,18 +156,26 @@ func (w *worker) handle(event pi.Event) {
 			w.begin()
 		case "handled":
 			if !w.running {
-				w.finish(w.report(instructions.NotRun, ""))
+				w.finish(w.report(instructions.NotRun, ""), true)
 			}
 		}
 	case pi.PromptRejected:
 		w.prompts--
 		if report := w.report(instructions.Failed, "", "reason", event.Reason); w.running {
-			w.update(func() { w.deliver(a.parent, report) })
+			w.update(func() { w.deliver(a.parent, Message{From: a.Name, Text: report}) })
 		} else {
-			w.finish(report)
+			w.finish(report, true)
 		}
 	case pi.QueueCleared:
-		w.update(func() { a.inbox = append(event.Prompts, a.inbox...) })
+		w.update(func() {
+			cleared := make([]Message, len(event.Prompts))
+			for i, prompt := range event.Prompts {
+				cleared[i].Text = prompt
+			}
+			a.Inbox, a.sent = slices.Concat(cleared, a.Inbox), nil
+		})
+	case pi.Received:
+		w.update(func() { a.sent = a.sent[min(1, len(a.sent)):] })
 	case pi.Started:
 		w.begin()
 	case pi.ToolStarted:
@@ -190,7 +196,7 @@ func (w *worker) handle(event pi.Event) {
 		busy := w.running || w.prompts > 0
 		w.stop()
 		if busy {
-			w.finish(w.report(instructions.Failed, w.shorten(a, w.output.text()), "reason", event.Reason))
+			w.finish(w.report(instructions.Failed, w.shorten(a, w.output.text()), "reason", event.Reason), true)
 		}
 	}
 }
@@ -200,42 +206,44 @@ func (w *worker) begin() {
 	w.idle = nil
 	w.update(func() {
 		w.takeSlot(w.agent)
-		w.agent.status = Running
+		w.agent.enter(Running)
 	})
 }
 
-func (w *worker) finish(report string) {
+func (w *worker) finish(report string, failed bool) {
 	w.output = output{}
 	w.update(func() {
 		a := w.agent
 		if w.prompts == 0 {
 			a.interrupted = false
 			w.aborted, w.deadline = false, nil
+			a.sent = nil
 		}
-		a.status, a.tool = Idle, ""
-		w.deliver(a.parent, report)
+		a.tool = ""
+		a.end(Idle, report, failed)
+		w.deliver(a.parent, a.report())
 	})
 }
 
-func (w *worker) outcome(aborted bool) string {
+func (w *worker) outcome(aborted bool) (report string, failed bool) {
 	last := w.output.last
 	text := w.shorten(w.agent, w.output.text())
 	switch {
 	case aborted:
-		return w.report(instructions.Interrupted, text)
+		return w.report(instructions.Interrupted, text), true
 	case last.StopReason == "error":
-		return w.report(instructions.Failed, text, "reason", last.Error)
+		return w.report(instructions.Failed, text, "reason", last.Error), true
 	case last.StopReason == "length":
-		return w.report(instructions.Incomplete, text)
+		return w.report(instructions.Incomplete, text), true
 	case text == "":
-		return w.report(instructions.FinishedEmpty, "")
+		return w.report(instructions.FinishedEmpty, ""), false
 	default:
-		return w.report(instructions.Finished, "") + "\n\n" + text
+		return w.report(instructions.Finished, "") + "\n\n" + text, false
 	}
 }
 
 func (w *worker) report(text, output string, values ...any) string {
-	report := instructions.Fill(text, append(values, "name", w.agent.name)...)
+	report := instructions.Fill(text, append(values, "name", w.agent.Name)...)
 	if output == "" {
 		return report
 	}

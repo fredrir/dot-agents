@@ -54,13 +54,17 @@ export async function startKernel(ctx: ExtensionContext): Promise<Kernel> {
     binary,
     [
       ["-config", path.join(home, "dot-agents.json")],
-      [
-        "-session-dir",
-        path.join(home, "dot-agents", ctx.sessionManager.getSessionId()),
-      ],
+      ["-session-dir", path.join(home, "dot-agents")],
       ["--", ...piCommand()],
     ].flat(),
-    { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"] },
+    {
+      cwd: ctx.cwd,
+      env: {
+        ...process.env,
+        DOT_AGENTS_OWNER: ctx.sessionManager.getSessionId(),
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
   );
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {

@@ -19,15 +19,18 @@ type Tool struct {
 	Description string
 	Parameters  json.RawMessage
 
-	run func(*Kernel, context.Context, *agent, Call) (string, error)
+	run func(*Kernel, context.Context, *agent, *Call) (string, error)
 }
 
 type Call struct {
-	Tool      string
-	Arguments json.RawMessage
-	Model    string
-	Thinking string
+	Tool            string
+	Arguments       json.RawMessage
+	Model           string
+	Thinking        string
 	ForkSessionFile string
+
+	Tasks bool   // The caller follows the runs it starts as tasks.
+	Task  string // Set to the task when the call started one.
 }
 
 var tools = []Tool{
@@ -95,7 +98,7 @@ func (k *Kernel) Tools(id string) ([]Tool, error) {
 
 func (k *Kernel) SessionDir() string { return k.opts.SessionDir }
 
-func (k *Kernel) CallTool(ctx context.Context, id string, call Call) (string, error) {
+func (k *Kernel) CallTool(ctx context.Context, id string, call *Call) (string, error) {
 	a, err := k.agent(id)
 	if err != nil {
 		return "", err
@@ -114,29 +117,33 @@ type spawnArgs struct {
 	Cwd    string `json:"cwd"`
 }
 
-func (k *Kernel) subagent(_ context.Context, caller *agent, call Call) (string, error) {
+func (k *Kernel) subagent(_ context.Context, caller *agent, call *Call) (string, error) {
 	var args spawnArgs
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
 		return "", err
 	}
-	cwd := caller.cwd
+	cwd := caller.Cwd
 	if filepath.IsAbs(args.Cwd) {
 		cwd = args.Cwd
 	} else if args.Cwd != "" {
 		cwd = filepath.Join(cwd, args.Cwd)
 	}
-	name, err := k.spawn(caller, args.Name, &agent{
-		cwd:      cwd,
-		model:    cmp.Or(k.opts.Config.Model, call.Model),
-		thinking: cmp.Or(k.opts.Config.Thinking, call.Thinking),
-	}, func(name string) string { return assignment(instructions.Task, name, caller, args.Prompt) })
+	worker := &agent{job: job{
+		Cwd:      cwd,
+		Model:    cmp.Or(k.opts.Config.Model, call.Model),
+		Thinking: cmp.Or(k.opts.Config.Thinking, call.Thinking),
+	}}
+	if call.Tasks {
+		worker.task, call.Task = 1, taskID(args.Name, 1)
+	}
+	name, err := k.spawn(caller, args.Name, worker, func(name string) string { return assignment(instructions.Task, name, caller, args.Prompt) })
 	if err != nil {
 		return "", err
 	}
 	return "Started " + name + ".", nil
 }
 
-func (k *Kernel) subagentFork(_ context.Context, caller *agent, call Call) (string, error) {
+func (k *Kernel) subagentFork(_ context.Context, caller *agent, call *Call) (string, error) {
 	var args spawnArgs
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
 		return "", err
@@ -144,9 +151,9 @@ func (k *Kernel) subagentFork(_ context.Context, caller *agent, call Call) (stri
 	if call.ForkSessionFile == "" {
 		return "", errors.New("this conversation cannot be copied, because it is not saved yet")
 	}
-	name, err := k.spawn(caller, args.Name, &agent{
-		cwd: caller.cwd, model: call.Model, thinking: call.Thinking, sessionFile: call.ForkSessionFile,
-	}, func(name string) string { return assignment(instructions.ForkTask, name, caller, args.Prompt) })
+	name, err := k.spawn(caller, args.Name, &agent{job: job{
+		Cwd: caller.Cwd, Model: call.Model, Thinking: call.Thinking, SessionFile: call.ForkSessionFile,
+	}}, func(name string) string { return assignment(instructions.ForkTask, name, caller, args.Prompt) })
 	if err != nil {
 		return "", err
 	}
@@ -154,10 +161,10 @@ func (k *Kernel) subagentFork(_ context.Context, caller *agent, call Call) (stri
 }
 
 func assignment(text, name string, parent *agent, prompt string) string {
-	return instructions.Fill(text, "name", name, "parent", parent.name) + "\n\n" + prompt
+	return instructions.Fill(text, "name", name, "parent", parent.Name) + "\n\n" + prompt
 }
 
-func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (string, error) {
+func (k *Kernel) sendMessage(_ context.Context, caller *agent, call *Call) (string, error) {
 	var args struct {
 		Agent   string `json:"agent"`
 		Message string `json:"message"`
@@ -167,32 +174,41 @@ func (k *Kernel) sendMessage(_ context.Context, caller *agent, call Call) (strin
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	to := k.byName[args.Agent]
-	switch to {
-	case nil:
-		return "", fmt.Errorf("no agent is named %q", args.Agent)
-	case caller:
+	to, err := k.find(args.Agent)
+	if err != nil {
+		return "", err
+	}
+	if to == caller {
 		return "", errors.New("you cannot message yourself")
 	}
 	to.held = false
-	k.deliver(to, instructions.Fill(instructions.Message, "name", caller.name)+"\n\n"+args.Message)
-	return "Sent to " + to.name + ".", nil
+	run := to.Run
+	k.deliver(to, Message{
+		From: caller.Name, Text: instructions.Fill(instructions.Message, "name", caller.Name) + "\n\n" + args.Message,
+	})
+	if to.Run != run && call.Tasks {
+		to.task, call.Task = to.Run, taskID(to.Name, to.Run)
+	}
+	return "Sent to " + to.Name + ".", nil
 }
 
-func (k *Kernel) listAgents(context.Context, *agent, Call) (string, error) {
+func (k *Kernel) listAgents(context.Context, *agent, *Call) (string, error) {
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(k.agents) == 1 {
-		return "No workers.", nil
-	}
-	var lines []string
+	lines := make([]string, 0, len(k.agents))
 	for _, a := range k.agents[1:] {
-		lines = append(lines, a.name+": "+string(a.status))
+		lines = append(lines, a.Name+": "+string(a.Status))
+	}
+	k.mu.Unlock()
+	for _, name := range k.stopped() {
+		lines = append(lines, instructions.Fill(instructions.Elsewhere, "name", name))
+	}
+	if len(lines) == 0 {
+		return "No workers.", nil
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call Call) (string, error) {
+func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call *Call) (string, error) {
 	var args struct {
 		Agent string `json:"agent"`
 	}
@@ -201,21 +217,21 @@ func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call Call) (st
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	target := k.byName[args.Agent]
-	switch {
-	case target == nil:
-		return "", fmt.Errorf("no agent is named %q", args.Agent)
-	case !below(target, caller):
-		return "", fmt.Errorf("you did not start %s", target.name)
+	target, err := k.find(args.Agent)
+	if err != nil {
+		return "", err
+	}
+	if !below(target, caller) {
+		return "", fmt.Errorf("you did not start %s", target.Name)
 	}
 	names := k.interrupt(target)
 	if len(names) == 0 {
-		return target.name + " is not running.", nil
+		return target.Name + " is not running.", nil
 	}
 	return "Interrupting " + strings.Join(names, ", ") + ".", nil
 }
 
-func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, error) {
+func (k *Kernel) waitAgent(ctx context.Context, a *agent, call *Call) (string, error) {
 	var args struct {
 		TimeoutSeconds *float64 `json:"timeout_seconds"`
 	}
@@ -237,24 +253,30 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, er
 		a.waiting = false
 		k.signal()
 	}()
-	a.status = Waiting
+	before := a.Status
+	a.Status = Waiting
 	k.releaseSlot(a)
 	k.signal()
 	reason := k.awaitMessage(ctx, a, timeout)
 	for a != k.lead && !a.interrupted && !a.hasSlot && ctx.Err() == nil && k.ctx.Err() == nil {
 		k.requestSlot(a)
 		if !a.hasSlot {
-			a.status = Queued
+			a.Status = Queued
 			k.sleep(ctx, nil)
 		}
 	}
-	if a.status != Idle {
-		a.status = Running
+	if a.Status != Idle {
+		a.Status = before
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if len(a.inbox) > 0 && !a.interrupted {
+	if len(a.Inbox) > 0 && !a.interrupted {
+		for _, message := range a.Inbox {
+			if from := k.byName[message.From]; a == k.lead && from != nil && message.Run > 0 {
+				from.read = message.Run
+			}
+		}
 		return a.takeInbox(), nil
 	}
 	return reason, nil
@@ -263,7 +285,7 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call Call) (string, er
 func (k *Kernel) awaitMessage(ctx context.Context, a *agent, timeout <-chan time.Time) string {
 	for {
 		switch {
-		case len(a.inbox) > 0 || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
+		case len(a.Inbox) > 0 || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
 			return ""
 		case !k.othersBusy(a):
 			return instructions.NobodyWorking

@@ -39,7 +39,10 @@ func (s service) Events(ctx context.Context, req *connect.Request[v1.EventsReque
 		return connect.NewError(connect.CodePermissionDenied, errors.New("only the lead receives events"))
 	}
 	return s.kernel.Follow(ctx, func(update kernel.Update) error {
-		response := &v1.EventsResponse{Messages: update.Messages}
+		response := &v1.EventsResponse{}
+		for _, message := range update.Messages {
+			response.Messages = append(response.Messages, message.Text)
+		}
 		for _, worker := range update.Workers {
 			response.Workers = append(response.Workers, &v1.Worker{
 				Name: worker.Name, Status: string(worker.Status), Tool: worker.Tool, Turns: int32(worker.Turns),
@@ -51,7 +54,7 @@ func (s service) Events(ctx context.Context, req *connect.Request[v1.EventsReque
 }
 
 func (s service) CallTool(ctx context.Context, req *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error) {
-	text, err := s.kernel.CallTool(ctx, req.Msg.GetAgentId(), kernel.Call{
+	text, err := s.kernel.CallTool(ctx, req.Msg.GetAgentId(), &kernel.Call{
 		Tool: req.Msg.GetName(), Arguments: []byte(req.Msg.GetArgumentsJson()),
 		Model: req.Msg.GetModel(), Thinking: req.Msg.GetThinking(), ForkSessionFile: req.Msg.GetForkSessionFile(),
 	})

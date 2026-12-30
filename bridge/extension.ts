@@ -36,11 +36,6 @@ export default function dotAgents(pi: ExtensionAPI): void {
     const closing = kernel;
     kernel = undefined;
     ctx.ui.setStatus(NAME, undefined);
-    const unfinished = workers.filter((worker) => worker.status !== "idle");
-    if (unfinished.length)
-      unread.push(
-        `The session was closed or reloaded, which stopped these workers before they finished: ${unfinished.map((worker) => worker.name).join(", ")}.`,
-      );
     show(takeUnread(), false);
     await closing?.stop?.();
   });
@@ -172,14 +167,17 @@ export default function dotAgents(pi: ExtensionAPI): void {
     let problem = "";
     try {
       const updates = from.client.events({ agentId: from.agentId });
+      let first = true;
       for await (const update of updates) {
         if (kernel !== from) return;
         workers = update.workers;
         const next = summary(workers);
         if (next !== status) ctx.ui.setStatus(NAME, (status = next));
         unread.push(...update.messages);
-        if (waiting && unread.length) wake();
+        if (first) show(takeUnread(), false);
+        else if (waiting && unread.length) wake();
         else if (!running) show(takeUnread(), true);
+        first = false;
       }
     } catch (error) {
       problem = message(error);

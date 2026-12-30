@@ -21,6 +21,7 @@ type Config struct {
 	MaxDepth    int     `json:"maxDepth"`
 	IdleMinutes float64 `json:"idleMinutes"`
 	AnswerLimit int     `json:"answerLimit"`
+	ExpiryDays  float64 `json:"expiryDays"`
 }
 
 func Load(path string) (Config, error) {

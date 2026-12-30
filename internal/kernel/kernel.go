@@ -20,12 +20,14 @@ const (
 
 	EnvSocket = "DOT_AGENTS_SOCKET"
 	EnvAgent  = "DOT_AGENTS_AGENT"
+	EnvOwner  = "DOT_AGENTS_OWNER"
 )
 
 type Options struct {
-	Config config.Config
-	Pi  []string
-	Cwd string
+	Config     config.Config
+	Pi         []string
+	Cwd        string
+	Owner      string
 	SessionDir string
 	Socket     string
 }
@@ -35,41 +37,74 @@ var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 type Status string
 
 const (
-	Queued  Status = "queued"
-	Running Status = "running"
-	Waiting Status = "waiting"
-	Idle    Status = "idle"
+	Queued      Status = "queued"
+	Running     Status = "running"
+	Waiting     Status = "waiting"
+	Idle        Status = "idle"
+	Interrupted Status = "interrupted"
 )
 
-type agent struct {
-	id, name string
-	parent   *agent
-	depth    int
-	cwd      string
-	model    string
-	thinking string
+// Message is one text on its way to an agent. Run is set on a report: the run of From that it ends.
+// Quiet is set when the lead need not be told: a task delivers it, or it is about an earlier session.
+type Message struct {
+	From   string    `json:"from,omitempty"`
+	Sent   time.Time `json:"sent,omitzero"`
+	Run    int       `json:"run,omitempty"`
+	Failed bool      `json:"failed,omitempty"`
+	Quiet  bool      `json:"quiet,omitempty"`
+	Text   string    `json:"text"`
+}
 
-	sessionFile string
-	status      Status
+type agent struct {
+	job
+	saved  job
+	lock   *os.File
+	id     string
+	parent *agent
+	depth  int
+
 	tool        string
 	turns       int
 	input       int64
 	output      int64
-	inbox       []string
-	alive bool
-	held bool
+	sent        []Message
+	read        int
+	task        int
+	alive       bool
+	held        bool
 	interrupted bool
-	waiting bool
-	woken   bool
-	hasSlot bool
+	waiting     bool
+	woken       bool
+	hasSlot     bool
 }
 
-func (a *agent) ready() bool { return len(a.inbox) > 0 && !a.held }
+func (a *agent) ready() bool { return len(a.Inbox) > 0 && !a.held }
+
+func (a *agent) idle() bool { return a.Status == Idle || a.Status == Interrupted }
+
+func (a *agent) enter(status Status) {
+	if a.idle() {
+		a.Run++
+		a.Started = time.Now()
+	}
+	a.Status = status
+}
+
+func (a *agent) end(status Status, report string, failed bool) {
+	a.Status, a.Report, a.Failed, a.Ended = status, report, failed, time.Now()
+}
+
+func (a *agent) report() Message {
+	return Message{From: a.Name, Run: a.Run, Failed: a.Failed, Quiet: a.task == a.Run, Text: a.Report}
+}
 
 func (a *agent) takeInbox() string {
-	messages := strings.Join(a.inbox, "\n\n")
-	a.inbox = nil
-	return messages
+	texts := make([]string, len(a.Inbox))
+	for i, message := range a.Inbox {
+		texts[i] = message.Text
+	}
+	a.Inbox = nil
+	return strings.Join(texts, "\n\n")
 }
 
 type Kernel struct {
@@ -79,7 +114,7 @@ type Kernel struct {
 	wg     sync.WaitGroup
 	lead   *agent
 
-	mu sync.Mutex
+	mu      sync.Mutex
 	changed chan struct{}
 	byID    map[string]*agent
 	byName  map[string]*agent
@@ -88,16 +123,16 @@ type Kernel struct {
 	queue   []*agent
 }
 
-func New(opts Options) *Kernel {
+func New(opts Options) (*Kernel, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	k := &Kernel{
 		opts: opts, ctx: ctx, cancel: cancel,
 		byID: map[string]*agent{}, byName: map[string]*agent{}, free: opts.Config.Concurrency,
 		changed: make(chan struct{}),
 	}
-	k.lead = &agent{name: LeadName, cwd: opts.Cwd, status: Idle}
+	k.lead = &agent{job: job{Name: LeadName, Cwd: opts.Cwd, Status: Idle}}
 	k.add(k.lead)
-	return k
+	return k, k.restore()
 }
 
 func (k *Kernel) LeadID() string { return k.lead.id }
@@ -110,9 +145,9 @@ func (k *Kernel) Close() {
 }
 
 func (k *Kernel) add(a *agent) {
-	a.id = rand.Text()
+	a.id, a.Owner = rand.Text(), k.opts.Owner
 	k.byID[a.id] = a
-	k.byName[a.name] = a
+	k.byName[a.Name] = a
 	k.agents = append(k.agents, a)
 }
 
@@ -132,33 +167,43 @@ func (k *Kernel) spawn(parent *agent, name string, worker *agent, task func(name
 	if parent.depth >= k.opts.Config.MaxDepth {
 		return "", fmt.Errorf("you cannot start workers: maxDepth is %d", k.opts.Config.MaxDepth)
 	}
-	if info, err := os.Stat(worker.cwd); err != nil || !info.IsDir() {
-		return "", fmt.Errorf("cwd is not a directory: %s", worker.cwd)
+	if info, err := os.Stat(worker.Cwd); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("cwd is not a directory: %s", worker.Cwd)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if parent != k.lead {
-		name = parent.name + "/" + name
+		name = parent.Name + "/" + name
 	}
 	if k.byName[name] != nil {
-		return "", fmt.Errorf("%s already exists; choose another name, or continue it with send_message", name)
+		return "", fmt.Errorf(alreadyExists, name)
 	}
-	worker.name, worker.parent, worker.depth, worker.status = name, parent, parent.depth+1, Idle
+	worker.Name, worker.parent, worker.depth, worker.Status = name, parent, parent.depth+1, Idle
+	if err := k.create(worker); err != nil {
+		return "", err
+	}
 	k.add(worker)
-	k.deliver(worker, task(name))
+	k.deliver(worker, Message{From: parent.Name, Text: task(name)})
 	return name, nil
 }
 
-func (k *Kernel) deliver(to *agent, message string) {
-	to.inbox = append(to.inbox, text.Clean(message))
-	if to != k.lead && !to.alive && to.ready() && k.ctx.Err() == nil {
-		to.alive = true
-		k.wg.Go(func() { k.live(to) })
+func (k *Kernel) deliver(to *agent, message Message) {
+	message.Text, message.Sent = text.Clean(message.Text), time.Now()
+	to.Inbox = append(to.Inbox, message)
+	if to != k.lead && to.ready() && k.ctx.Err() == nil {
+		if to.idle() {
+			to.enter(Queued)
+		}
+		if !to.alive {
+			to.alive = true
+			k.wg.Go(func() { k.live(to) })
+		}
 	}
 	k.signal()
 }
 
 func (k *Kernel) signal() {
+	k.save()
 	close(k.changed)
 	k.changed = make(chan struct{})
 }
@@ -190,9 +235,9 @@ func (k *Kernel) interrupt(target *agent) []string {
 		if a != target && !below(a, target) {
 			continue
 		}
-		if a.status != Idle || a.ready() {
+		if !a.idle() || a.ready() {
 			a.interrupted = true
-			names = append(names, a.name)
+			names = append(names, a.Name)
 		}
 		a.held = true
 	}
@@ -220,16 +265,16 @@ func (k *Kernel) Wake(id string) error {
 
 func (k *Kernel) SetLeadBusy(busy bool) {
 	k.update(func() {
-		k.lead.status = Idle
+		k.lead.Status = Idle
 		if busy {
-			k.lead.status = Running
+			k.lead.Status = Running
 		}
 	})
 }
 
 func (k *Kernel) othersBusy(than *agent) bool {
 	for _, a := range k.agents {
-		if a != than && (a.status == Queued || a.status == Running || a.ready()) {
+		if a != than && (a.Status == Queued || a.Status == Running || a.ready()) {
 			return true
 		}
 	}
@@ -237,7 +282,7 @@ func (k *Kernel) othersBusy(than *agent) bool {
 }
 
 func (k *Kernel) saveAnswer(a *agent, answer string) (string, error) {
-	file, err := os.CreateTemp(k.opts.SessionDir, strings.ReplaceAll(a.name, "/", ".")+"-*.md")
+	file, err := os.CreateTemp(k.dir(a.Name), "answer-*.md")
 	if err != nil {
 		return "", err
 	}

@@ -40,6 +40,12 @@
       "type": "integer",
       "minimum": 1000,
       "default": 16000
+    },
+    "expiryDays": {
+      "description": "How many days an unused worker is kept. Until then, any session in the same directory can continue its conversation. Older ones are deleted, with their files, when a session starts.",
+      "type": "number",
+      "minimum": 0,
+      "default": 30
     }
   }
 }
