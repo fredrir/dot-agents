@@ -155,16 +155,26 @@ func (k *Kernel) stopped() []string {
 		if err != nil || saved.Status == Idle {
 			continue
 		}
-		lock, err := os.Open(k.dir(saved.Name))
-		if err != nil {
+		isLocked, err := locked(k.dir(saved.Name))
+		if err != nil || isLocked {
 			continue
 		}
-		if syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == nil {
-			names = append(names, saved.Name)
-		}
-		_ = lock.Close()
+		names = append(names, saved.Name)
 	}
 	return names
+}
+
+func locked(dir string) (bool, error) {
+	lock, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }
 
 // Unread looks at what owner has not read yet, in jobs that changed after since. It takes nothing.

@@ -53,10 +53,13 @@ export async function startKernel(ctx: ExtensionContext): Promise<Kernel> {
   const child = spawn(
     binary,
     [
-      ["-config", path.join(home, "dot-agents.json")],
-      ["-session-dir", path.join(home, "dot-agents")],
-      ["--", ...piCommand()],
-    ].flat(),
+      "--config",
+      path.join(home, "dot-agents.json"),
+      "--session-dir",
+      path.join(home, "dot-agents"),
+      "--",
+      ...piCommand(),
+    ],
     {
       cwd: ctx.cwd,
       env: {

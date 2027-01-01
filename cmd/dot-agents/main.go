@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/fredrir/dot-agents/config"
@@ -22,6 +23,8 @@ import (
 	"github.com/fredrir/dot-agents/internal/mcp"
 	"github.com/fredrir/dot-agents/internal/server"
 )
+
+const version = "1.0.0"
 
 func main() {
 	if err := run(); err != nil {
@@ -39,11 +42,25 @@ func run() error {
 	home := agentDir()
 	configPath := flag.String("config", filepath.Join(home, "dot-agents.json"), "settings")
 	sessionDir := flag.String("session-dir", filepath.Join(home, "dot-agents"), "directory for the workers of all projects")
-	flag.Usage = func() {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: dot-agents [mcp | channel] [-config FILE] [-session-dir DIR] [-- PI [ARG...]]")
-		flag.PrintDefaults()
-	}
+	status := flag.Bool("status", false, "show running agents")
+	flag.BoolVar(status, "s", false, "shorthand for --status")
+	showHelp := flag.Bool("help", false, "show help")
+	flag.BoolVar(showHelp, "h", false, "shorthand for --help")
+	showVersion := flag.Bool("version", false, "show version")
+	flag.BoolVar(showVersion, "v", false, "shorthand for --version")
+	flag.Usage = usage
 	_ = flag.CommandLine.Parse(args)
+	if *showHelp {
+		flag.Usage()
+		return nil
+	}
+	if *showVersion {
+		_, err := fmt.Fprintf(os.Stdout, "dot-agents %s\n", version)
+		return err
+	}
+	if *status {
+		return showStatus(os.Stdout, *sessionDir)
+	}
 	pi := flag.Args()
 	if len(pi) == 0 {
 		pi = []string{"pi"}
@@ -117,6 +134,44 @@ func owner() string {
 	}
 	_, _ = os.Unsetenv(kernel.EnvOwner), os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	return id
+}
+
+func usage() {
+	output := flag.CommandLine.Output()
+	_, _ = fmt.Fprintln(output, "usage: dot-agents [mcp | channel] [--status | -s] [--config FILE] [--session-dir DIR] [--version | -v] [--help | -h] [-- PI [ARG...]]")
+	_, _ = fmt.Fprintln(output)
+	writer := tabwriter.NewWriter(output, 0, 4, 2, ' ', 0)
+	flag.VisitAll(func(optionFlag *flag.Flag) {
+		switch optionFlag.Name {
+		case "s", "h", "v":
+			return
+		}
+		var placeholder string
+		switch optionFlag.Name {
+		case "config":
+			placeholder = "FILE"
+		case "session-dir":
+			placeholder = "DIR"
+		}
+		option := "  --" + optionFlag.Name
+		switch optionFlag.Name {
+		case "status":
+			option += ", -s"
+		case "help":
+			option += ", -h"
+		case "version":
+			option += ", -v"
+		}
+		if placeholder != "" {
+			option += " " + placeholder
+		}
+		description := optionFlag.Usage
+		if placeholder != "" && optionFlag.DefValue != "" {
+			description += fmt.Sprintf(" (default %q)", optionFlag.DefValue)
+		}
+		_, _ = fmt.Fprintf(writer, "%s\t%s\n", option, description)
+	})
+	_ = writer.Flush()
 }
 
 func agentDir() string {
