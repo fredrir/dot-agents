@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/fredrir/dot-agents/config"
@@ -36,53 +34,48 @@ func main() {
 func run() error {
 	args := os.Args[1:]
 	mode := ""
-	if len(args) > 0 && (args[0] == "mcp" || args[0] == "channel") {
+	if len(args) > 0 && isMode(args[0]) {
 		mode, args = args[0], args[1:]
 	}
-	home := agentDir()
-	configPath := flag.String("config", filepath.Join(home, "dot-agents.json"), "settings")
-	sessionDir := flag.String("session-dir", filepath.Join(home, "dot-agents"), "directory for the workers of all projects")
-	status := flag.Bool("status", false, "show running agents")
-	flag.BoolVar(status, "s", false, "shorthand for --status")
-	showHelp := flag.Bool("help", false, "show help")
-	flag.BoolVar(showHelp, "h", false, "shorthand for --help")
-	showVersion := flag.Bool("version", false, "show version")
-	flag.BoolVar(showVersion, "v", false, "shorthand for --version")
-	flag.Usage = usage
+	opts, specs := bindOptions(agentDir())
+	flag.Usage = func() { usage(flag.CommandLine.Output(), specs) }
 	_ = flag.CommandLine.Parse(args)
-	if *showHelp {
+	if opts.help {
 		flag.Usage()
 		return nil
 	}
-	if *showVersion {
-		_, err := fmt.Fprintf(os.Stdout, "dot-agents %s\n", version)
+	if opts.version {
+		_, err := fmt.Fprintf(os.Stdout, "%s %s\n", programName, version)
 		return err
 	}
-	if *status {
-		return showStatus(os.Stdout, *sessionDir)
+	if opts.completions != "" {
+		return printCompletions(os.Stdout, opts.completions, specs)
+	}
+	if opts.status {
+		return showStatus(os.Stdout, opts.sessionDir)
 	}
 	pi := flag.Args()
 	if len(pi) == 0 {
-		pi = []string{"pi"}
+		pi = []string{piCommand}
 	}
 	cwd, err := syscall.Getwd()
 	if err != nil {
 		return err
 	}
-	project := filepath.Join(*sessionDir, fmt.Sprintf("%s-%.4x", filepath.Base(cwd), sha256.Sum256([]byte(cwd))))
+	project := filepath.Join(opts.sessionDir, fmt.Sprintf("%s-%.4x", filepath.Base(cwd), sha256.Sum256([]byte(cwd))))
 	lead := owner()
-	if mode == "channel" {
+	if mode == modeChannel {
 		if lead == "" {
-			return errors.New("dot-agents channel only works as an MCP server of Claude Code")
+			return fmt.Errorf("%s %s only works as an MCP server of Claude Code", programName, modeChannel)
 		}
 		unread := func(since time.Time) []kernel.Message { return kernel.Unread(project, lead, since) }
 		return mcp.Channel(unread, os.Stdin, os.Stdout)
 	}
-	settings, err := config.Load(*configPath)
+	settings, err := config.Load(opts.config)
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "dot-agents-")
+	dir, err := os.MkdirTemp("", programName+"-")
 	if err != nil {
 		return err
 	}
@@ -103,7 +96,7 @@ func run() error {
 	defer k.Close()
 	failed := make(chan error, 1)
 	go func() { failed <- http.Serve(listener, server.Handler(k)) }()
-	if mode == "mcp" {
+	if mode == modeMCP {
 		go func() { failed <- mcp.Serve(k, os.Stdin, os.Stdout) }()
 	} else {
 		hello := map[string]string{"socket": socket, "agent": k.LeadID()}
@@ -134,44 +127,6 @@ func owner() string {
 	}
 	_, _ = os.Unsetenv(kernel.EnvOwner), os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	return id
-}
-
-func usage() {
-	output := flag.CommandLine.Output()
-	_, _ = fmt.Fprintln(output, "usage: dot-agents [mcp | channel] [--status | -s] [--config FILE] [--session-dir DIR] [--version | -v] [--help | -h] [-- PI [ARG...]]")
-	_, _ = fmt.Fprintln(output)
-	writer := tabwriter.NewWriter(output, 0, 4, 2, ' ', 0)
-	flag.VisitAll(func(optionFlag *flag.Flag) {
-		switch optionFlag.Name {
-		case "s", "h", "v":
-			return
-		}
-		var placeholder string
-		switch optionFlag.Name {
-		case "config":
-			placeholder = "FILE"
-		case "session-dir":
-			placeholder = "DIR"
-		}
-		option := "  --" + optionFlag.Name
-		switch optionFlag.Name {
-		case "status":
-			option += ", -s"
-		case "help":
-			option += ", -h"
-		case "version":
-			option += ", -v"
-		}
-		if placeholder != "" {
-			option += " " + placeholder
-		}
-		description := optionFlag.Usage
-		if placeholder != "" && optionFlag.DefValue != "" {
-			description += fmt.Sprintf(" (default %q)", optionFlag.DefValue)
-		}
-		_, _ = fmt.Fprintf(writer, "%s\t%s\n", option, description)
-	})
-	_ = writer.Flush()
 }
 
 func agentDir() string {
