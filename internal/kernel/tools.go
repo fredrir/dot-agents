@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/fredrir/dot-agents/instructions"
 	"github.com/fredrir/dot-agents/internal/pi"
 )
+
+const longestWait = time.Hour
 
 type Tool struct {
 	Name        string
@@ -52,7 +55,7 @@ var tools = []Tool{
 		param{"message", "string", instructions.SendMessageText, true},
 	), (*Kernel).sendMessage},
 	{"wait_agent", "Wait", instructions.WaitAgent, object(
-		param{"timeout_seconds", "number", instructions.WaitAgentTimeout, false},
+		param{"agents", "array", instructions.WaitAgentAgents, false},
 	), (*Kernel).waitAgent},
 	{"list_agents", "List workers", instructions.ListAgents, object(), (*Kernel).listAgents},
 	{"interrupt_agent", "Interrupt worker", instructions.InterruptAgent, object(
@@ -68,7 +71,11 @@ type param struct {
 func object(params ...param) json.RawMessage {
 	properties, required := map[string]any{}, []string{}
 	for _, p := range params {
-		properties[p.name] = map[string]any{"type": p.kind, "description": p.description}
+		property := map[string]any{"type": p.kind, "description": p.description}
+		if p.kind == "array" {
+			property["items"] = map[string]any{"type": "string"}
+		}
+		properties[p.name] = property
 		if p.required {
 			required = append(required, p.name)
 		}
@@ -311,14 +318,14 @@ func (k *Kernel) interruptAgent(_ context.Context, caller *agent, call *Call) (s
 
 func (k *Kernel) waitAgent(ctx context.Context, a *agent, call *Call) (string, error) {
 	var args struct {
-		TimeoutSeconds *float64 `json:"timeout_seconds"`
+		Agents []string `json:"agents"`
 	}
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
 		return "", err
 	}
-	var timeout <-chan time.Time
-	if args.TimeoutSeconds != nil {
-		timeout = time.After(time.Duration(*args.TimeoutSeconds * float64(time.Second)))
+	agents, err := k.findAll(a, args.Agents)
+	if err != nil {
+		return "", err
 	}
 
 	k.mu.Lock()
@@ -335,7 +342,7 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call *Call) (string, e
 	a.Status = Waiting
 	k.releaseSlot(a)
 	k.signal()
-	reason := k.awaitMessage(ctx, a, timeout)
+	reason := k.awaitMessage(ctx, a, agents)
 	for a != k.lead && !a.interrupted && !a.hasSlot && ctx.Err() == nil && k.ctx.Err() == nil {
 		k.requestSlot(a)
 		if !a.hasSlot {
@@ -355,21 +362,51 @@ func (k *Kernel) waitAgent(ctx context.Context, a *agent, call *Call) (string, e
 				from.read = message.Run
 			}
 		}
-		return a.takeInbox(), nil
+		return strings.TrimSpace(a.takeInbox() + "\n\n" + reason), nil
 	}
 	return reason, nil
 }
 
-func (k *Kernel) awaitMessage(ctx context.Context, a *agent, timeout <-chan time.Time) string {
+func (k *Kernel) findAll(caller *agent, names []string) ([]*agent, error) {
+	agents := make([]*agent, len(names))
+	for i, name := range names {
+		k.mu.Lock()
+		found, err := k.find(name)
+		k.mu.Unlock()
+		if err != nil {
+			return nil, k.findError(name, err)
+		}
+		if found == caller {
+			return nil, errors.New("you cannot wait for yourself")
+		}
+		agents[i] = found
+	}
+	return agents, nil
+}
+
+func (k *Kernel) awaitMessage(ctx context.Context, a *agent, agents []*agent) string {
+	timeout, late := time.After(longestWait), false
+	wakes := func(message Message) bool { return len(agents) == 0 || message.Urgent() }
 	for {
 		switch {
-		case len(a.Inbox) > 0 || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
+		case slices.ContainsFunc(a.Inbox, wakes) || a.woken || a.interrupted || ctx.Err() != nil || k.ctx.Err() != nil:
 			return ""
+		case len(agents) > 0 && !slices.ContainsFunc(agents, (*agent).busy):
+			if len(a.Inbox) > 0 {
+				return ""
+			}
+			return instructions.NotWorking
 		case !k.othersBusy(a):
 			return instructions.NobodyWorking
+		case late:
+			var names []string
+			for _, other := range k.agents {
+				if other != a && other.busy() && (len(agents) == 0 || slices.Contains(agents, other)) {
+					names = append(names, other.Name)
+				}
+			}
+			return instructions.Fill(instructions.StillWorking, "names", strings.Join(names, ", "))
 		}
-		if k.sleep(ctx, timeout) {
-			return instructions.NothingInTime
-		}
+		late = k.sleep(ctx, timeout)
 	}
 }

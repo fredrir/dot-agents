@@ -40,7 +40,7 @@ func (s *server) nudge(unread func(since time.Time) []kernel.Message) {
 				continue
 			}
 			names = append(names, message.From)
-			due = due || time.Since(message.Sent) > settle // A wait_agent that is running takes it before that.
+			due = due || time.Since(message.Sent) > settle
 			if message.Sent.After(newest) {
 				newest = message.Sent
 			}

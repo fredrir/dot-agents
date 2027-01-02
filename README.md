@@ -76,6 +76,6 @@ tool_timeout_sec = 86400
 | `subagent` | Starts a worker on a task |
 | `subagent_fork` | Starts a worker with a copy of the conversation |
 | `send_message` | Messages any agent, also between workers |
-| `wait_agent` | Waits for the next message or answer |
+| `wait_agent` | Waits for the next message or answer, or until the given workers are done |
 | `list_agents` | Lists the workers and their status |
 | `interrupt_agent` | Stops a worker and the workers below it |

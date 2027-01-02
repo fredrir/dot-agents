@@ -199,6 +199,7 @@ func (k *Kernel) save() {
 		current.Inbox = slices.Concat(a.sent, a.Inbox)
 		for _, message := range k.lead.Inbox {
 			if message.From == a.Name {
+				message.Quiet = message.Quiet || k.lead.waiting
 				current.Unread = append(current.Unread, message)
 			}
 		}

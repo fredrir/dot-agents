@@ -231,7 +231,7 @@ func (x *EventsRequest) GetAgentId() string {
 
 type EventsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Messages      []string               `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	Messages      []*Message             `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
 	Workers       []*Worker              `protobuf:"bytes,2,rep,name=workers,proto3" json:"workers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -267,7 +267,7 @@ func (*EventsResponse) Descriptor() ([]byte, []int) {
 	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *EventsResponse) GetMessages() []string {
+func (x *EventsResponse) GetMessages() []*Message {
 	if x != nil {
 		return x.Messages
 	}
@@ -279,6 +279,59 @@ func (x *EventsResponse) GetWorkers() []*Worker {
 		return x.Workers
 	}
 	return nil
+}
+
+type Message struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// Ends a wait_agent call even if the call is for other workers.
+	Urgent        bool `protobuf:"varint,2,opt,name=urgent,proto3" json:"urgent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Message) Reset() {
+	*x = Message{}
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Message) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Message) ProtoMessage() {}
+
+func (x *Message) ProtoReflect() protoreflect.Message {
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Message.ProtoReflect.Descriptor instead.
+func (*Message) Descriptor() ([]byte, []int) {
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Message) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *Message) GetUrgent() bool {
+	if x != nil {
+		return x.Urgent
+	}
+	return false
 }
 
 type Worker struct {
@@ -295,7 +348,7 @@ type Worker struct {
 
 func (x *Worker) Reset() {
 	*x = Worker{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[5]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -307,7 +360,7 @@ func (x *Worker) String() string {
 func (*Worker) ProtoMessage() {}
 
 func (x *Worker) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[5]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -320,7 +373,7 @@ func (x *Worker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Worker.ProtoReflect.Descriptor instead.
 func (*Worker) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{5}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Worker) GetName() string {
@@ -379,7 +432,7 @@ type CallToolRequest struct {
 
 func (x *CallToolRequest) Reset() {
 	*x = CallToolRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[6]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -391,7 +444,7 @@ func (x *CallToolRequest) String() string {
 func (*CallToolRequest) ProtoMessage() {}
 
 func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[6]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -404,7 +457,7 @@ func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolRequest.ProtoReflect.Descriptor instead.
 func (*CallToolRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{6}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CallToolRequest) GetAgentId() string {
@@ -459,7 +512,7 @@ type CallToolResponse struct {
 
 func (x *CallToolResponse) Reset() {
 	*x = CallToolResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[7]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -471,7 +524,7 @@ func (x *CallToolResponse) String() string {
 func (*CallToolResponse) ProtoMessage() {}
 
 func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[7]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -484,7 +537,7 @@ func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolResponse.ProtoReflect.Descriptor instead.
 func (*CallToolResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{7}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CallToolResponse) GetText() string {
@@ -510,7 +563,7 @@ type WakeRequest struct {
 
 func (x *WakeRequest) Reset() {
 	*x = WakeRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[8]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +575,7 @@ func (x *WakeRequest) String() string {
 func (*WakeRequest) ProtoMessage() {}
 
 func (x *WakeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[8]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +588,7 @@ func (x *WakeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeRequest.ProtoReflect.Descriptor instead.
 func (*WakeRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{8}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WakeRequest) GetAgentId() string {
@@ -553,7 +606,7 @@ type WakeResponse struct {
 
 func (x *WakeResponse) Reset() {
 	*x = WakeResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[9]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +618,7 @@ func (x *WakeResponse) String() string {
 func (*WakeResponse) ProtoMessage() {}
 
 func (x *WakeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[9]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +631,7 @@ func (x *WakeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WakeResponse.ProtoReflect.Descriptor instead.
 func (*WakeResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{9}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{10}
 }
 
 type SetBusyRequest struct {
@@ -591,7 +644,7 @@ type SetBusyRequest struct {
 
 func (x *SetBusyRequest) Reset() {
 	*x = SetBusyRequest{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[10]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -603,7 +656,7 @@ func (x *SetBusyRequest) String() string {
 func (*SetBusyRequest) ProtoMessage() {}
 
 func (x *SetBusyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[10]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -616,7 +669,7 @@ func (x *SetBusyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBusyRequest.ProtoReflect.Descriptor instead.
 func (*SetBusyRequest) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{10}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SetBusyRequest) GetAgentId() string {
@@ -641,7 +694,7 @@ type SetBusyResponse struct {
 
 func (x *SetBusyResponse) Reset() {
 	*x = SetBusyResponse{}
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[11]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +706,7 @@ func (x *SetBusyResponse) String() string {
 func (*SetBusyResponse) ProtoMessage() {}
 
 func (x *SetBusyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dotagents_v1_kernel_proto_msgTypes[11]
+	mi := &file_dotagents_v1_kernel_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +719,7 @@ func (x *SetBusyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBusyResponse.ProtoReflect.Descriptor instead.
 func (*SetBusyResponse) Descriptor() ([]byte, []int) {
-	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{11}
+	return file_dotagents_v1_kernel_proto_rawDescGZIP(), []int{12}
 }
 
 var File_dotagents_v1_kernel_proto protoreflect.FileDescriptor
@@ -686,10 +739,13 @@ const file_dotagents_v1_kernel_proto_rawDesc = "" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12'\n" +
 	"\x0fparameters_json\x18\x04 \x01(\tR\x0eparametersJson\"*\n" +
 	"\rEventsRequest\x12\x19\n" +
-	"\bagent_id\x18\x01 \x01(\tR\aagentId\"\\\n" +
-	"\x0eEventsResponse\x12\x1a\n" +
-	"\bmessages\x18\x01 \x03(\tR\bmessages\x12.\n" +
-	"\aworkers\x18\x02 \x03(\v2\x14.dotagents.v1.WorkerR\aworkers\"\xa6\x01\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\"s\n" +
+	"\x0eEventsResponse\x121\n" +
+	"\bmessages\x18\x01 \x03(\v2\x15.dotagents.v1.MessageR\bmessages\x12.\n" +
+	"\aworkers\x18\x02 \x03(\v2\x14.dotagents.v1.WorkerR\aworkers\"5\n" +
+	"\aMessage\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x16\n" +
+	"\x06urgent\x18\x02 \x01(\bR\x06urgent\"\xa6\x01\n" +
 	"\x06Worker\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
@@ -733,39 +789,41 @@ func file_dotagents_v1_kernel_proto_rawDescGZIP() []byte {
 	return file_dotagents_v1_kernel_proto_rawDescData
 }
 
-var file_dotagents_v1_kernel_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_dotagents_v1_kernel_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_dotagents_v1_kernel_proto_goTypes = []any{
 	(*AttachRequest)(nil),    // 0: dotagents.v1.AttachRequest
 	(*AttachResponse)(nil),   // 1: dotagents.v1.AttachResponse
 	(*Tool)(nil),             // 2: dotagents.v1.Tool
 	(*EventsRequest)(nil),    // 3: dotagents.v1.EventsRequest
 	(*EventsResponse)(nil),   // 4: dotagents.v1.EventsResponse
-	(*Worker)(nil),           // 5: dotagents.v1.Worker
-	(*CallToolRequest)(nil),  // 6: dotagents.v1.CallToolRequest
-	(*CallToolResponse)(nil), // 7: dotagents.v1.CallToolResponse
-	(*WakeRequest)(nil),      // 8: dotagents.v1.WakeRequest
-	(*WakeResponse)(nil),     // 9: dotagents.v1.WakeResponse
-	(*SetBusyRequest)(nil),   // 10: dotagents.v1.SetBusyRequest
-	(*SetBusyResponse)(nil),  // 11: dotagents.v1.SetBusyResponse
+	(*Message)(nil),          // 5: dotagents.v1.Message
+	(*Worker)(nil),           // 6: dotagents.v1.Worker
+	(*CallToolRequest)(nil),  // 7: dotagents.v1.CallToolRequest
+	(*CallToolResponse)(nil), // 8: dotagents.v1.CallToolResponse
+	(*WakeRequest)(nil),      // 9: dotagents.v1.WakeRequest
+	(*WakeResponse)(nil),     // 10: dotagents.v1.WakeResponse
+	(*SetBusyRequest)(nil),   // 11: dotagents.v1.SetBusyRequest
+	(*SetBusyResponse)(nil),  // 12: dotagents.v1.SetBusyResponse
 }
 var file_dotagents_v1_kernel_proto_depIdxs = []int32{
 	2,  // 0: dotagents.v1.AttachResponse.tools:type_name -> dotagents.v1.Tool
-	5,  // 1: dotagents.v1.EventsResponse.workers:type_name -> dotagents.v1.Worker
-	0,  // 2: dotagents.v1.KernelService.Attach:input_type -> dotagents.v1.AttachRequest
-	3,  // 3: dotagents.v1.KernelService.Events:input_type -> dotagents.v1.EventsRequest
-	6,  // 4: dotagents.v1.KernelService.CallTool:input_type -> dotagents.v1.CallToolRequest
-	8,  // 5: dotagents.v1.KernelService.Wake:input_type -> dotagents.v1.WakeRequest
-	10, // 6: dotagents.v1.KernelService.SetBusy:input_type -> dotagents.v1.SetBusyRequest
-	1,  // 7: dotagents.v1.KernelService.Attach:output_type -> dotagents.v1.AttachResponse
-	4,  // 8: dotagents.v1.KernelService.Events:output_type -> dotagents.v1.EventsResponse
-	7,  // 9: dotagents.v1.KernelService.CallTool:output_type -> dotagents.v1.CallToolResponse
-	9,  // 10: dotagents.v1.KernelService.Wake:output_type -> dotagents.v1.WakeResponse
-	11, // 11: dotagents.v1.KernelService.SetBusy:output_type -> dotagents.v1.SetBusyResponse
-	7,  // [7:12] is the sub-list for method output_type
-	2,  // [2:7] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	5,  // 1: dotagents.v1.EventsResponse.messages:type_name -> dotagents.v1.Message
+	6,  // 2: dotagents.v1.EventsResponse.workers:type_name -> dotagents.v1.Worker
+	0,  // 3: dotagents.v1.KernelService.Attach:input_type -> dotagents.v1.AttachRequest
+	3,  // 4: dotagents.v1.KernelService.Events:input_type -> dotagents.v1.EventsRequest
+	7,  // 5: dotagents.v1.KernelService.CallTool:input_type -> dotagents.v1.CallToolRequest
+	9,  // 6: dotagents.v1.KernelService.Wake:input_type -> dotagents.v1.WakeRequest
+	11, // 7: dotagents.v1.KernelService.SetBusy:input_type -> dotagents.v1.SetBusyRequest
+	1,  // 8: dotagents.v1.KernelService.Attach:output_type -> dotagents.v1.AttachResponse
+	4,  // 9: dotagents.v1.KernelService.Events:output_type -> dotagents.v1.EventsResponse
+	8,  // 10: dotagents.v1.KernelService.CallTool:output_type -> dotagents.v1.CallToolResponse
+	10, // 11: dotagents.v1.KernelService.Wake:output_type -> dotagents.v1.WakeResponse
+	12, // 12: dotagents.v1.KernelService.SetBusy:output_type -> dotagents.v1.SetBusyResponse
+	8,  // [8:13] is the sub-list for method output_type
+	3,  // [3:8] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_dotagents_v1_kernel_proto_init() }
@@ -779,7 +837,7 @@ func file_dotagents_v1_kernel_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dotagents_v1_kernel_proto_rawDesc), len(file_dotagents_v1_kernel_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

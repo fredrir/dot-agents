@@ -41,7 +41,7 @@ func (s service) Events(ctx context.Context, req *connect.Request[v1.EventsReque
 	return s.kernel.Follow(ctx, func(update kernel.Update) error {
 		response := &v1.EventsResponse{}
 		for _, message := range update.Messages {
-			response.Messages = append(response.Messages, message.Text)
+			response.Messages = append(response.Messages, &v1.Message{Text: message.Text, Urgent: message.Urgent()})
 		}
 		for _, worker := range update.Workers {
 			response.Workers = append(response.Workers, &v1.Worker{

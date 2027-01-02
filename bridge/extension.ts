@@ -5,7 +5,7 @@ import {
   type ExtensionContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import type { Tool, Worker } from "./gen/dotagents/v1/kernel_pb.ts";
+import type { Message, Tool, Worker } from "./gen/dotagents/v1/kernel_pb.ts";
 import { joinKernel, type Kernel, startKernel } from "./kernel.ts";
 
 const NAME = "dot-agents";
@@ -13,9 +13,9 @@ const NAME = "dot-agents";
 export default function dotAgents(pi: ExtensionAPI): void {
   let kernel: Kernel | undefined;
   let workers: Worker[] = [];
-  let unread: string[] = [];
+  let unread: Message[] = [];
   let running = false;
-  let waiting = false;
+  let endsWait: ((message: Message) => boolean) | undefined;
   let input = false;
   let sent: Promise<unknown> = Promise.resolve();
 
@@ -75,7 +75,7 @@ export default function dotAgents(pi: ExtensionAPI): void {
   }
 
   function takeUnread(): string {
-    const content = unread.join("\n\n");
+    const content = unread.map(({ text }) => text).join("\n\n");
     unread = [];
     return content;
   }
@@ -130,14 +130,16 @@ export default function dotAgents(pi: ExtensionAPI): void {
     signal: AbortSignal | undefined,
     ctx: ExtensionContext,
   ) {
+    const { agents = [] } = params as { agents?: string[] };
+    const ends = ({ urgent }: Message) => urgent || !agents.length;
     let reply = { text: "", isError: false };
-    if (!unread.length && !input && !ctx.hasPendingMessages()) {
+    if (!unread.some(ends) && !input && !ctx.hasPendingMessages()) {
       signal?.addEventListener("abort", wake, { once: true });
-      waiting = true;
+      endsWait = ends;
       try {
         reply = await call("wait_agent", params, ctx);
       } finally {
-        waiting = false;
+        endsWait = undefined;
         signal?.removeEventListener("abort", wake);
       }
     }
@@ -175,7 +177,7 @@ export default function dotAgents(pi: ExtensionAPI): void {
         if (next !== status) ctx.ui.setStatus(NAME, (status = next));
         unread.push(...update.messages);
         if (first) show(takeUnread(), false);
-        else if (waiting && unread.length) wake();
+        else if (endsWait && unread.some(endsWait)) wake();
         else if (!running) show(takeUnread(), true);
         first = false;
       }

@@ -44,8 +44,6 @@ const (
 	Interrupted Status = "interrupted"
 )
 
-// Message is one text on its way to an agent. Run is set on a report: the run of From that it ends.
-// Quiet is set when the lead need not be told: a task delivers it, or it is about an earlier session.
 type Message struct {
 	From   string    `json:"from,omitempty"`
 	Sent   time.Time `json:"sent,omitzero"`
@@ -54,6 +52,8 @@ type Message struct {
 	Quiet  bool      `json:"quiet,omitempty"`
 	Text   string    `json:"text"`
 }
+
+func (m Message) Urgent() bool { return m.Run == 0 || m.Failed }
 
 type agent struct {
 	job
@@ -81,6 +81,8 @@ type agent struct {
 func (a *agent) ready() bool { return len(a.Inbox) > 0 && !a.held }
 
 func (a *agent) idle() bool { return a.Status == Idle || a.Status == Interrupted }
+
+func (a *agent) busy() bool { return !a.idle() || a.ready() }
 
 func (a *agent) enter(status Status) {
 	if a.idle() {

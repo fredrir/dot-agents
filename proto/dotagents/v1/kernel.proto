@@ -37,8 +37,13 @@ message EventsRequest {
 }
 
 message EventsResponse {
-  repeated string messages = 1;
+  repeated Message messages = 1;
   repeated Worker workers = 2;
+}
+
+message Message {
+  string text = 1;
+  bool urgent = 2;
 }
 
 message Worker {
